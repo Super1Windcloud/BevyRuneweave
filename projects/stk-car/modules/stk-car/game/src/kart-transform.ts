@@ -1,4 +1,5 @@
 import type { Pose, Vec3 } from "./race.js";
+import { kartCenterHeight } from "./kart-collision.js";
 
 type Matrix3 = readonly [number, number, number, number, number, number, number, number, number];
 type Euler = readonly [number, number, number];
@@ -13,7 +14,7 @@ function eulerXyz(m: Matrix3): Euler {
 }
 
 /** Heading is about world Y; slope and lean are about the kart's local axes. */
-export function kartFrame(pose: Pose, lean = 0, lift = 0.1): KartFrame {
+export function kartFrame(pose: Pose, lean = 0, lift = 0): KartFrame {
   const cy = Math.cos(-pose.heading), sy = Math.sin(-pose.heading);
   const cx = Math.cos(pose.pitch), sx = Math.sin(pose.pitch), cz = Math.cos(lean), sz = Math.sin(lean);
   const basis: Matrix3 = [cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx,
@@ -21,6 +22,19 @@ export function kartFrame(pose: Pose, lean = 0, lift = 0.1): KartFrame {
   // STK compensates wheel positions for visual body lean, keeping their mounting plane on the road.
   const mountBasis: Matrix3 = [cy, sy * sx, sy * cx, 0, cx, -sx, -sy, cy * sx, cy * cx];
   return { position: { x: pose.x, y: pose.y + lift, z: pose.z }, basis, mountBasis, rotation: eulerXyz(basis) };
+}
+
+/** Single-player Standard camera, with STK's FOV and speed-dependent distance. */
+export function raceCamera(pose: Pose, kartId: string, speed: number, topSpeed: number, rear: boolean) {
+  const ratio = Math.max(-0.12, speed / topSpeed);
+  const distance = rear ? -2 : Math.max(2, (2.8 + 5.6 * ratio) * Math.sqrt(0.2));
+  const height = rear ? 0.75 + 2 * Math.tan(5 * Math.PI / 180) : 0.85 + ratio / 2.5;
+  const targetHeight = rear ? 0.75 : 0.5;
+  const { mountBasis: m } = kartFrame(pose);
+  const center = kartCenterHeight(kartId);
+  return [pose.x + m[1] * height + m[2] * distance, pose.y + center + m[4] * height + m[5] * distance,
+    pose.z + m[7] * height + m[8] * distance, pose.x + m[1] * targetHeight, pose.y + center + m[4] * targetHeight,
+    pose.z + m[7] * targetHeight, 80] as const;
 }
 
 /** Keep the XML axle pivot; compose parent * steering(Y) * rolling(X). */

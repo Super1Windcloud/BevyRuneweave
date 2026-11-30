@@ -2,6 +2,7 @@ import { dayCourseData } from "./day-course-data.js";
 import { trackData } from "./track-data.js";
 import { additionalCourses, additionalScenes } from "./additional-map-data.js";
 import type { TrackWeather } from "./weather.js";
+import type { PickupPlacement } from "./race.js";
 
 export interface MapScene {
   id: string; name: string; trackModel: string; trackModelParts?: readonly string[]; skyModel: string;
@@ -12,7 +13,7 @@ export interface MapScene {
 export interface Course extends MapScene {
   defaultLaps: number; music: string;
   route: readonly { center: readonly number[]; width: number }[];
-  pickups: readonly { kind: string; position: readonly number[] }[];
+  pickups: readonly PickupPlacement[];
   minimap: { minX: number; minZ: number; size: number; image: string };
 }
 export const courses: readonly Course[] = [dayCourseData, {

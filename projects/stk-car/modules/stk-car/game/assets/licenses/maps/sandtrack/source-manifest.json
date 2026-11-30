@@ -31,6 +31,7 @@
   "textures/water_light.png": "14750310f89b8230a57dee60d1e8070daa6ca3a5f7cc8328f9783d088e7dffec",
   "textures/wood_planks1.jpg": "b9a613c139fb99cb1edf547fb115ec637842b060de6642f738163f48e58e777e",
   "textures/woodPost.png": "fafde50fcf553c002bdc98cb92729724b3471aca35cbd81aaa4597658fa9f4e9",
+  "tracks/sandtrack/bridge_physics.spm": "a046d16590ce6819b5fa3d485cff662f729e845f83cd128eb1eee1e7cf840b22",
   "tracks/sandtrack/camel_col.jpg": "b0297a497efe6a913f61def3f921f4e22a8a644b51397ddce487c016d1f27f93",
   "tracks/sandtrack/ghost_bridge.spm": "730820e454f1ace2f16bd7cde8415ced48a536bef98abe494e6c7cfaa447b01c",
   "tracks/sandtrack/graph.xml": "56320002c01a2d1c8e2908066f1657b54e8d70bc1639e86a2dcfe8d183721631",

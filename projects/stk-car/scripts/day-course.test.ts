@@ -18,6 +18,19 @@ test("default course is the brighter Hacienda with complete models, audio, minim
   for (const path of [defaultCourse.trackModel, defaultCourse.skyModel, defaultCourse.music, defaultCourse.minimap.image, "licenses/hacienda.txt"]) assert.ok(manifest.files.includes(path), path);
   assert.match(readFileSync(resolve(assets, "licenses/hacienda.txt"), "utf8"), /CC-BY-SA/);
 });
+
+test("converted pickups use the collision surface and keep explicit no-drop coordinates", () => {
+  const lighthouse = courseFor("lighthouse")!;
+  const nitro = lighthouse.pickups.find((pickup) => pickup.kind === "small-nitro" && pickup.position[0] === 27.05)!;
+  assert.ok(Math.abs(nitro.position[1] - -17.02848) < 0.0001);
+  assert.ok(nitro.normal && Math.abs(Math.hypot(...nitro.normal) - 1) < 0.0001);
+  const arroyo = defaultCourse.pickups.find((pickup) => pickup.kind === "item" && pickup.position[0] === 195.16)!;
+  assert.ok(Math.abs(arroyo.position[1] - -12.48173) < 0.0001);
+  const cocoa = courseFor("cocoa_temple")!;
+  const airborne = cocoa.pickups.find((pickup) => pickup.kind === "big-nitro" && pickup.position[0] === -54.04)!;
+  assert.deepEqual(airborne.position, [-54.04, 0.1, 117.15]);
+  assert.equal(airborne.normal, undefined);
+});
 test("Hacienda driveline supports a full playable lap and keeps its high scores separate", () => {
   const circuit = new Circuit(defaultCourse.route), race = new Race(circuit, [], 1);
   assert.equal(circuit.nodes.length, 109); race.start();

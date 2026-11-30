@@ -1,11 +1,12 @@
 import { TouchControls, readControls, type Layout } from "./controls.js";
 import { mountHud, pollButtons, readLayout, updateHud, updateTouchControls, updatePerformance, updateResourceStatus } from "./hud.js";
 import { FrameProfiler, type FrameMetrics } from "./performance.js";
-import { angleDelta, fixedStep, interpolate, type Pose, type Race } from "./race.js";
+import { angleDelta, engineMaxSpeed, fixedStep, interpolate, type PickupPlacement, type Pose, type Race } from "./race.js";
 import { PcSession, parseSettings } from "./session.js";
 import { trackData } from "./track-data.js";
 import { GameAudio } from "./sound.js";
-import { advanceWheelSpin, kartFrame, wheelTransform } from "./kart-transform.js";
+import { advanceWheelSpin, kartFrame, raceCamera, wheelTransform } from "./kart-transform.js";
+import { kartModelBounds } from "./kart-collision.js";
 import { setUiLanguage, tr } from "./localization.js";
 import { resources } from "./resources.js";
 import { kartBackdropTransform, kartPreviewCamera } from "./kart-layout.js";
@@ -74,6 +75,12 @@ function spawn(id: string, path: string, pose: Pose, scale = 1): void {
   const resolved = resources.path(path);
   if (!resolved || !scene_spawn(id, pose.x, pose.y, pose.z) || !scene_set_model(id, resolved)) throw new Error(`Cannot create model ${id}`);
   scene_set_transform_3d(id, pose.x, pose.y, pose.z, pose.pitch, -pose.heading, 0, scale);
+}
+function setPickupTransform(id: string, pickup: PickupPlacement, visible: boolean): void {
+  const [x, y, z] = pickup.position, [nx, ny, nz] = pickup.normal ?? [0, 1, 0];
+  // Rx * Rz maps the model's up axis onto the sampled floor normal.
+  scene_set_transform_3d(id, x, visible ? y : y - 1000, z,
+    Math.atan2(nz, ny), 0, Math.asin(Math.max(-1, Math.min(1, -nx))), 1);
 }
 function refreshUi(): void {
   if (session.screen !== "downloading") pendingLoad = undefined;
@@ -193,8 +200,9 @@ function prepareRace(course: Course, race: Race): NonNullable<typeof preparedRac
     for (let i = 0; i < kart.wheels.length; i++) add(`${racer.id}-wheel-${i}`, kart.wheels[i].path, racer);
   }
   for (let i = 0; i < race.pickups.length; i++) {
-    const pickup = race.pickups[i], [x, y, z] = pickup.position;
-    add(`pickup-${i}`, trackData.pickupModels[pickup.kind as keyof typeof trackData.pickupModels], { x, y, z, heading: 0, pitch: 0 });
+    const pickup = race.pickups[i], id = `pickup-${i}`, [x, y, z] = pickup.position;
+    add(id, trackData.pickupModels[pickup.kind as keyof typeof trackData.pickupModels], { x, y, z, heading: 0, pitch: 0 });
+    setPickupTransform(id, pickup, true);
   }
   const models = [...track, ...actors];
   preparedRace = { key, actors, models, prewarm: { models, elapsed: 0, firstReadyFrame: 0 } };
@@ -279,7 +287,7 @@ function render(alpha: number, dt: number): void {
     const pose = interpolate(racer, alpha);
     const kart = trackData.karts.find((kart) => kart.id === racer.kartId)!;
     const lean = racer.stun > 0 && !racer.falseStart ? Math.sin(race.elapsed * 20) * 0.2 : -racer.steering * Math.min(0.09, Math.abs(racer.speed) * 0.003);
-    const frame = kartFrame(pose, lean);
+    const frame = kartFrame(pose, lean, -kartModelBounds(racer.kartId).min[1]);
     scene_set_transform_3d(racer.id, frame.position.x, frame.position.y, frame.position.z, ...frame.rotation, 1);
     for (let i = 0; i < kart.wheels.length; i++) {
       const wheel = kart.wheels[i], id = `${racer.id}-wheel-${i}`;
@@ -294,12 +302,12 @@ function render(alpha: number, dt: number): void {
   const lagX = camera.x - target.x, lagZ = camera.z - target.z, lag = Math.hypot(lagX, lagZ);
   if (lag > 0.75) { camera.x = target.x + lagX * 0.75 / lag; camera.z = target.z + lagZ * 0.75 / lag; }
   camera.heading += angleDelta(target.heading - camera.heading) * response;
+  camera.pitch += angleDelta(target.pitch - camera.pitch) * response;
   followCamera(camera, race.player.speed, lookBack, dt);
   for (let i = 0; i < race.pickups.length; i++) {
     const pickup = race.pickups[i], visible = pickup.cooldown <= 0;
     if (pickupVisible.get(i) === visible) continue;
-    const [x, y, z] = pickup.position;
-    scene_set_transform_3d(`pickup-${i}`, x, visible ? y : y - 1000, z, 0, 0, 0, 1); pickupVisible.set(i, visible);
+    setPickupTransform(`pickup-${i}`, pickup, visible); pickupVisible.set(i, visible);
   }
   const active = new Set<string>();
   for (const trap of race.traps) {
@@ -309,10 +317,10 @@ function render(alpha: number, dt: number): void {
   for (const id of trapIds) if (!active.has(id)) { scene_despawn(id); trapIds.delete(id); }
 }
 function followCamera(pose: Pose, speed: number, rear: boolean, dt = 0): void {
-  const distance = 3.8 + Math.abs(speed) * 0.008, direction = rear ? -1 : 1;
-  const x = pose.x - Math.sin(pose.heading) * distance * direction, y = pose.y + 1.9, z = pose.z + Math.cos(pose.heading) * distance * direction;
-  if (!scene_set_camera_3d(x, y, z, pose.x + Math.sin(pose.heading) * 1.1 * direction, pose.y + 0.65,
-    pose.z - Math.cos(pose.heading) * 1.1 * direction, 55)) throw new Error("3D follow camera unavailable");
+  const { kartId, difficulty } = session.settings;
+  const view = raceCamera(pose, kartId, speed, engineMaxSpeed(kartId, difficulty), rear);
+  if (!scene_set_camera_3d(...view)) throw new Error("3D follow camera unavailable");
+  const [x, y, z] = view;
   renderWeather(session.course, x, y, z, pose.heading + (rear ? Math.PI : 0), dt);
 }
 function renderWeather(scene: MapScene, x: number, y: number, z: number, heading: number, dt: number): void {

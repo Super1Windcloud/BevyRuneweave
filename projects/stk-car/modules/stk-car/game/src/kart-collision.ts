@@ -3,8 +3,18 @@ import type { Racer } from "./race.js";
 
 export interface KartContact { x: number; z: number; depth: number; }
 
+export function kartModelBounds(kartId: string) {
+  return kartBodies[kartId as keyof typeof kartBodies] ?? kartBodies.tux;
+}
+
+/** STK's default center of gravity, limited by the kart's length. */
+export function kartCenterHeight(kartId: string): number {
+  const { min, max } = kartModelBounds(kartId);
+  return Math.min(max[1] - min[1], (max[2] - min[2]) * 0.6) / 2;
+}
+
 export function kartFootprint(racer: Racer) {
-  const { min, max } = kartBodies[racer.kartId as keyof typeof kartBodies] ?? kartBodies.tux;
+  const { min, max } = kartModelBounds(racer.kartId);
   const cos = Math.cos(racer.heading), sin = Math.sin(racer.heading), x = (min[0] + max[0]) / 2, z = (min[2] + max[2]) / 2;
   return { x: racer.x + cos * x - sin * z, z: racer.z + sin * x + cos * z,
     right: { x: cos, z: sin }, back: { x: -sin, z: cos },

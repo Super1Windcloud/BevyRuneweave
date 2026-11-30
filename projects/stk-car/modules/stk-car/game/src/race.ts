@@ -1,4 +1,4 @@
-import { resolveKartContacts } from "./kart-collision.js";
+import { kartCenterHeight, resolveKartContacts } from "./kart-collision.js";
 import type { SceneWalls } from "./scene-walls.js";
 
 export interface Vec3 { x: number; y: number; z: number; }
@@ -30,10 +30,21 @@ export interface Racer extends Pose {
   zipperCount: number;
   finishedAt: number | null;
 }
-export interface Pickup { kind: string; position: readonly number[]; cooldown: number; }
+export interface PickupPlacement { kind: string; position: readonly number[]; normal?: readonly number[]; }
+export interface Pickup extends PickupPlacement { cooldown: number; }
 export const fixedStep = 1 / 120;
 export const emptyControls = (): Controls => ({ throttle: 0, steer: 0, brake: false, drift: false, nitro: false, rescue: false, useItem: false });
 export const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value));
+export function engineMaxSpeed(kartId: string, difficulty: number): number {
+  return 25 * [0.6, 0.8, 0.92, 1][clamp(Math.floor(difficulty), 0, 3)] * (kartId === "wilber" ? 0.95 : kartId === "pidgin" ? 1.05 : 1);
+}
+function hitsPickup(racer: Racer, pickup: Pickup, centerHeight: number): boolean {
+  const [x, y, z] = pickup.position, dx = racer.x - x, dy = racer.y + centerHeight - y, dz = racer.z - z;
+  const normal = pickup.normal;
+  const vertical = normal ? -dx * normal[0] + dy * normal[1] - dz * normal[2] : dy;
+  // Item::hitKart halves the vertical component in the item's rotated frame.
+  return dx * dx + dy * dy + dz * dz - 0.75 * vertical * vertical < 1.2;
+}
 export function angleDelta(value: number): number { return Math.atan2(Math.sin(value), Math.cos(value)); }
 export function formatTime(seconds: number): string {
   const milliseconds = Math.max(0, Math.floor(seconds * 1000));
@@ -118,7 +129,7 @@ export class Race {
   elapsed = 0;
   lapTime = 0;
   readonly lapTimes: number[] = [];
-  constructor(readonly circuit: Circuit, pickups: readonly { kind: string; position: readonly number[] }[], readonly laps = 3,
+  constructor(readonly circuit: Circuit, pickups: readonly PickupPlacement[], readonly laps = 3,
     readonly options: RaceOptions = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" },
     private readonly sceneWalls?: SceneWalls) {
     this.pickups = pickups.filter((pickup) => options.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
@@ -184,8 +195,9 @@ export class Race {
     for (const racer of this.racers) {
       if (racer.finishedAt !== null) continue;
       if (racer.progress >= this.circuit.length * this.laps) racer.finishedAt = this.elapsed;
+      const centerHeight = kartCenterHeight(racer.kartId);
       for (const pickup of this.pickups) {
-        if (pickup.cooldown > 0 || Math.abs(racer.y - pickup.position[1]) > 4 || Math.hypot(racer.x - pickup.position[0], racer.z - pickup.position[2]) > 1.7) continue;
+        if (pickup.cooldown > 0 || !hitsPickup(racer, pickup, centerHeight)) continue;
         if (pickup.kind.includes("nitro")) racer.nitro = Math.min(nitroCapacity, racer.nitro + (pickup.kind === "big-nitro" ? 3 : 1));
         else if (pickup.kind === "banana") { racer.stun = 1; racer.speed *= 0.35; }
         else racer.item = true;
@@ -218,7 +230,8 @@ export class Race {
   private drive(racer: Racer, dt: number, controls: Controls): void {
     if (controls.useItem && racer.zipperCount > 0) { racer.zipperCount--; racer.boost = 3.5; racer.speed += 4.5; }
     if (controls.useItem && racer.item) {
-      this.traps.push({ x: racer.x - Math.sin(racer.heading) * 2.5, z: racer.z + Math.cos(racer.heading) * 2.5, y: racer.y, lifetime: 18, owner: racer.id });
+      const x = racer.x - Math.sin(racer.heading) * 2.5, z = racer.z + Math.cos(racer.heading) * 2.5;
+      this.traps.push({ x, z, y: this.circuit.project(x, z, racer.segment).y, lifetime: 18, owner: racer.id });
       racer.item = false;
     }
     if (!racer.startBoostApplied && controls.throttle > 0) {
@@ -237,7 +250,7 @@ export class Race {
     const light = racer.kartId === "wilber", heavy = racer.kartId === "pidgin";
     if (nitro) racer.nitro = Math.max(0, racer.nitro - dt * (light ? 1 : heavy ? 1.67 : 1.25));
     const boosting = nitro || racer.boost > 0;
-    const baseSpeed = 25 * [0.6, 0.8, 0.92, 1][clamp(Math.floor(this.options.difficulty), 0, 3)] * (light ? 0.95 : heavy ? 1.05 : 1);
+    const baseSpeed = engineMaxSpeed(racer.kartId, this.options.difficulty);
     const maxSpeed = racer.stun > 0 ? (racer.falseStart && this.elapsed < 1 ? 0 : 9) : baseSpeed + (boosting ? 5 : 0);
     const acceleration = clamp(controls.throttle, -1, 1) * (boosting ? 17 : 11) - 0.07 * racer.speed;
     racer.speed = clamp(racer.speed + acceleration * dt, -8, Math.max(maxSpeed, racer.speed - 20 * dt));

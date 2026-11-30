@@ -265,6 +265,7 @@
   "tracks/gran_paradiso_island/island_water.png": "577249d6100316501b01a0fbc7944dae34d81b38f6fe0d5db7c6cea1c1bbf911",
   "tracks/gran_paradiso_island/landingField_fence_ghost.spm": "7afb32d1eae6b71b521f1d5cd7b298ac04b897de104b34fdac8ea87ec524edf1",
   "tracks/gran_paradiso_island/licenses.txt": "e504042bb762d7eaafcc262f44329fd8501dd87f344d6b9bb341d66692a63561",
+  "tracks/gran_paradiso_island/limits.spm": "c0119b56b185d1afaccff6d4b9dc0bb00c752e79e6287b035168339eb1fe09b1",
   "tracks/gran_paradiso_island/materials.xml": "bf60bafc5a7f4ce634442881e187788d2760300a7faf98d5e57c67e29b161c5a",
   "tracks/gran_paradiso_island/quads.xml": "2962c6d3ef90cf3dd031f574ef09787cb9b5ba87b5dc3262188b1818a619a5bd",
   "tracks/gran_paradiso_island/runway_mark.spm": "12140dbe73d85c0404a0c5c51284b9073d95cae276f4cbeaf85d335b99938523",
@@ -276,5 +277,6 @@
   "tracks/gran_paradiso_island/start_sign.spm": "1876c5f659864bf7dcfcde0ec23a2de730f8af54c60282faae1c3d2017c5f75a",
   "tracks/gran_paradiso_island/track.xml": "52ab644d23197c30d90ec070ae19b5108eb701361c2b918edf66bbb51f5aa527",
   "tracks/gran_paradiso_island/waterfall-lagoon.spm": "c4e7c6e95e00fa2001090007da692a17b74fdb309e13f1d495b636ef476f19d7",
-  "tracks/gran_paradiso_island/windows.png": "247fe7673ec32c838dc9e259b337bf3e3645045249a229fc876ed04a8b12b9ad"
+  "tracks/gran_paradiso_island/windows.png": "247fe7673ec32c838dc9e259b337bf3e3645045249a229fc876ed04a8b12b9ad",
+  "tracks/gran_paradiso_island/wooden_bridge_physics.spm": "eb8d2d84a2f69575d4bb341d9d498541b243447eaf9cd47a5a77d25c55f7dee2"
 }

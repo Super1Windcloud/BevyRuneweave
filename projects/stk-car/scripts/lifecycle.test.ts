@@ -45,7 +45,7 @@ test("bundled PC callbacks drive, look back and stop on suspend until resumed", 
   assert.ok(game.voices.get("music")?.path.endsWith("klabauter_dance.ogg"));
   const initial = game.transforms.get("tux")!;
   const startCamera = game.cameras.at(-1)!;
-  assert.equal(startCamera[6], 55);
+  assert.equal(startCamera[6], 80);
   assert.ok(Math.hypot(startCamera[0] - initial[0], startCamera[2] - initial[2]) < 5, "chase camera keeps the stationary car readable");
   game.held.add("ArrowUp"); for (let i = 0; i < 40; i++) game.frame();
   assert.notDeepEqual(game.transforms.get("tux"), initial);

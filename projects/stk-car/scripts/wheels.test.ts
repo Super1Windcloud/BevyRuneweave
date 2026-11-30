@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { advanceWheelSpin, kartFrame, wheelTransform } from "../modules/stk-car/game/src/kart-transform.ts";
+import { advanceWheelSpin, kartFrame, raceCamera, wheelTransform } from "../modules/stk-car/game/src/kart-transform.ts";
+import { kartModelBounds } from "../modules/stk-car/game/src/kart-collision.ts";
 import { trackData } from "../modules/stk-car/game/src/track-data.ts";
 import { wheelRadius } from "./spm.ts";
 import { readLocalAsset } from "./asset-fixture.ts";
@@ -14,6 +15,19 @@ const runtimeRotate = (point: Point, [x, y, z]: Point) => rotateX(rotateY(rotate
 function close(actual: Point, expected: Point, message = "vector") {
   for (let axis = 0; axis < 3; axis++) assert.ok(Math.abs(actual[axis] - expected[axis]) < 1e-8, `${message}, axis ${axis}: ${actual[axis]} != ${expected[axis]}`);
 }
+
+test("kart size stays in source units and the standard camera uses STK framing", () => {
+  const pose = { x: 0, y: 7, z: 0, heading: 0, pitch: 0 };
+  for (const { id } of trackData.karts) {
+    const { min } = kartModelBounds(id);
+    assert.equal(kartFrame(pose, 0, -min[1]).position.y + min[1], pose.y);
+    const stationary = raceCamera(pose, id, 0, 25, false);
+    assert.equal(stationary[2], 2);
+    assert.equal(stationary[6], 80);
+    assert.ok(Math.abs(raceCamera(pose, id, 25, 25, false)[2] - 8.4 * Math.sqrt(0.2)) < 1e-8);
+    assert.equal(raceCamera(pose, id, 0, 25, true)[2], -2);
+  }
+});
 
 test("wheel axle stays aligned with the kart at every rolling phase, heading, slope and steering angle", () => {
   for (const heading of [0, 0.7, Math.PI / 2, Math.PI, -Math.PI / 2, 5.3]) for (const pitch of [-0.3, 0, 0.4]) for (const lean of [-0.09, 0, 0.09]) {
