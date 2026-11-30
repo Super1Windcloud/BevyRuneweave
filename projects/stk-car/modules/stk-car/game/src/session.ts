@@ -6,10 +6,11 @@ import { courseFor, defaultCourse, type Course } from "./courses.js";
 import { GrandPrix, grandPrixCourses } from "./grand-prix.js";
 import { menuData } from "./menu-data.js";
 import { wallsForCourse, type SceneWalls } from "./scene-walls.js";
+import { defaultBindings, parseBindings, type KeyBindings } from "./keyboard.js";
 
 export type Screen = "main" | "kart" | "setup" | "tracks" | "track-info" | "scene-preview" | "options" | "help" | "notice" | "menu" | "race" | "paused" | "finished" | "downloading" | "scene-loading" | "gp-ready";
-export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; }
-export const defaultSettings = (): Settings => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system" });
+export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; keyboard: KeyBindings; }
+export const defaultSettings = (): Settings => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings() });
 export function parseSettings(value: string): Settings {
   const defaults = defaultSettings();
   try {
@@ -22,6 +23,7 @@ export function parseSettings(value: string): Settings {
     if (data.mode === "normal" || data.mode === "time-trial") defaults.mode = data.mode;
     if (typeof data.reverse === "boolean") defaults.reverse = data.reverse;
     if (typeof data.wasd === "boolean") defaults.wasd = data.wasd;
+    defaults.keyboard = parseBindings(data.keyboard);
     if (typeof data.steeringAssist === "boolean") defaults.steeringAssist = data.steeringAssist;
     for (const key of ["musicVolume", "sfxVolume"] as const) if (typeof data[key] === "number" && Number.isFinite(data[key])) defaults[key] = clamp(data[key], 0, 1);
     if (["system", "zh-CN", "en-US"].includes(data.language as string)) defaults.language = data.language as UiLanguage;

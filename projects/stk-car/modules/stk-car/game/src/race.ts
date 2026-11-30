@@ -3,7 +3,7 @@ import type { SceneWalls } from "./scene-walls.js";
 
 export interface Vec3 { x: number; y: number; z: number; }
 export interface RouteNode { center: readonly number[]; width: number; }
-export interface Controls { throttle: number; steer: number; brake: boolean; drift: boolean; nitro: boolean; rescue: boolean; useItem: boolean; lookBack?: boolean; allowReverse?: boolean; }
+export interface Controls { throttle: number; steer: number; brake: boolean; drift: boolean; nitro: boolean; rescue: boolean; useItem: boolean; lookBack?: boolean; allowReverse?: boolean; driftDirection?: -1 | 0 | 1; }
 export interface RaceOptions { difficulty: number; aiCount: number; mode: "normal" | "time-trial"; kartId: string; }
 export const nitroCapacity = 20;
 export interface Pose extends Vec3 { heading: number; pitch: number; }
@@ -239,11 +239,17 @@ export class Race {
       if (!racer.falseStart && this.elapsed <= 0.5) { racer.speed += this.elapsed <= 0.3 ? 8 : 4; racer.boost = 0.4; }
     }
     const steering = clamp(controls.steer, -1, 1);
-    racer.steering += (steering - racer.steering) * (1 - Math.exp(-dt * 12));
-    const drifting = controls.drift && Math.abs(racer.steering) > 0.25 && racer.speed > 10;
+    const keyboard = controls.driftDirection !== undefined;
+    if (keyboard) {
+      // STK's digital steering returns to center faster than it turns toward full lock.
+      const centering = racer.steering !== 0 && Math.sign(steering) !== Math.sign(racer.steering);
+      const turnTime = centering ? 0.1 : Math.abs(racer.steering) <= 0.5 ? 0.17 : 0.28;
+      racer.steering += clamp(steering - racer.steering, -dt / turnTime, dt / turnTime);
+    } else racer.steering += (steering - racer.steering) * (1 - Math.exp(-dt * 12));
+    const drifting = controls.drift && (keyboard ? controls.driftDirection !== 0 : Math.abs(racer.steering) > 0.25) && racer.speed > 10;
     if (drifting) racer.driftCharge = Math.min(3, racer.driftCharge + dt);
     else {
-      if (racer.driftCharge >= 1) racer.boost = racer.driftCharge >= 3 ? 4 : 3;
+      if ((!keyboard || !controls.drift) && racer.driftCharge >= 1) racer.boost = racer.driftCharge >= 3 ? 4 : 3;
       racer.driftCharge = 0;
     }
     const nitro = controls.nitro && racer.nitro > 0 && racer.speed > 3 && controls.throttle > 0;
@@ -256,7 +262,9 @@ export class Race {
     racer.speed = clamp(racer.speed + acceleration * dt, -8, Math.max(maxSpeed, racer.speed - 20 * dt));
     if (controls.brake) racer.speed = Math.max(controls.allowReverse === false ? 0 : -baseSpeed * 0.65 * (light ? 0.8 : heavy ? 0.7 : 0.75), racer.speed - 15 * dt);
     if (controls.throttle === 0) racer.speed *= Math.exp(-dt * 0.5);
-    racer.heading += racer.steering * clamp(racer.speed / 11, -0.6, 1.9) * (drifting ? 1.2 : 0.92) * dt;
+    const driftSide = drifting ? controls.driftDirection : undefined;
+    const turn = driftSide ? 0.5 * driftSide + 0.3 * racer.steering : racer.steering;
+    racer.heading += turn * clamp(racer.speed / 11, -0.6, 1.9) * (drifting ? 1.2 : 0.92) * dt;
     racer.sideSpeed *= Math.exp(-dt * 8);
     racer.x += (Math.sin(racer.heading) * racer.speed + Math.cos(racer.heading) * racer.sideSpeed) * dt;
     racer.z += (-Math.cos(racer.heading) * racer.speed + Math.sin(racer.heading) * racer.sideSpeed) * dt;

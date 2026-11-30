@@ -100,7 +100,7 @@ export function steeringAssist(race: Race): SteeringAssist {
   return { steer: clamp(error * 3.4, -1, 1), speed: player.speed, speedLimit };
 }
 
-export function keyboardControls(held: (key: string) => boolean, pressed: (key: string) => boolean, wasd = false): Controls {
+function touchKeyboardControls(held: (key: string) => boolean, pressed: (key: string) => boolean, wasd: boolean): Controls {
   const input = emptyControls();
   input.throttle = held("ArrowUp") || wasd && held("KeyW") ? 1 : 0;
   input.brake = held("ArrowDown") || wasd && held("KeyS");
@@ -109,15 +109,14 @@ export function keyboardControls(held: (key: string) => boolean, pressed: (key: 
   input.rescue = pressed("Backspace"); input.useItem = pressed("Space");
   return input;
 }
-export function readControls(touch: TouchControls, layout: Layout, mobile = false, wasd = false, driving?: { race: Race; steeringAssist: boolean }): Controls {
-  const input = keyboardControls(input_key_pressed, input_key_just_pressed, wasd);
-  if (!mobile) return input;
+export function readTouchControls(touch: TouchControls, layout: Layout, wasd: boolean, driving: { race: Race; steeringAssist: boolean }): Controls {
+  const input = touchKeyboardControls(input_key_pressed, input_key_just_pressed, wasd);
   const contacts = input_touches().map((contact) => ({ id: contact.id, justPressed: contact.justPressed, x: contact.x * layout.width, y: contact.y * layout.height }));
   const pointer = input_primary_pointer();
   if (!contacts.length && pointer.pressed) contacts.push({ id: "mouse", justPressed: pointer.justPressed,
     x: (pointer.x / pointer.viewportWidth + 0.5) * layout.width, y: (0.5 - pointer.y / pointer.viewportHeight) * layout.height });
-  const active = driving ? driving.race.phase === "racing" : true;
-  const assist = active && driving?.steeringAssist ? steeringAssist(driving.race) : undefined;
+  const active = driving.race.phase === "racing";
+  const assist = active && driving.steeringAssist ? steeringAssist(driving.race) : undefined;
   touch.apply(input, contacts, layout, active, assist);
   return input;
 }

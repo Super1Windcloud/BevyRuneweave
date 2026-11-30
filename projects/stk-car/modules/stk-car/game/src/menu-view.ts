@@ -12,9 +12,12 @@ import { trackData } from "./track-data.js";
 import { courseFor, courses, sceneFor } from "./courses.js";
 import { kartMenuSource, menuGeometry, playerKartRects } from "./kart-layout.js";
 import { grandPrixCourses } from "./grand-prix.js";
+import { bindingRows } from "./keyboard.js";
 
 export interface MenuButton {
   id: string; action: () => void; base: number[]; hint?: string;
+  bounds?: Rect;
+  adjust?: (direction: -1 | 1) => void;
   face?: { id: string; normal: string; focused: string; selected: boolean; slices?: { id: string; normal: string; focused: string }[] };
   caption?: { id: string; text: string; size: number };
   field?: { inner: string; editing: boolean };
@@ -85,7 +88,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
   const uid = (key: string) => { const count = counts.get(key) ?? 0; counts.set(key, count + 1); return count ? `${key}:${count}` : key; };
   const action = (id: string) => () => { m.editing = ""; menuAction(session, id, changed, start, mobile); };
 
-  function button(id: string, rect: Rect, label: string, click: () => void, options: { image?: string; normal?: string; focused?: string; selected?: boolean; horizontal?: boolean; background?: number[]; textColor?: number[] } = {}): void {
+  function button(id: string, rect: Rect, label: string, click: () => void, options: { image?: string; normal?: string; focused?: string; selected?: boolean; horizontal?: boolean; background?: number[]; textColor?: number[]; adjust?: MenuButton["adjust"] } = {}): void {
     spawn(id, "button", "root", { ...position(rect), background: transparent });
     const raceStart = id === menuWidgetId("track_info", "start") || id === menuWidgetId("gp_info", "start");
     const background = raceStart ? [0.43, 0.24, 0.04, 1] : options.background;
@@ -104,7 +107,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     const base = background ?? (options.selected && !normal ? [0, 0.65, 0.7, 0.32] : transparent);
     if (!normal && (background || options.selected)) ui_set_style(id, JSON.stringify({ background: base, ...(background ? { borderRadius: 6 } : {}) }));
     const slices = menuData.images[normal]?.slices?.flatMap((path, index) => path ? [{ id: `${id}:face:slice-${index}`, normal: path, focused: menuData.images[focused]?.slices?.[index] || path }] : []);
-    host.register({ id, action: click, base, face: normal ? { id: `${id}:face`, normal: sourceImage(normal), focused: sourceImage(focused), selected: !!options.selected, slices } : undefined,
+    host.register({ id, action: click, base, bounds: rect, adjust: options.adjust, face: normal ? { id: `${id}:face`, normal: sourceImage(normal), focused: sourceImage(focused), selected: !!options.selected, slices } : undefined,
       caption: label ? { id: `${id}:label:text`, text: label, size: Math.max(13, 18 * scale) } : undefined });
   }
   function items(id: string, currentPage: string): Item[] {
@@ -126,7 +129,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
   function rows(id: string, currentPage: string): Item[] {
     if (id === "language") return [{ id: "language:system", text: tr("System Language (default)", "系统语言（默认）"), selected: session.settings.language === "system" }, { id: "language:en-US", text: "English", selected: session.settings.language === "en-US" }, { id: "language:zh-CN", text: "简体中文", selected: session.settings.language === "zh-CN" }];
     if (id === "devices") return [...(mobile ? [{ id: "device:touch", text: tr("Touchscreen · Driving controls", "触摸屏 · 驾驶控制"), image: "gui/icons/options_input.png" }] : []), { id: "device:keyboard", text: tr("Keyboard 0", "键盘 0"), image: "gui/icons/options_input.png" }];
-    if (id === "actions") return [["Accelerate", "↑"], ["Brake", "↓"], ["Steer Left", "←"], ["Steer Right", "→"], ["Fire", "Space"], ["Nitro", "N"], ["Drift", "V"], ["Rescue", "Backspace"], ["Look Back", "B"]].map(([name, key]) => ({ id: `binding:${name}`, text: `${sourceText(name)}                         ${key}` }));
+    if (id === "actions") return bindingRows(session.settings.keyboard, mobile);
     if (id === "achievements_list") return menuData.achievements.map((item, index) => ({ id: `achievement:${index}`, text: `${sourceText(item.name)}                           0%` }));
     if (id === "tracks" && currentPage === "edit_gp") return m.draftTracks.map((id, index) => ({ id: `draft-row:${index}`, text: `${index + 1}.  ${sourceText(menuData.tracks.find((track) => track.id === id)?.name ?? id)}`, selected: m.selectedRow === index }));
     if (["high_scores_list", "highscore_entries", "high_score_list"].includes(id)) {
@@ -210,7 +213,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
         spawn(id, "button", "root", { ...position(r), background: textFieldColors.border });
         spawn(inner, "node", id, { ...position({ x: border, y: border, width: r.width - border * 2, height: r.height - border * 2 }), background: textFieldColors.background });
         text(`${id}:value`, `${display}${m.editing === logical ? "|" : ""}`, { x: border + 3 * scale, y: border, width: r.width - border * 2 - 6 * scale, height: r.height - border * 2 }, 18 * scale, ink, "left", id);
-        host.register({ id, action: () => { m.editing = logical; changed(); }, base: textFieldColors.border, field: { inner, editing: m.editing === logical } }); return;
+        host.register({ id, action: () => { m.editing = logical; changed(); }, base: textFieldColors.border, bounds: r, field: { inner, editing: m.editing === logical } }); return;
       }
       if (node.tag === "icon" || node.tag === "icon-button") {
         let icon = a.icon;
@@ -241,8 +244,9 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     skinPicture(`${id}:background`, skin("glassspinner"), r, scale);
     const arrow = Math.min(mobile ? 44 : 30 * scale, r.width * (mobile ? 0.28 : 0.18)), size = Math.min(r.height, mobile ? 44 : 32 * scale), y = r.y + (r.height - size) / 2;
     // The source spinner skin already contains both arrows; these are hit regions only.
-    button(`${id}:down`, { x: r.x, y, width: arrow, height: size }, "", () => { m.editing = ""; m.adjust(logical, -1, session, min, max); changed(); }, { normal: "", focused: "" });
-    button(`${id}:up`, { x: r.x + r.width - arrow, y, width: arrow, height: size }, "", () => { m.editing = ""; m.adjust(logical, 1, session, min, max); changed(); }, { normal: "", focused: "" });
+    const adjust = (direction: -1 | 1) => { m.editing = ""; m.adjust(logical, direction, session, min, max); changed(); };
+    button(`${id}:down`, { x: r.x, y, width: arrow, height: size }, "", () => adjust(-1), { normal: "", focused: "", adjust });
+    button(`${id}:up`, { x: r.x + r.width - arrow, y, width: arrow, height: size }, "", () => adjust(1), { normal: "", focused: "", adjust });
     if (node.tag === "gauge" && !choices.length) {
       const value = m.number(logical, session), width = Math.max(0, (r.width - arrow * 2) * Math.max(0, Math.min(1, (value - min) / Math.max(1, max - min))));
       if (width) picture(`${id}:fill`, skin("glasssgauge_fill"), { x: r.x + arrow, y: y + size * 0.5, width, height: size * 0.25 }, true);

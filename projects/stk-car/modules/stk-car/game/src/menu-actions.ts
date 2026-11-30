@@ -3,6 +3,26 @@ import { setUiLanguage, sourceText, tr } from "./localization.js";
 import { optionPages, optionTabs, trackSections } from "./menu-state.js";
 import type { PcSession, Screen } from "./session.js";
 import { courseFor, courses } from "./courses.js";
+import { bindingConflict, isKeyAction, sensedKey } from "./keyboard.js";
+
+function bindingAction(session: PcSession) {
+  const dialog = session.menu.dialog;
+  if (dialog?.page !== "press_a_key_dialog" || !dialog.purpose?.startsWith("binding:")) return undefined;
+  const action = dialog.purpose.slice("binding:".length);
+  return isKeyAction(action) ? action : undefined;
+}
+
+function assignBinding(session: PcSession, key: string | null): void {
+  const action = bindingAction(session);
+  if (!action) return;
+  session.menu.bindingKey = undefined;
+  if (key && bindingConflict(session.settings.keyboard, action, key)) {
+    session.menu.status = tr("This key is already assigned in this section. Try another key.", "此键已绑定到本组的其他操作，请按另一个键。");
+    return;
+  }
+  session.settings.keyboard[action] = key;
+  session.menu.close();
+}
 
 export function menuPageFor(session: PcSession): string {
   const pages: Partial<Record<Screen, string>> = { kart: "karts", setup: "race_setup", tracks: "tracks_and_gp", "track-info": "track_info" };
@@ -142,9 +162,23 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
     if (purpose === "quit") { app_request_exit(); m.close(); }
     else if (purpose === "delete-player" && m.profiles.length > 1) { m.profiles.splice(m.player, 1); m.player = 0; m.close(); }
     else { m.close(); m.preview(); }
-  } else if (m.dialog && ["apply", "accept", "assignEsc", "assignNone", "ok"].includes(id)) { m.close(); }
+  } else if (!mobile && bindingAction(session) && (id === "assignEsc" || id === "assignNone")) assignBinding(session, id === "assignEsc" ? "Escape" : null);
+  else if (m.dialog && ["apply", "accept", "assignEsc", "assignNone", "ok"].includes(id)) { m.close(); }
   else m.preview();
   changed();
+}
+
+export function pollMenuBinding(session: PcSession, changed: () => void): boolean {
+  if (!bindingAction(session)) return false;
+  const m = session.menu;
+  if (input_key_just_pressed("Escape")) {
+    m.close(); changed(); return true;
+  }
+  m.bindingKey ??= sensedKey();
+  if (m.bindingKey && !input_key_pressed(m.bindingKey)) {
+    assignBinding(session, m.bindingKey); changed();
+  }
+  return true;
 }
 
 export function pollMenuText(session: PcSession, changed: () => void): boolean {

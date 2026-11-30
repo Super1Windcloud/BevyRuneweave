@@ -19,6 +19,7 @@ export class MenuState {
   values: Record<string, string | number | boolean> = {};
   fields: Record<string, string> = {};
   editing = "";
+  bindingKey: string | undefined;
   status = "";
   track = defaultCourse.id;
   grandPrix = menuData.grandPrix[0]?.id ?? "";
@@ -35,8 +36,8 @@ export class MenuState {
   draftName = "";
   selectedRow = 0;
   show(page: string): void { this.page = page; this.status = ""; this.editing = ""; }
-  popup(page: string, title: string, purpose = ""): void { this.dialog = { page, title, purpose }; this.editing = ""; this.status = ""; }
-  close(): void { this.dialog = null; this.editing = ""; this.status = ""; }
+  popup(page: string, title: string, purpose = ""): void { this.dialog = { page, title, purpose }; this.editing = ""; this.bindingKey = undefined; this.status = ""; }
+  close(): void { this.dialog = null; this.editing = ""; this.bindingKey = undefined; this.status = ""; }
   get activePage(): string { return this.dialog?.page ?? this.page; }
   get selectedTrack() { return menuData.tracks.find((track) => track.id === this.track) ?? menuData.tracks.find((track) => track.id === "lighthouse")!; }
   key(id: string): string { return `${this.activePage}:${id}`; }

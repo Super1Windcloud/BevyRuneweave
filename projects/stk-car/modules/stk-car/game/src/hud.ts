@@ -6,7 +6,9 @@ import type { FrameMetrics } from "./performance.js";
 import { menuSound } from "./sound.js";
 import { isChinese, sourceText, tr } from "./localization.js";
 import { mountSourceMenu, textFieldColors, type MenuButton, type MenuHost } from "./menu-view.js";
-import { pollMenuText } from "./menu-actions.js";
+import { pollMenuBinding, pollMenuText } from "./menu-actions.js";
+import { pressedMenuAction } from "./keyboard.js";
+import type { Rect } from "./gui-layout.js";
 import { raceHudLayout } from "./hud-layout.js";
 import { resources } from "./resources.js";
 
@@ -57,6 +59,11 @@ function mainIcon(id: string, parent: string, value: string, icon: string, actio
   if (!small) label(`${id}-label`, id, value, dimensions.mobile ? 16 : 21, { height: dimensions.mobile ? 36 : 50 }, [0, 0, 0, 1]);
   buttons.push({ id, action, base: [0, 0, 0, 0], icon: `ui/${icon}.png`, focusIcon: small ? undefined : `ui/${icon}_focus.png`, hint: small ? value : undefined });
 }
+function setRowBounds(first: number, row: Rect, width: number): void {
+  const count = buttons.length - first;
+  const gap = (row.width - width * count) / Math.max(1, count - 1);
+  for (let i = 0; i < count; i++) buttons[first + i].bounds = { ...row, x: row.x + (width + gap) * i, width };
+}
 function mountMainMenu(session: PcSession, act: (action: () => void) => () => void, layout: Layout): void {
   const parent = "main-surface";
   node(parent, "root", { position: "absolute", left: layout.mobile ? layout.left : 0, top: layout.mobile ? layout.top : 0, width: layout.mobile ? layout.width - layout.left - layout.right : layout.width, height: layout.mobile ? layout.height - layout.top - layout.bottom : layout.height });
@@ -73,9 +80,10 @@ function mountMainMenu(session: PcSession, act: (action: () => void) => () => vo
   mainIcon("multiplayer", "main-cards", tr("Splitscreen Multiplayer", "分屏多人游戏"), "menu_multi", chooseKarts(2), size);
   mainIcon("online", "main-cards", tr("Online", "在线"), "menu_online", open("online"), size);
   mainIcon("addons", "main-cards", tr("Addons", "附加组件"), "menu_addons", open("addons_screen"), size);
+  if (!layout.mobile) setRowBounds(0, { x: layout.width * 0.05, y: layout.height * 0.51, width: layout.width * 0.90, height: layout.height * 0.31 }, layout.width * 0.90 * 0.18);
   focus = 1;
   node("profile", parent, { position: "absolute", top: 2, right: 2, width: "27%", height: layout.mobile ? 32 : 30 * unit, alignItems: "center", justifyContent: "center" }, "button");
-  buttons.push({ id: "profile", action: open("user_screen"), base: [0, 0, 0, 0] });
+  buttons.push({ id: "profile", action: open("user_screen"), base: [0, 0, 0, 0], bounds: { x: layout.width * 0.73 - 2, y: 2, width: layout.width * 0.27, height: 30 * unit } });
   image("profile-background", "profile", "ui/profile.png", { position: "absolute", width: "100%", height: "100%", imageMode: "stretch" });
   label("profile-name", "profile", session.menu.profiles[session.menu.player] === "Player" ? tr("Player", "玩家") : session.menu.profiles[session.menu.player], layout.mobile ? 18 : 21, {}, [0, 0, 0, 1]);
   image("bottom-bar", parent, "ui/bottom_bar.png", { position: "absolute", bottom: 0, width: "100%", height: "8.5%", imageMode: "stretch" });
@@ -91,7 +99,9 @@ function mountMainMenu(session: PcSession, act: (action: () => void) => () => vo
     ["about", tr("About", "关于"), "main_about", open("credits")],
     ["quit", tr("Quit", "退出"), "main_quit", act(() => session.menu.popup("confirm_dialog", tr("Quit SuperTuxKart?", "退出 SuperTuxKart？"), "quit"))],
   ];
-  for (const [id, name, icon, action] of tools) mainIcon(id, "main-bottom", name, icon, action, layout.mobile ? 44 : Math.min(layout.width * 0.047, 54 * unit), true);
+  const toolSize = layout.mobile ? 44 : Math.min(layout.width * 0.047, 54 * unit), firstTool = buttons.length;
+  for (const [id, name, icon, action] of tools) mainIcon(id, "main-bottom", name, icon, action, toolSize, true);
+  if (!layout.mobile) setRowBounds(firstTool, { x: layout.width * 0.57, y: layout.height * 0.92, width: layout.width * 0.42, height: layout.height * 0.08 }, toolSize);
   label("tool-tip", parent, "", 18, { position: "absolute", bottom: "9%", right: "1%", background: [1, 0.93, 0.7, 0.95], padding: 6, display: "none" }, [0, 0, 0, 1]);
 }
 function heading(title: string, subtitle: string): void {
@@ -217,19 +227,64 @@ function highlight(): void {
     if (hint) { ui_set_text("tool-tip", hint, 18, 0, 0, 0, 1); labels.set("tool-tip", hint); }
   }
 }
+function moveFocus(next: number): void {
+  if (next === focus) return;
+  focus = next; highlight(); menuSound("plopp"); focused(buttons[focus].id);
+}
+function advanceFocus(direction: -1 | 1): void {
+  moveFocus((focus + direction + buttons.length) % buttons.length);
+}
+function navigate(horizontal: boolean, direction: -1 | 1): void {
+  const current = buttons[focus], origin = current.bounds;
+  if (horizontal && current.adjust) { current.adjust(direction); return; }
+  if (!origin) { advanceFocus(direction); return; }
+  const axis = horizontal ? "x" : "y", size = horizontal ? "width" : "height";
+  const cross = horizontal ? "y" : "x", crossSize = horizontal ? "height" : "width";
+  let nearest = focus, wrap = focus, distance = Infinity, wrapDistance = Infinity;
+  for (const [index, button] of buttons.entries()) {
+    const target = button.bounds;
+    if (index === focus || !target || current.adjust && current.adjust === button.adjust) continue;
+    const gap = direction > 0 ? target[axis] - origin[axis] - origin[size] : origin[axis] - target[axis] - target[size];
+    const overlap = Math.min(origin[cross] + origin[crossSize], target[cross] + target[crossSize]) - Math.max(origin[cross], target[cross]);
+    if (horizontal && overlap <= 0) continue;
+    const offset = Math.abs(origin[cross] + origin[crossSize] / 2 - target[cross] - target[crossSize] / 2);
+    const score = gap * (horizontal ? 1 : 10) + offset;
+    if (gap >= -0.01 && score < distance) { nearest = index; distance = score; }
+    if (score < wrapDistance) { wrap = index; wrapDistance = score; }
+  }
+  moveFocus(nearest === focus ? wrap : nearest);
+}
 export function pollButtons(): void {
   if (!buttons.length) return;
   const pointer = input_primary_pointer(), position = `${pointer.x}:${pointer.y}`;
   if (position !== pointerPosition && !dimensions.mobile && typeof ui_button_hovered === "function") {
     pointerPosition = position;
     const hovered = buttons.findIndex((button) => ui_button_hovered(button.id));
-    if (hovered >= 0 && hovered !== focus) { focus = hovered; highlight(); menuSound("plopp"); focused(buttons[focus].id); }
+    if (hovered >= 0) moveFocus(hovered);
   }
   for (let i = 0; i < buttons.length; i++) if (ui_button_just_pressed(buttons[i].id)) { focus = i; menuSound("appear"); buttons[i].action(); return; }
   if (pollMenuText(menuSession, menuChanged)) return;
+  if (!dimensions.mobile) {
+    if (pollMenuBinding(menuSession, menuChanged)) return;
+    const action = pressedMenuAction(menuSession.settings.keyboard);
+    switch (action) {
+      case "menuUp": navigate(false, -1); break;
+      case "menuDown": navigate(false, 1); break;
+      case "menuLeft": navigate(true, -1); break;
+      case "menuRight": navigate(true, 1); break;
+      case "menuSelect": menuSound("appear"); buttons[focus]?.action(); break;
+      case "menuCancel":
+        if (menuSession.screen === "main" && !menuSession.menu.dialog) buttons.find((button) => button.id === "quit")?.action();
+        else { menuSession.back(); menuChanged(); }
+        break;
+      default:
+        if (input_key_just_pressed("Tab")) advanceFocus(input_key_pressed("ShiftLeft") || input_key_pressed("ShiftRight") ? -1 : 1);
+    }
+    return;
+  }
   const previous = input_key_just_pressed("ArrowLeft") || input_key_just_pressed("ArrowUp");
   const next = input_key_just_pressed("ArrowRight") || input_key_just_pressed("ArrowDown") || input_key_just_pressed("Tab");
-  if (buttons.length && (previous || next)) { focus = (focus + (previous ? -1 : 1) + buttons.length) % buttons.length; highlight(); menuSound("plopp"); focused(buttons[focus].id); }
+  if (previous || next) advanceFocus(previous ? -1 : 1);
   if (input_key_just_pressed("Enter")) { menuSound("appear"); buttons[focus]?.action(); }
 }
 export function readLayout(mobile = false): Layout {
@@ -302,6 +357,7 @@ export function mountHud(session: PcSession, layout: Layout, changed: () => void
     button("restart-race", "pause-panel", tr("Restart Race", "重新比赛"), start, { width }, "ui/restart.png");
     if (!gp) button("new-race", "pause-panel", tr("New Race", "新的比赛"), act(() => session.chooseNewRace()), { width }, "ui/menu_race.png");
     button("leave-race", "pause-panel", gp ? tr("Leave Grand Prix", "退出大奖赛") : tr("Exit to Menu", "返回主菜单"), act(() => { if (gp) session.leaveGrandPrix(); else session.screen = "main"; }), { width }, "ui/main_quit.png");
+    if (!mobile) setRowBounds(0, { x: layout.width * 0.14, y: layout.height * 0.42, width: layout.width * 0.72, height: layout.height * 0.26 }, layout.width * 0.72 * (gp ? 0.32 : 0.24));
   } else if (session.grandPrix && (screen === "finished" || screen === "gp-ready")) {
     preferredFocus = mountGrandPrix(session, layout, changed, start);
   } else if (screen === "finished" && mobile) {
@@ -319,6 +375,7 @@ export function mountHud(session: PcSession, layout: Layout, changed: () => void
     button("race-again", "result-actions", tr("Race Again", "再来一局"), start, { height: 54 });
     button("choose-new-race", "result-actions", tr("New Race", "新的比赛"), act(() => session.chooseNewRace()), { height: 54 });
     button("result-menu", "result-actions", tr("Main Menu", "主菜单"), act(() => { session.screen = "main"; }), { height: 54 });
+    setRowBounds(0, { x: layout.width * 0.14, y: layout.height * 0.7, width: layout.width * 0.6, height: 54 }, layout.width * 0.18);
   } else if (screen === "notice") {
     heading(session.noticeTitle, ""); centeredPanel("notice-panel");
     label("notice-text", "notice-panel", session.noticeText, 22);

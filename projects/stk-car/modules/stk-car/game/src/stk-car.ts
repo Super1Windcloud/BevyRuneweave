@@ -1,4 +1,5 @@
-import { TouchControls, readControls, type Layout } from "./controls.js";
+import { TouchControls, readTouchControls, type Layout } from "./controls.js";
+import { DesktopKeyboard, pressedBinding } from "./keyboard.js";
 import { mountHud, pollButtons, readLayout, updateHud, updateTouchControls, updatePerformance, updateResourceStatus } from "./hud.js";
 import { FrameProfiler, type FrameMetrics } from "./performance.js";
 import { angleDelta, engineMaxSpeed, fixedStep, interpolate, type PickupPlacement, type Pose, type Race } from "./race.js";
@@ -16,6 +17,7 @@ import { Weather, weatherModel } from "./weather.js";
 const callbacks = globalThis as unknown as RuneweaveCallbacks;
 const session = new PcSession();
 const touch = new TouchControls();
+let keyboard = new DesktopKeyboard();
 const mobile = ["android", "ios"].includes(app_platform());
 const profiler = new FrameProfiler();
 const sound = new GameAudio();
@@ -235,6 +237,7 @@ function loadScene(load: SceneLoad): void {
   const { course } = load;
   if (!session.grandPrix) session.settings.trackId = course.id;
   session.start(); accumulator = 0; uiClock = 0; lookBack = false;
+  keyboard = new DesktopKeyboard();
   wheelAngles.clear(); pickupVisible.clear(); trapIds.clear();
   camera = { ...session.race.player };
   const raceScene = prepareRace(course, session.race);
@@ -333,6 +336,7 @@ function load(): void {
   sound.reset();
   const stored = storage_read("pc-race-settings-v1");
   session.settings = parseSettings(stored.state === "ok" ? stored.value : "{}"); session.screen = "main";
+  keyboard = new DesktopKeyboard();
   session.grandPrix = undefined;
   session.menu.track = session.settings.trackId;
   setUiLanguage(session.settings.language); session.menu.close(); session.menuHistory = [];
@@ -347,8 +351,14 @@ callbacks.on_script_reloaded = load;
 callbacks.on_suspend = () => { if (session.screen === "race") { session.screen = "paused"; refreshUi(); } };
 function updateGame(frameDt: number): void {
   if (!Number.isFinite(frameDt) || frameDt < 0) return;
-  if (input_key_just_pressed("F3")) { showPerformance = !showPerformance; updatePerformance(lastMetrics, showPerformance && session.screen !== "main"); }
-  if (input_key_just_pressed("Escape")) { if (session.menu.editing) session.menu.editing = ""; else session.back(); refreshUi(); return; }
+  const { wasd, keyboard: bindings, steeringAssist } = session.settings;
+  if (input_key_just_pressed("F3") && (mobile || session.menu.dialog?.page !== "press_a_key_dialog" && !Object.values(bindings).includes("F3"))) {
+    showPerformance = !showPerformance; updatePerformance(lastMetrics, showPerformance && session.screen !== "main");
+  }
+  const inRace = session.screen === "race" || session.screen === "paused";
+  if (mobile ? input_key_just_pressed("Escape") : inRace && pressedBinding(bindings.pause)) {
+    if (session.menu.editing) session.menu.editing = ""; else session.back(); refreshUi(); return;
+  }
   const previousScreen = session.screen;
   pollButtons();
   // Honor Back/selection input before a completed download can replace the current menu.
@@ -375,7 +385,11 @@ function updateGame(frameDt: number): void {
     if (worldReady && ["paused", "finished"].includes(session.screen)) render(1, 0);
     return;
   }
-  const controls = readControls(touch, layout, mobile, session.settings.wasd, { race: session.race, steeringAssist: session.settings.steeringAssist }); lookBack = controls.lookBack ?? false;
+  if (!mobile && previousScreen !== "race") return;
+  const controls = mobile
+    ? readTouchControls(touch, layout, wasd, { race: session.race, steeringAssist })
+    : keyboard.read(bindings, wasd, input_key_pressed, input_key_just_pressed);
+  lookBack = controls.lookBack ?? false;
   if (mobile) updateTouchControls(touch, layout);
   if (session.race.phase === "racing") { pendingItem ||= controls.useItem; pendingRescue ||= controls.rescue; }
   accumulator += dt;
