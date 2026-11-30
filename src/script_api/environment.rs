@@ -1,4 +1,5 @@
 use bevy::{
+    light::NotShadowCaster,
     pbr::{DistanceFog, FogFalloff},
     prelude::*,
 };
@@ -22,6 +23,26 @@ struct EnvironmentSpec {
     direction: [f32; 3],
     background: [f32; 3],
     fog: Option<FogSpec>,
+    #[serde(default)]
+    shadows: bool,
+}
+
+pub(super) fn exclude_unlit_and_transparent_shadow_casters(
+    mut commands: Commands,
+    materials: Option<Res<Assets<StandardMaterial>>>,
+    meshes: Query<
+        (Entity, &MeshMaterial3d<StandardMaterial>),
+        Added<MeshMaterial3d<StandardMaterial>>,
+    >,
+) {
+    let Some(materials) = materials else { return };
+    for (entity, material) in &meshes {
+        if materials.get(&material.0).is_some_and(|material| {
+            material.unlit || !matches!(material.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_))
+        }) {
+            commands.entity(entity).insert(NotShadowCaster);
+        }
+    }
 }
 
 pub(super) fn scene_set_environment(
@@ -93,6 +114,7 @@ pub(super) fn scene_set_environment(
             let [r, g, b] = spec.sun;
             light.color = Color::srgb(r, g, b);
             light.illuminance = spec.illuminance;
+            light.shadow_maps_enabled = spec.shadows;
             transform.rotation = rotation;
         }
         for camera in cameras {
@@ -125,17 +147,48 @@ mod tests {
     };
 
     #[test]
+    fn gltf_sky_and_weather_are_excluded_but_cutout_foliage_casts_shadows() {
+        let mut app = App::new();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.add_systems(Update, exclude_unlit_and_transparent_shadow_casters);
+        let mut spawn = |material: StandardMaterial| {
+            let handle = app
+                .world_mut()
+                .resource_mut::<Assets<StandardMaterial>>()
+                .add(material);
+            app.world_mut().spawn(MeshMaterial3d(handle)).id()
+        };
+        let sky = spawn(StandardMaterial {
+            unlit: true,
+            ..default()
+        });
+        let weather = spawn(StandardMaterial {
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        });
+        let foliage = spawn(StandardMaterial {
+            alpha_mode: AlphaMode::Mask(0.5),
+            ..default()
+        });
+        app.update();
+        assert!(app.world().get::<NotShadowCaster>(sky).is_some());
+        assert!(app.world().get::<NotShadowCaster>(weather).is_some());
+        assert!(app.world().get::<NotShadowCaster>(foliage).is_none());
+    }
+
+    #[test]
     fn environment_updates_real_resources_and_rejects_invalid_values_transactionally()
     -> Result<(), InteropError> {
         let mut world = World::new();
         world.init_resource::<AppScriptFunctionRegistry>();
         world.init_resource::<AppTypeRegistry>();
         let camera = world.spawn(Camera3d::default()).id();
+        let sun = world.spawn(DirectionalLight::default()).id();
         let attachment = ScriptAttachment::StaticScript(Handle::<ScriptAsset>::default());
         let cache = WorldGuard::setup_cache(&world, CurrentScriptAttachment(Some(attachment)));
         WorldGuard::with_static_guard(&mut world, cache, |guard| {
             let context = FunctionCallContext::new(Language::Unknown);
-            let valid = r#"{"ambient":[0.2,0.3,0.4],"brightness":350,"sun":[0.2,0.2,0.3],"illuminance":6000,"direction":[-1,2,1],"background":[0.3,0.4,1],"fog":{"color":[0.1,0.2,0.3,0.5],"start":20,"end":160}}"#;
+            let valid = r#"{"ambient":[0.2,0.3,0.4],"brightness":350,"sun":[0.2,0.2,0.3],"illuminance":6000,"direction":[-1,2,1],"background":[0.3,0.4,1],"fog":{"color":[0.1,0.2,0.3,0.5],"start":20,"end":160},"shadows":true}"#;
             assert!(scene_set_environment(context.clone(), valid.into())?);
             for invalid in [
                 valid.replace("6000", "-1"),
@@ -148,6 +201,12 @@ mod tests {
             }
             guard.with_world(|world| {
                 assert_eq!(world.resource::<GlobalAmbientLight>().brightness, 350.0);
+                assert!(
+                    world
+                        .get::<DirectionalLight>(sun)
+                        .unwrap()
+                        .shadow_maps_enabled
+                );
                 assert!(matches!(
                     world.get::<DistanceFog>(camera).unwrap().falloff,
                     FogFalloff::Linear {
@@ -158,12 +217,22 @@ mod tests {
             })?;
             assert!(scene_set_environment(
                 context,
-                valid.replace(
-                    r#"{"color":[0.1,0.2,0.3,0.5],"start":20,"end":160}"#,
-                    "null"
-                )
+                valid
+                    .replace(
+                        r#"{"color":[0.1,0.2,0.3,0.5],"start":20,"end":160}"#,
+                        "null"
+                    )
+                    .replace(r#","shadows":true"#, "")
             )?);
-            guard.with_world(|world| assert!(world.get::<DistanceFog>(camera).is_none()))
+            guard.with_world(|world| {
+                assert!(world.get::<DistanceFog>(camera).is_none());
+                assert!(
+                    !world
+                        .get::<DirectionalLight>(sun)
+                        .unwrap()
+                        .shadow_maps_enabled
+                );
+            })
         })
     }
 }

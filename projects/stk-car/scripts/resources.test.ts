@@ -109,6 +109,32 @@ test("an additional race uses the downloaded scene and minimap", () => {
   assert.equal(game.images.get("map"), root + course.minimap.image);
   assert.equal(JSON.parse(game.saved.get("pc-race-settings-v1")!).trackId, course.id);
 });
+test("the lighthouse renders moving rain with the follow camera while Hacienda stays dry", () => {
+  for (const track of ["lighthouse", "hacienda"]) {
+    const game = load("en-US", "android");
+    game.click("singleplayer"); game.click("gui:karts:continue"); game.click("gui:race_setup:mode-normal");
+    game.click(`gui:tracks_and_gp:track:${track}`); game.click("gui:track_info:start");
+    assert.equal(game.environment.updates.at(-1)?.shadows, track === "hacienda");
+    if (track === "hacienda") { assert.equal(game.models.has("track-weather"), false); continue; }
+    assert.equal(game.models.get("track-weather"), "models/weather-rain.glb");
+    const y = game.transforms.get("track-weather")![1];
+    game.frame(0.1);
+    assert.ok(Math.abs(game.transforms.get("track-weather")![1] - y + 3) < 0.001);
+    game.press("Escape");
+    const pausedY = game.transforms.get("track-weather")![1];
+    game.frame(0.1);
+    assert.equal(game.transforms.get("track-weather")![1], pausedY);
+  }
+});
+test("a host with the previous environment schema still starts a daytime race", () => {
+  const game = load("en-US", "android");
+  game.environment.acceptsShadows = false;
+  game.click("singleplayer"); game.click("gui:karts:continue"); game.click("gui:race_setup:mode-normal");
+  game.click("gui:tracks_and_gp:track:hacienda"); game.click("gui:track_info:start");
+  assert.equal(game.models.get("track"), courseFor("hacienda")!.trackModel);
+  assert.ok(game.images.has("map"));
+  assert.ok(game.environment.updates.length >= 2 && game.environment.updates.every((spec) => !("shadows" in spec)));
+});
 test("the race loads its selected models from the details page and waits for rendered frames", () => {
   const readiness = { models: "loading", frame: 0 } as { models: "loading" | "ready" | "failed"; frame: number };
   const game = load("en-US", "android", undefined, [], undefined, readiness);

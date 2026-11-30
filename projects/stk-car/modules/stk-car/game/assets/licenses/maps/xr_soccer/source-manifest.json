@@ -1,7 +1,9 @@
 {
   "textures/city_checker.png": "ed92dac1cae0b759f408bb340c09b87ac49ef2b3c5f4090915761cb63be512f6",
+  "textures/materials.xml": "10fcd124d6825a4f77af257447c525b5272440a10ee12f16403f8bddf856344a",
   "textures/stk_corrugMetal_a.png": "7279e60f167f4bbfa5f35d0d95a9bd09299ddbd9966da77c9f2255309d129fd9",
   "textures/stk_darkGrayMetal_a.png": "052596dcbb7e7404cc458581c5bb35d2967a1a85f5aef19d7e8d6a6df5dd32e3",
+  "textures/stk_greyMetal_a_Normal.png": "224e2e590fa40350b8bbd2e98e974120812a5ba6562476185b878fb617a7c677",
   "textures/stk_greyMetal_a.png": "3a962056d2cf86fe60435fb88b9fe84e0913c497997a318dd1f49012fcdd5294",
   "textures/stkcrowd_lowPoly_b.png": "1c533711acc3513ade56eec4c220342b99cbd6bf8e9043d9a461c333c7bd0b0e",
   "tracks/xr_soccer/acid_lake.jpg": "8fdb71d77ca13c6d3f863df7f66dd3c52027859aa49a91d36b95bd315204adb3",

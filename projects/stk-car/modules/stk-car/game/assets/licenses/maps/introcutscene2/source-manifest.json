@@ -1,6 +1,9 @@
 {
+  "textures/grass2_nm.jpg": "5e4283e6dec60aab838c4d9949b1dffaa561fd3ddf8ed21cc6f9e3fd15d856ed",
   "textures/grass2.jpg": "a864387fa7de3bf1a080d986f0d9c46f6d5ae52dac50023bb201313d85b9e8f7",
+  "textures/materials.xml": "10fcd124d6825a4f77af257447c525b5272440a10ee12f16403f8bddf856344a",
   "textures/nolok_character.png": "0e2a25bc916a28332a16d91f935ce47b246806f6bde46bcbd5c9bb730eac0152",
+  "textures/sakura_leaves_alpha.jpg": "f1de310e67958b4de8f63537457cd6c0182962f5082e81bf7bd035eea0e346b7",
   "textures/sakura_leaves.jpg": "507836d59425a57da85417dd4b74f81c6ef9250244aa3095ea9fd990e4076953",
   "textures/skybox/genericskybox_bottom.jpg": "f504a45878ebe94484f739eea569fe831929c634effde310e6db0f06961b5223",
   "textures/skybox/genericskybox_east.jpg": "44309ee8b26025127ccaf2319d652072c98880dd34b58664cfdb828738f168a0",

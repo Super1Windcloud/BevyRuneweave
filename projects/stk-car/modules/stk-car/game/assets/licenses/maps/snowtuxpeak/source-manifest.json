@@ -1,5 +1,6 @@
 {
   "music/snowmountain.music": "a970fbc068c079880d35550142cb6f335d89a15ee622bb7c89fc500657649ec9",
+  "textures/coniferous_tree_alpha.jpg": "9eb57c46aa55ee478a03736233c29b0c73671aca2964c0657bd8dfe7d387e09b",
   "textures/coniferous_tree.jpg": "1df86fd957c678b9e2799a3c3aba9cafdb4bfd0230b7b724334d21120658de1e",
   "textures/cottage_wall1.jpg": "bcff85c7f08a7dcd60ecf5b390335b411bed2c52584cebdbb899fc2c9b66b44b",
   "textures/cottage_wall2.jpg": "5949c59bd32332ce7cd81ac31b5f1d7614203d9c055d3a2a8ecfb6bc6684f401",
@@ -7,6 +8,7 @@
   "textures/deprecated/logs.png": "88034b3b4e448fe403e8e29db9c212982209d087a8985d46ff5e4db1177563f4",
   "textures/greenice.png": "9514c2166530c9f4be37d64829db30161cc0e960bd03c819ac1b6421da993cb7",
   "textures/ice.png": "3c82b2a40ae48854b2d3d5412ec3eed65a2e5bc4b6c118b01cd1308559a6151c",
+  "textures/materials.xml": "10fcd124d6825a4f77af257447c525b5272440a10ee12f16403f8bddf856344a",
   "textures/oldWood.png": "2ad985c683998a941917b1c016ca04efb42d26137499a2296ba5654a6c542011",
   "textures/palmtree.png": "b8f4e77c29dcaa579537f9beb8ac4547eeebf20ddfacab8320d466eb74225dcd",
   "textures/wood_planks1.jpg": "b9a613c139fb99cb1edf547fb115ec637842b060de6642f738163f48e58e777e",

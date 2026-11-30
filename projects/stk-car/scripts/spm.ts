@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 
 /** SPM v1 layout: stk-code/src/graphics/sp_mesh_loader.cpp. Bake its stored straight pose. */
-export interface SpmMaterial { texture: string; secondary: string; }
+export interface SpmMaterial { texture: string; secondary: string; normalMap?: string; alphaMask?: string; }
 export interface SpmPrimitive {
   positions: number[];
   normals: number[];
@@ -11,6 +11,7 @@ export interface SpmPrimitive {
   material: number;
 }
 export interface SpmMesh { materials: SpmMaterial[]; primitives: SpmPrimitive[]; }
+export interface PointLight { name: string; translation: number[]; color: number[]; intensity: number; range: number; }
 
 /** Match KartModel's wheel graphics radius without moving its author-defined axle pivot. */
 export function wheelRadius(mesh: SpmMesh): number {
@@ -121,7 +122,9 @@ export function readSpm(data: Buffer): SpmMesh {
 }
 
 /** A self-contained GLB with embedded PNG/JPEG textures; no machine-local URIs. */
-export function writeGlb(mesh: SpmMesh, resolveTexture: (name: string) => string, shaders: Map<string, string>): Buffer {
+export function writeGlb(mesh: SpmMesh, resolveTexture: (name: string) => string, shaders: Map<string, string>, options: {
+  lights?: PointLight[]; readTexture?: (path: string, mask?: string) => Buffer;
+} = {}): Buffer {
   const chunks: Buffer[] = [];
   const bufferViews: Record<string, number>[] = [];
   const accessors: Record<string, unknown>[] = [];
@@ -157,29 +160,31 @@ export function writeGlb(mesh: SpmMesh, resolveTexture: (name: string) => string
   const images: Record<string, unknown>[] = [];
   const textures: Record<string, number>[] = [];
   const textureCache = new Map<string, number>();
+  function embedTexture(path: string, mask?: string): number {
+    const key = JSON.stringify([path, mask]);
+    const cached = textureCache.get(key);
+    if (cached !== undefined) return cached;
+    const image = options.readTexture ? options.readTexture(path, mask) : readFileSync(path);
+    const mimeType = image[0] === 0x89 ? "image/png" : image[0] === 0xff ? "image/jpeg" : "";
+    if (!mimeType) throw new Error(`Unsupported texture format: ${path}`);
+    const texture = textures.length;
+    textures.push({ source: images.length, sampler: 0 });
+    images.push({ bufferView: append(image), mimeType });
+    textureCache.set(key, texture);
+    return texture;
+  }
   const materials = mesh.materials.map((spec) => {
-    let texture: number | undefined;
-    if (spec.texture) {
-      const path = resolveTexture(spec.texture);
-      texture = textureCache.get(path);
-      if (texture === undefined) {
-        const image = readFileSync(path);
-        const mimeType = image[0] === 0x89 ? "image/png" : image[0] === 0xff ? "image/jpeg" : "";
-        if (!mimeType) throw new Error(`Unsupported texture format: ${path}`);
-        texture = textures.length;
-        textures.push({ source: images.length, sampler: 0 });
-        images.push({ bufferView: append(image), mimeType });
-        textureCache.set(path, texture);
-      }
-    }
+    const texture = spec.texture ? embedTexture(resolveTexture(spec.texture), spec.alphaMask) : undefined;
     const shader = shaders.get(spec.texture) ?? "solid";
+    const unlit = shader === "unlit" || shader === "unlit-blend";
     return {
       name: spec.texture.split(/[\\/]/).at(-1) || "untextured",
       doubleSided: true,
       pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 0.85, ...(texture === undefined ? {} : { baseColorTexture: { index: texture } }) },
-      alphaMode: ["alphablend", "additive"].includes(shader) ? "BLEND" : ["alphatest", "grass"].includes(shader) ? "MASK" : "OPAQUE",
+      alphaMode: ["alphablend", "additive", "unlit-blend"].includes(shader) ? "BLEND" : ["alphatest", "grass"].includes(shader) ? "MASK" : "OPAQUE",
+      ...(spec.normalMap && !unlit ? { normalTexture: { index: embedTexture(spec.normalMap) } } : {}),
       ...(shader === "additive" ? { emissiveFactor: [0.8, 0.8, 0.8], ...(texture === undefined ? {} : { emissiveTexture: { index: texture } }) } : {}),
-      ...(shader === "unlit" ? { extensions: { KHR_materials_unlit: {} } } : {}),
+      ...(unlit ? { extensions: { KHR_materials_unlit: {} } } : {}),
     };
   });
   const primitives = mesh.primitives.map((primitive) => ({
@@ -192,10 +197,18 @@ export function writeGlb(mesh: SpmMesh, resolveTexture: (name: string) => string
     indices: attribute(primitive.indices, 1, "SCALAR", 5123),
     material: primitive.material,
   }));
+  const lights = options.lights ?? [];
+  const extensionsUsed = [
+    ...(materials.some((material) => "extensions" in material) ? ["KHR_materials_unlit"] : []),
+    ...(lights.length ? ["KHR_lights_punctual"] : []),
+  ];
   const json = Buffer.from(JSON.stringify({
     asset: { version: "2.0", generator: "RuneWeave stk-car SPM converter" },
-    ...(materials.some((material) => "extensions" in material) ? { extensionsUsed: ["KHR_materials_unlit"] } : {}),
-    scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives }],
+    ...(extensionsUsed.length ? { extensionsUsed } : {}),
+    ...(lights.length ? { extensions: { KHR_lights_punctual: { lights: lights.map(({ name, color, intensity, range }) => ({ type: "point", name, color, intensity, range })) } } } : {}),
+    scene: 0, scenes: [{ nodes: [0, ...lights.map((_, index) => index + 1)] }],
+    nodes: [{ mesh: 0 }, ...lights.map(({ translation }, index) => ({ translation, extensions: { KHR_lights_punctual: { light: index } } }))],
+    meshes: [{ primitives }],
     materials, images, textures,
     samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }],
     accessors, bufferViews, buffers: [{ byteLength }],

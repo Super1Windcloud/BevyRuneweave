@@ -45,6 +45,7 @@ export function visitSceneModels(
   source: string, track: string, scene: XmlNode, readXml: (path: string) => XmlNode,
   mode: "render" | "collision", append: (path: string, matrix: number[], category: string) => void,
   library: (name: string) => void = () => {},
+  light?: (attributes: Record<string, string>, matrix: number[]) => void,
 ): void {
   function visit(node: XmlNode, directory: string, parent: number[], groups: Map<string, XmlNode>, stack: string[], category: string): void {
     if (node.tag === "lod") return;
@@ -53,6 +54,7 @@ export function visitSceneModels(
     if (attrs.if === "isEasterEgg" || attrs.scale && xyz(attrs.scale).includes(0)) return;
     if (mode === "render" ? interaction === "physics-only" : attrs.type === "movable" || ["none", "ghost", "movable"].includes(interaction)) return;
     const matrix = multiply(parent, sourceTransform(attrs));
+    if (node.tag === "light") light?.(attrs, matrix);
     if (node.tag === "library") {
       const name = attrs.name;
       if (!/^[\w-]+$/.test(name) || stack.includes(name)) throw new Error(`Invalid or recursive library ${name}`);

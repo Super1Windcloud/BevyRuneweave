@@ -817,6 +817,7 @@ impl Plugin for RuneweaveScriptApiPlugin {
                     clear_detached_storage_bindings,
                     packs::clear_detached_packs,
                     bind_pending_script_animations,
+                    environment::exclude_unlit_and_transparent_shadow_casters,
                 ),
             );
 

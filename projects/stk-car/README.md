@@ -16,7 +16,7 @@ just run-stk-car
 启动资源、资源清单、许可证及运行入口 `stk-car.js` 纳入 Git，大型赛道和美术资源按需从 Release 下载。
 运行入口由 TypeScript 构建生成；修改脚本后通过 `npm --prefix projects/stk-car run build` 重新生成，不手动编辑 JavaScript。
 
-只有重新转换或更新上游资源时，才需要本地官方资源包和源码目录：
+重新转换上游资源需要本地官方资源包、源码目录和 ImageMagick 的 `magick` 命令。ImageMagick 用于合成材质的透明遮罩。
 
 ```sh
 just prepare-stk-car /Users/super/demo/stk-assets /Users/super/demo/stk-code

@@ -24,6 +24,7 @@ use bevy::window::WindowPosition;
 use bevy::winit::WINIT_WINDOWS;
 use bevy::{
     asset::AssetPlugin,
+    light::CascadeShadowConfigBuilder,
     prelude::*,
     render::{Render, RenderApp, RenderSystems, view::window::ExtractedWindows},
     window::{AppLifecycle, MonitorSelection, PresentMode, WindowFocused, WindowResolution},
@@ -346,6 +347,17 @@ fn spawn_scene_camera(mut commands: Commands, settings: Option<Res<RuntimeRender
             shadow_maps_enabled: false,
             ..default()
         },
+        CascadeShadowConfigBuilder {
+            num_cascades: if cfg!(any(target_os = "android", target_os = "ios")) {
+                1
+            } else {
+                2
+            },
+            maximum_distance: 75.0,
+            first_cascade_far_bound: 18.0,
+            ..default()
+        }
+        .build(),
         Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.9, -0.55, 0.0)),
     ));
     commands.insert_resource(GlobalAmbientLight {

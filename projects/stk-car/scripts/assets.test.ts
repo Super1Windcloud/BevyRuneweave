@@ -6,6 +6,7 @@ import { halfFloat, readSpm } from "./spm.ts";
 import { trackData } from "../modules/stk-car/game/src/track-data.ts";
 import { courseModelPaths, mapScenes } from "../modules/stk-car/game/src/courses.ts";
 import { readLocalAsset } from "./asset-fixture.ts";
+import { weatherKinds, weatherModel } from "../modules/stk-car/game/src/weather.js";
 
 const assets = resolve(import.meta.dirname, "../modules/stk-car/game/assets");
 test("original menu and race music and effect resources are included in the asset manifest", () => {
@@ -28,7 +29,8 @@ test("SPM decoding rejects unsupported headers and truncated buffers", () => {
 
 test("all converted GLBs are self-contained with valid bounds, triangle indices and image signatures", () => {
   const paths = new Set([...mapScenes.flatMap(courseModelPaths), trackData.kartModel, ...trackData.wheels.map((wheel) => wheel.path),
-    trackData.menuSkyModel, ...Object.values(trackData.pickupModels), ...trackData.karts.flatMap((kart) => [kart.model, ...kart.wheels.map((wheel) => wheel.path)])]);
+    trackData.menuSkyModel, ...weatherKinds.map(weatherModel), ...Object.values(trackData.pickupModels),
+    ...trackData.karts.flatMap((kart) => [kart.model, ...kart.wheels.map((wheel) => wheel.path)])]);
   for (const path of paths) {
     const data = readLocalAsset(path);
     if (!data) continue;
@@ -44,6 +46,9 @@ test("all converted GLBs are self-contained with valid bounds, triangle indices 
       accessors: { bufferView: number; count: number; type: string; componentType: number }[];
       meshes: { primitives: { attributes: { POSITION: number }; indices: number }[] }[];
       images: { bufferView: number; mimeType: string; uri?: string }[];
+      textures: { source: number }[];
+      materials: { name: string; alphaMode: string; pbrMetallicRoughness: { baseColorTexture?: { index: number } }; normalTexture?: { index: number } }[];
+      extensions?: { KHR_lights_punctual?: { lights: { type: string; range: number }[] } };
     };
     assert.equal(gltf.asset.version, "2.0");
     const binary = data.subarray(28 + jsonSize);
@@ -68,6 +73,19 @@ test("all converted GLBs are self-contained with valid bounds, triangle indices 
     if (path === trackData.trackModel) {
       assert.equal(gltf.meshes[0].primitives.reduce((sum, primitive) => sum + gltf.accessors[primitive.indices].count / 3, 0), trackData.sceneMetadata.triangles);
       assert.ok(gltf.meshes[0].primitives.length < 200, "static batching reduces the original 285 draw primitives without removing triangles");
+    }
+    if (path === "models/hacienda-scene.glb") {
+      const lights = gltf.extensions?.KHR_lights_punctual?.lights;
+      assert.equal(lights?.length, 7);
+      assert.ok(lights.every((light) => light.type === "point" && light.range === 25));
+      assert.ok(gltf.materials.some((material) => material.name === "stktex_generic_WoodB.png" && material.normalTexture));
+      const brush = gltf.materials.find((material) => material.name === "sageBrush.jpg");
+      assert.equal(brush?.alphaMode, "MASK");
+      assert.equal(gltf.images[gltf.textures[brush.pbrMetallicRoughness.baseColorTexture!.index].source].mimeType, "image/png");
+    }
+    if (weatherKinds.some((kind) => weatherModel(kind) === path)) {
+      assert.equal(gltf.meshes[0].primitives.length, 1);
+      assert.equal(gltf.materials[0].alphaMode, "BLEND");
     }
   }
   for (const file of ["fonts/wqy-microhei.ttf", "branding/tux.png", "licenses/tux.txt", "licenses/lighthouse.txt", "licenses/stk-assets.txt"]) assert.ok(existsSync(join(assets, file)));

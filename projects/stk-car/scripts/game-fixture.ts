@@ -8,6 +8,7 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
   const texts = new Map<string, string>(), images = new Map<string, string>(), nodes = new Set<string>();
   const transforms = new Map<string, number[]>(), held = new Set<string>(), pressed = new Set<string>();
   const models = new Map<string, string>();
+  const environment = { acceptsShadows: true, updates: [] as { shadows?: boolean }[] };
   const kinds = new Map<string, string>(), parents = new Map<string, string>();
   const cameras: number[][] = [];
   const voices = new Map<string, { path: string; volume: number; speed: number; paused: boolean }>();
@@ -25,7 +26,13 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
     audio_play: (id: string, path: string, _loop: boolean, volume: number) => { voices.set(id, { path, volume, speed: 1, paused: false }); return true; },
     audio_update: (id: string, volume: number, speed: number, paused: boolean) => { const voice = voices.get(id); if (voice) Object.assign(voice, { volume, speed, paused }); return !!voice; },
     audio_stop: (id: string) => voices.delete(id), audio_clear: () => voices.clear(), audio_state: (id: string) => voices.has(id) ? "playing" : "missing",
-    scene_clear: () => { transforms.clear(); models.clear(); }, scene_set_3d_enabled: () => true, scene_set_environment: () => true,
+    scene_clear: () => { transforms.clear(); models.clear(); }, scene_set_3d_enabled: () => true,
+    scene_set_environment: (json: string) => {
+      const spec = JSON.parse(json);
+      if (!environment.acceptsShadows && "shadows" in spec) return false;
+      environment.updates.push(spec);
+      return true;
+    },
     scene_spawn: () => true, scene_set_model: (id: string, path: string) => { models.set(id, path); return true; }, scene_despawn: () => true,
     scene_models_state: sceneReadiness && ((ids: string[]) => {
       assert.ok(ids.includes("track") && ids.includes("sky"));
@@ -67,5 +74,5 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
     assert.ok(images.has("map"));
     for (let i = 0; i < 190; i++) frame();
   }
-  return { callbacks, frame, press, click, start, settle, downloads, packRequests, contacts, styles, saved, models, texts, images, nodes, parents, transforms, cameras, held, voices, resize: (w = 1000, h = height) => { width = w; height = h; } };
+  return { callbacks, frame, press, click, start, settle, downloads, packRequests, contacts, styles, saved, models, texts, images, nodes, parents, transforms, cameras, environment, held, voices, resize: (w = 1000, h = height) => { width = w; height = h; } };
 }

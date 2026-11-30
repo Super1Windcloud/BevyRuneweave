@@ -82,6 +82,8 @@
     "models/rear-right.glb",
     "models/small-nitro.glb",
     "models/tux.glb",
+    "models/weather-rain.glb",
+    "models/weather-snow.glb",
     "startup-manifest.json",
     "stk-car.js",
     "ui/back.png",

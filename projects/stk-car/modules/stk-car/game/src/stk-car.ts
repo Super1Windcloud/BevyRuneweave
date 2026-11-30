@@ -10,6 +10,7 @@ import { setUiLanguage, tr } from "./localization.js";
 import { resources } from "./resources.js";
 import { kartBackdropTransform, kartPreviewCamera } from "./kart-layout.js";
 import { type Course, type MapScene, courseFor, courseModelPaths, sceneFor } from "./courses.js";
+import { Weather, weatherModel } from "./weather.js";
 
 const callbacks = globalThis as unknown as RuneweaveCallbacks;
 const session = new PcSession();
@@ -30,15 +31,25 @@ let pendingRescue = false, pendingItem = false, lookBack = false;
 let worldReady = false;
 let previewId = "", previewAngle = 0;
 let camera: Pose = { ...session.race.player };
+const weatherId = "track-weather";
+let weather: Weather | undefined;
 type SceneLoad = { kind: "race"; course: Course; paths: string[] } | { kind: "preview"; scene: MapScene; view: NonNullable<MapScene["view"]>; paths: string[] };
 let pendingLoad: SceneLoad | undefined;
-let scenePreview: { view: NonNullable<MapScene["view"]>; angle: number } | undefined;
+let scenePreview: { scene: MapScene; view: NonNullable<MapScene["view"]>; angle: number } | undefined;
 let preparedTrack: { id: string; models: string[] } | undefined;
 type SceneWarmup = { models: string[]; elapsed: number; firstReadyFrame: number };
 let preparedRace: { key: string; actors: string[]; models: string[]; prewarm: SceneWarmup | undefined } | undefined;
 let detailWarmup: SceneWarmup | undefined;
 let warmup: (SceneWarmup & { target: "race" | "scene-preview" }) | undefined;
 const canWaitForScene = typeof scene_models_state === "function" && typeof scene_render_ready_frame === "function";
+let supportsSunShadows = true;
+function setEnvironment(lighting: MapScene["environment"], shadows: boolean): boolean {
+  if (supportsSunShadows) {
+    if (scene_set_environment(JSON.stringify({ ...lighting, shadows }))) return true;
+    supportsSunShadows = false;
+  }
+  return scene_set_environment(JSON.stringify(lighting));
+}
 function raceResources(course: Course, race = session.createRace(course)): string[] {
   return [...courseModelPaths(course), course.minimap.image, ...race.racers.flatMap((racer) => {
     const kart = trackData.karts.find((kart) => kart.id === racer.kartId)!;
@@ -115,13 +126,13 @@ function refreshUi(): void {
   updatePerformance(lastMetrics, showPerformance && session.screen !== "main");
 }
 function clearScene(): void {
-  scene_clear(); worldReady = false; preparedTrack = undefined; preparedRace = undefined; previewId = "";
+  scene_clear(); worldReady = false; preparedTrack = undefined; preparedRace = undefined; previewId = ""; weather = undefined;
 }
 function preparePreview(): void {
   if (previewId === session.settings.kartId) return;
   clearScene(); previewAngle = 0;
   const kart = trackData.karts.find((kart) => kart.id === session.settings.kartId)!;
-  scene_set_environment(JSON.stringify({ ambient: [1, 1, 1], brightness: 600, sun: [1, 0.95, 0.9], illuminance: 12000, direction: [1, 3, 2], background: [0.2, 0.17, 0.12], fog: null }));
+  setEnvironment({ ambient: [1, 1, 1], brightness: 600, sun: [1, 0.95, 0.9], illuminance: 12000, direction: [1, 3, 2], background: [0.2, 0.17, 0.12], fog: null }, false);
   spawn("preview-background", trackData.menuSkyModel, zeroPose());
   if (!resources.ensure([kart.model, ...kart.wheels.map((wheel) => wheel.path)], 80)) return;
   previewId = session.settings.kartId;
@@ -147,10 +158,14 @@ function prepareTrack(scene: MapScene): string[] {
   add("track", scene.trackModel);
   for (const [index, path] of (scene.trackModelParts ?? []).entries()) add(`track-part-${index}`, path);
   if (scene.skyModel) add("sky", scene.skyModel);
+  if (scene.weather) {
+    weather = new Weather(scene.weather);
+    add(weatherId, weatherModel(scene.weather.kind));
+  }
   preparedTrack = { id: scene.id, models };
   return models;
 }
-function applyEnvironment(scene: MapScene): void {
+function applyEnvironment(scene: MapScene, flash = 0): void {
   const environment = scene.environment;
   const linear = (value: number) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   const [r, g, b] = environment.sun.map(linear);
@@ -160,7 +175,9 @@ function applyEnvironment(scene: MapScene): void {
     brightness: Math.min(environment.brightness, 600),
     illuminance: Math.min(environment.illuminance, 18_000, 10_000 / Math.sqrt(Math.max(luminance, 0.1))),
   } : environment;
-  if (!scene_set_environment(JSON.stringify(lighting))) throw new Error(`Cannot set environment for ${scene.id}`);
+  const illuminated = flash > 0 ? { ...lighting, ambient: lighting.ambient.map((channel) => channel + (1 - channel) * 0.35 * flash),
+    brightness: lighting.brightness + 420 * flash } : lighting;
+  if (!setEnvironment(illuminated, environment.illuminance >= 30_000)) throw new Error(`Cannot set environment for ${scene.id}`);
 }
 function prepareRace(course: Course, race: Race): NonNullable<typeof preparedRace> {
   const track = prepareTrack(course);
@@ -188,8 +205,9 @@ function renderScenePreview(dt: number): void {
   const { center: [x, y, z], radius } = scenePreview.view;
   scenePreview.angle = (scenePreview.angle + dt * 0.18) % (2 * Math.PI);
   const distance = Math.max(8, Math.min(650, radius * 1.35));
-  scene_set_camera_3d(x + Math.cos(scenePreview.angle) * distance, y + distance * 0.75,
-    z + Math.sin(scenePreview.angle) * distance, x, y, z, 65);
+  const eyeX = x + Math.cos(scenePreview.angle) * distance, eyeY = y + distance * 0.75, eyeZ = z + Math.sin(scenePreview.angle) * distance;
+  scene_set_camera_3d(eyeX, eyeY, eyeZ, x, y, z, 65);
+  renderWeather(scenePreview.scene, eyeX, eyeY, eyeZ, Math.atan2(x - eyeX, eyeZ - z), dt);
 }
 function loadScene(load: SceneLoad): void {
   pendingLoad = load;
@@ -201,7 +219,7 @@ function loadScene(load: SceneLoad): void {
   if (load.kind === "preview") {
     const models = prepareTrack(load.scene);
     applyEnvironment(load.scene);
-    scenePreview = { view: load.view, angle: Math.PI / 4 };
+    scenePreview = { scene: load.scene, view: load.view, angle: Math.PI / 4 };
     renderScenePreview(0);
     presentScene("scene-preview", models, origin);
     return;
@@ -276,7 +294,7 @@ function render(alpha: number, dt: number): void {
   const lagX = camera.x - target.x, lagZ = camera.z - target.z, lag = Math.hypot(lagX, lagZ);
   if (lag > 0.75) { camera.x = target.x + lagX * 0.75 / lag; camera.z = target.z + lagZ * 0.75 / lag; }
   camera.heading += angleDelta(target.heading - camera.heading) * response;
-  followCamera(camera, race.player.speed, lookBack);
+  followCamera(camera, race.player.speed, lookBack, dt);
   for (let i = 0; i < race.pickups.length; i++) {
     const pickup = race.pickups[i], visible = pickup.cooldown <= 0;
     if (pickupVisible.get(i) === visible) continue;
@@ -290,11 +308,18 @@ function render(alpha: number, dt: number): void {
   }
   for (const id of trapIds) if (!active.has(id)) { scene_despawn(id); trapIds.delete(id); }
 }
-function followCamera(pose: Pose, speed: number, rear: boolean): void {
+function followCamera(pose: Pose, speed: number, rear: boolean, dt = 0): void {
   const distance = 3.8 + Math.abs(speed) * 0.008, direction = rear ? -1 : 1;
-  if (!scene_set_camera_3d(pose.x - Math.sin(pose.heading) * distance * direction, pose.y + 1.9,
-    pose.z + Math.cos(pose.heading) * distance * direction, pose.x + Math.sin(pose.heading) * 1.1 * direction, pose.y + 0.65,
+  const x = pose.x - Math.sin(pose.heading) * distance * direction, y = pose.y + 1.9, z = pose.z + Math.cos(pose.heading) * distance * direction;
+  if (!scene_set_camera_3d(x, y, z, pose.x + Math.sin(pose.heading) * 1.1 * direction, pose.y + 0.65,
     pose.z - Math.cos(pose.heading) * 1.1 * direction, 55)) throw new Error("3D follow camera unavailable");
+  renderWeather(session.course, x, y, z, pose.heading + (rear ? Math.PI : 0), dt);
+}
+function renderWeather(scene: MapScene, x: number, y: number, z: number, heading: number, dt: number): void {
+  if (!weather) return;
+  const { offset, flash } = weather.update(dt);
+  scene_set_transform_3d(weatherId, x, y + offset, z, 0, -heading, 0, 1);
+  if (flash !== undefined) applyEnvironment(scene, flash);
 }
 function load(): void {
   sound.reset();
