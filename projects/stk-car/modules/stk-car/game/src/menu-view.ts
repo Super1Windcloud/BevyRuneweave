@@ -87,7 +87,10 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
 
   function button(id: string, rect: Rect, label: string, click: () => void, options: { image?: string; normal?: string; focused?: string; selected?: boolean; horizontal?: boolean; background?: number[]; textColor?: number[] } = {}): void {
     spawn(id, "button", "root", { ...position(rect), background: transparent });
-    const normal = options.normal ?? skin("glassbutton"), focused = options.focused ?? skin("glassbutton_focused");
+    const raceStart = id === menuWidgetId("track_info", "start") || id === menuWidgetId("gp_info", "start");
+    const background = raceStart ? [0.43, 0.24, 0.04, 1] : options.background;
+    const normal = raceStart ? "" : options.normal ?? skin("glassbutton");
+    const focused = options.focused ?? skin("glassbutton_focused");
     if (normal) skinPicture(`${id}:face`, normal, { x: 0, y: 0, width: rect.width, height: rect.height }, scale, id);
     const captionHeight = label ? options.background && options.image ? Math.min(rect.height * 0.44, Math.max(32, 42 * scale))
       : Math.min(rect.height * (options.image && !options.horizontal ? 0.31 : 1), 42 * scale) : 0;
@@ -97,9 +100,9 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       picture(`${id}:icon`, options.image, imageRect, false, id);
     }
     if (label) text(`${id}:label`, label, options.horizontal && options.image ? { x: rect.width * 0.25, y: 0, width: rect.width * 0.74, height: rect.height }
-      : { x: 4 * scale, y: options.image ? rect.height - captionHeight : (rect.height - captionHeight) / 2, width: rect.width - 8 * scale, height: captionHeight }, Math.max(13, 18 * scale), options.textColor ?? ink, "center", id);
-    const base = options.background ?? (options.selected && !normal ? [0, 0.65, 0.7, 0.32] : transparent);
-    if (!normal && (options.background || options.selected)) ui_set_style(id, JSON.stringify({ background: base, ...(options.background ? { borderRadius: 6 } : {}) }));
+      : { x: 4 * scale, y: options.image ? rect.height - captionHeight : (rect.height - captionHeight) / 2, width: rect.width - 8 * scale, height: captionHeight }, Math.max(13, 18 * scale), raceStart ? mobileText : options.textColor ?? ink, "center", id);
+    const base = background ?? (options.selected && !normal ? [0, 0.65, 0.7, 0.32] : transparent);
+    if (!normal && (background || options.selected)) ui_set_style(id, JSON.stringify({ background: base, ...(background ? { borderRadius: 6 } : {}) }));
     const slices = menuData.images[normal]?.slices?.flatMap((path, index) => path ? [{ id: `${id}:face:slice-${index}`, normal: path, focused: menuData.images[focused]?.slices?.[index] || path }] : []);
     host.register({ id, action: click, base, face: normal ? { id: `${id}:face`, normal: sourceImage(normal), focused: sourceImage(focused), selected: !!options.selected, slices } : undefined,
       caption: label ? { id: `${id}:label:text`, text: label, size: Math.max(13, 18 * scale) } : undefined });

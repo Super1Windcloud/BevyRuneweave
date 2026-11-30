@@ -1386,16 +1386,19 @@
     };
     function button2(id, rect, label2, click, options = {}) {
       spawn(id, "button", "root", { ...position(rect), background: transparent });
-      const normal = options.normal ?? skin("glassbutton"), focused2 = options.focused ?? skin("glassbutton_focused");
+      const raceStart = id === menuWidgetId("track_info", "start") || id === menuWidgetId("gp_info", "start");
+      const background = raceStart ? [0.43, 0.24, 0.04, 1] : options.background;
+      const normal = raceStart ? "" : options.normal ?? skin("glassbutton");
+      const focused2 = options.focused ?? skin("glassbutton_focused");
       if (normal) skinPicture(`${id}:face`, normal, { x: 0, y: 0, width: rect.width, height: rect.height }, scale, id);
       const captionHeight = label2 ? options.background && options.image ? Math.min(rect.height * 0.44, Math.max(32, 42 * scale)) : Math.min(rect.height * (options.image && !options.horizontal ? 0.31 : 1), 42 * scale) : 0;
       if (options.image) {
         const imageRect = options.horizontal ? { x: 6 * scale, y: 3 * scale, width: Math.min(rect.height - 6 * scale, rect.width * 0.28), height: rect.height - 6 * scale } : { x: 4 * scale, y: 2 * scale, width: rect.width - 8 * scale, height: rect.height - captionHeight - 4 * scale };
         picture(`${id}:icon`, options.image, imageRect, false, id);
       }
-      if (label2) text(`${id}:label`, label2, options.horizontal && options.image ? { x: rect.width * 0.25, y: 0, width: rect.width * 0.74, height: rect.height } : { x: 4 * scale, y: options.image ? rect.height - captionHeight : (rect.height - captionHeight) / 2, width: rect.width - 8 * scale, height: captionHeight }, Math.max(13, 18 * scale), options.textColor ?? ink, "center", id);
-      const base = options.background ?? (options.selected && !normal ? [0, 0.65, 0.7, 0.32] : transparent);
-      if (!normal && (options.background || options.selected)) ui_set_style(id, JSON.stringify({ background: base, ...options.background ? { borderRadius: 6 } : {} }));
+      if (label2) text(`${id}:label`, label2, options.horizontal && options.image ? { x: rect.width * 0.25, y: 0, width: rect.width * 0.74, height: rect.height } : { x: 4 * scale, y: options.image ? rect.height - captionHeight : (rect.height - captionHeight) / 2, width: rect.width - 8 * scale, height: captionHeight }, Math.max(13, 18 * scale), raceStart ? mobileText : options.textColor ?? ink, "center", id);
+      const base = background ?? (options.selected && !normal ? [0, 0.65, 0.7, 0.32] : transparent);
+      if (!normal && (background || options.selected)) ui_set_style(id, JSON.stringify({ background: base, ...background ? { borderRadius: 6 } : {} }));
       const slices = menuData.images[normal]?.slices?.flatMap((path, index) => path ? [{ id: `${id}:face:slice-${index}`, normal: path, focused: menuData.images[focused2]?.slices?.[index] || path }] : []);
       host.register({
         id,

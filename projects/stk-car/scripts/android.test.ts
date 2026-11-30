@@ -304,6 +304,11 @@ test("compact landscape keeps map pagination and race actions inside the safe ar
   const reverse = bounds("gui:track_info:option"), start = bounds("gui:track_info:start"), status = bounds("track-resource-status");
   assert.equal(overlap(reverse, start), false); assert.equal(overlap(reverse, status), false);
   assert.ok(start.y + start.height <= 300);
+  const id = "gui:track_info:start";
+  assert.equal(game.nodes.has(`${id}:face`), false);
+  assert.deepEqual(game.styles.get(id)?.background, [0.52, 0.3, 0.045, 0.95]);
+  game.press("Tab");
+  assert.deepEqual(game.styles.get(id)?.background, [0.43, 0.24, 0.04, 1]);
 });
 test("touch keyboard edits local fields, masks passwords and keeps credentials out of saved settings", () => {
   const game = load("en-US", "android", { width: 914, height: 411, leftInset: 50, rightInset: 0 });
