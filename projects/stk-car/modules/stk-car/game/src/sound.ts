@@ -50,8 +50,9 @@ export class GameAudio {
       if (race.phase === "racing" && this.phase === "countdown") menuSound("start_race");
       if (race.phase === "racing" && player.nitro > this.nitroReserve + 0.5) menuSound("energy_bar_full");
       if (player.item && !this.item) menuSound("grab_collectable");
-      if (player.stun > 0 && !this.stunned) menuSound("crash");
-      this.countdown = count; this.phase = race.phase; this.nitroReserve = player.nitro; this.item = player.item; this.stunned = player.stun > 0;
+      const impact = player.stun > 0 || player.wallImpact > 0;
+      if (impact && !this.stunned) menuSound("crash");
+      this.countdown = count; this.phase = race.phase; this.nitroReserve = player.nitro; this.item = player.item; this.stunned = impact;
     } else if (screen === "finished" && this.phase !== "finished") { menuSound("race_finish"); this.phase = "finished"; }
     this.elapsed = race.elapsed;
     const loop = (id: "engine" | "nitro" | "skid", active: boolean, source: string, gain: number, speed: number) => {

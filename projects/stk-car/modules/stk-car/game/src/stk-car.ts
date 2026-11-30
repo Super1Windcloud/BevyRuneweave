@@ -151,7 +151,16 @@ function prepareTrack(scene: MapScene): string[] {
   return models;
 }
 function applyEnvironment(scene: MapScene): void {
-  if (!scene_set_environment(JSON.stringify(scene.environment))) throw new Error(`Cannot set environment for ${scene.id}`);
+  const environment = scene.environment;
+  const linear = (value: number) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  const [r, g, b] = environment.sun.map(linear);
+  const luminance = r * 0.2126 + g * 0.7152 + b * 0.0722;
+  // STK's RGB light colors are relative. The runtime's PBR camera expects photometric intensities.
+  const lighting = environment.illuminance >= 30_000 ? { ...environment,
+    brightness: Math.min(environment.brightness, 600),
+    illuminance: Math.min(environment.illuminance, 18_000, 10_000 / Math.sqrt(Math.max(luminance, 0.1))),
+  } : environment;
+  if (!scene_set_environment(JSON.stringify(lighting))) throw new Error(`Cannot set environment for ${scene.id}`);
 }
 function prepareRace(course: Course, race: Race): NonNullable<typeof preparedRace> {
   const track = prepareTrack(course);

@@ -7,6 +7,7 @@ import { parseSettings } from "../modules/stk-car/game/src/session.ts";
 import { load } from "./game-fixture.ts";
 import { menuData } from "../modules/stk-car/game/src/menu-data.ts";
 import { courses, courseFor } from "../modules/stk-car/game/src/courses.ts";
+import { wallsForCourse } from "../modules/stk-car/game/src/scene-walls.ts";
 
 const center = (r: ControlRect, id = "finger"): Contact => ({ id, justPressed: true, x: r.x + r.width / 2, y: r.y + r.height / 2 });
 const overlap = (a: ControlRect, b: ControlRect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
@@ -139,7 +140,7 @@ test("the mobile steering assist completes all courses in both directions at eac
   const layout = makeLayout(914, 411, { left: 0, right: 0, top: 0, bottom: 0 }, true);
   for (const course of courses) for (const reverse of [false, true]) for (const difficulty of [0, 1, 2, 3]) {
     const race = new Race(new Circuit(reverse ? [...course.route].reverse() : course.route), course.pickups, 1,
-      { difficulty, aiCount: 0, mode: "time-trial", kartId: "tux" });
+      { difficulty, aiCount: 0, mode: "time-trial", kartId: "tux" }, wallsForCourse(course.id));
     const touch = new TouchControls();
     race.start();
     for (let frame = 0; frame < 60 * 300 && race.phase !== "finished"; frame++) {

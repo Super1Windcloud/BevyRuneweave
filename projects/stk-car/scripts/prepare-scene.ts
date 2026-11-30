@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { bakePrimitive, identity, multiply, parseXml, skyDomeMesh, skyMesh, sourceTransform, xyz, type XmlNode } from "./scene-source.ts";
+import { bakePrimitive, parseXml, skyDomeMesh, skyMesh, visitSceneModels, xyz } from "./scene-source.ts";
 import { readSpm, writeGlb, type SpmMesh } from "./spm.ts";
 import { batchScene } from "./batch-scene.ts";
 
@@ -45,30 +45,7 @@ export function prepareScene(source: string, track: string, record: (path: strin
     for (const primitive of mesh.primitives) merged.primitives.push(bakePrimitive(primitive, matrix, indices[primitive.material]));
     instances.push({ model: path.slice(source.length + 1).replaceAll("\\", "/"), category, matrix });
   }
-  function walk(node: XmlNode, directory: string, parent: number[], groups: Map<string, XmlNode>, stack: string[], category: string): void {
-    if (node.tag === "lod") return;
-    const attrs = node.attributes;
-    if (attrs.interaction === "physics-only" || attrs.if === "isEasterEgg" || attrs.scale && xyz(attrs.scale).includes(0)) return;
-    const matrix = multiply(parent, sourceTransform(attrs));
-    if (node.tag === "library") {
-      const name = attrs.name;
-      if (!/^[\w-]+$/.test(name) || stack.includes(name)) throw new Error(`Invalid or recursive library ${name}`);
-      libraries.add(name);
-      walk(document(join(source, "library", name, "node.xml")), join(source, "library", name), matrix, new Map(), [...stack, name], "library");
-      return;
-    }
-    if (node.tag === "scene") {
-      groups = new Map(groups);
-      for (const lod of node.children.filter((child) => child.tag === "lod")) for (const group of lod.children) {
-        const selected = [...group.children].sort((a, b) => Number(a.attributes.lod_distance) - Number(b.attributes.lod_distance))[0];
-        if (selected) groups.set(group.attributes.name, selected);
-      }
-    }
-    const model = attrs.model ?? (attrs.lod_instance === "true" ? groups.get(attrs.lod_group)?.attributes.model : undefined);
-    if (model) append(join(directory, model), matrix, attrs.lod_instance === "true" ? `${category}-lod` : category);
-    for (const child of node.children) walk(child, directory, matrix, groups, stack, category);
-  }
-  walk(scene, track, identity(), new Map(), [], "track");
+  visitSceneModels(source, track, scene, document, "render", append, (name) => libraries.add(name));
   const batched = batchScene(merged, shaders);
   if (!batched.primitives.length) throw new Error(`No renderable geometry for ${trackId}`);
   console.log(`${trackId} static primitives: ${merged.primitives.length} -> ${batched.primitives.length}`);

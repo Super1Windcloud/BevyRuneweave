@@ -4,7 +4,8 @@ import { kartBodies } from "../modules/stk-car/game/src/kart-bodies.ts";
 import { kartContact, resolveKartContacts } from "../modules/stk-car/game/src/kart-collision.ts";
 import { Circuit, Race, emptyControls, fixedStep, type Racer } from "../modules/stk-car/game/src/race.ts";
 import { trackData } from "../modules/stk-car/game/src/track-data.ts";
-import { courses } from "../modules/stk-car/game/src/courses.ts";
+import { courseFor, courses } from "../modules/stk-car/game/src/courses.ts";
+import { SceneWalls, wallsForCourse } from "../modules/stk-car/game/src/scene-walls.ts";
 import { readLocalAsset } from "./asset-fixture.ts";
 
 const circuit = new Circuit([{ center: [0, 0, 0], width: 30 }, { center: [0, 0, -200], width: 30 }, { center: [200, 0, -200], width: 30 }, { center: [200, 0, 0], width: 30 }]);
@@ -23,6 +24,44 @@ function separated(racers: Racer[]): void {
   for (const racer of racers) for (const value of [racer.x, racer.y, racer.z, racer.speed, racer.sideSpeed, racer.progress]) assert.ok(Number.isFinite(value));
 }
 const energy = (racers: Racer[]) => racers.reduce((sum, racer) => sum + racer.speed ** 2 + racer.sideSpeed ** 2, 0);
+
+test("static scene walls stop and deflect the chassis without blocking a different floor", () => {
+  const walls = new SceneWalls([
+    [[-4, 0, -60], [4, 0, -60], [4, 2, -60]],
+    [[-4, 0, -60], [4, 2, -60], [-4, 2, -60]],
+  ]);
+  const racer = race(1).player;
+  place(racer, 59.6, 0, 24);
+  racer.sideSpeed = 5;
+  assert.ok(walls.resolve(racer, { x: 0, z: -59 }) > 20);
+  assert.ok(racer.z > -59.35);
+  assert.ok(racer.speed < 0 && racer.speed > -3);
+  assert.equal(racer.sideSpeed, 5);
+  place(racer, 59.6, 0, 24);
+  racer.y = 4;
+  assert.equal(walls.resolve(racer, { x: 0, z: -59 }), 0);
+  assert.equal(racer.speed, 24);
+});
+
+test("the Lighthouse scenery stops a kart driven into the start-area fence", () => {
+  const course = courseFor("lighthouse")!;
+  const make = (walls?: SceneWalls) => {
+    const race = new Race(new Circuit(course.route), course.pickups, 1, { difficulty: 0, aiCount: 0, mode: "time-trial", kartId: "wilber" }, walls);
+    race.phase = "racing";
+    return race;
+  };
+  const wall = make(wallsForCourse(course.id)), unbound = make();
+  const controls = { ...emptyControls(), throttle: 1 };
+  for (let step = 0; step < 6 * 120; step++) {
+    wall.step(fixedStep, controls);
+    unbound.step(fixedStep, controls);
+    if (wall.player.wallImpact > 0) {
+      assert.ok(wall.player.speed < 2 && unbound.player.speed > 5);
+      return;
+    }
+  }
+  assert.fail("The kart crossed the Lighthouse fence without contact");
+});
 
 test("collision bounds match each packaged chassis and all four wheel mounts", () => {
   for (const kart of trackData.karts) {

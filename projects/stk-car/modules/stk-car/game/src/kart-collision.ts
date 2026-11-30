@@ -3,7 +3,7 @@ import type { Racer } from "./race.js";
 
 export interface KartContact { x: number; z: number; depth: number; }
 
-function body(racer: Racer) {
+export function kartFootprint(racer: Racer) {
   const { min, max } = kartBodies[racer.kartId as keyof typeof kartBodies] ?? kartBodies.tux;
   const cos = Math.cos(racer.heading), sin = Math.sin(racer.heading), x = (min[0] + max[0]) / 2, z = (min[2] + max[2]) / 2;
   return { x: racer.x + cos * x - sin * z, z: racer.z + sin * x + cos * z,
@@ -15,7 +15,7 @@ function body(racer: Racer) {
 /** Oriented chassis footprints, using the packaged body/wheel bounds rather than center distance. */
 export function kartContact(a: Racer, b: Racer): KartContact | null {
   if (a.finishedAt !== null || b.finishedAt !== null) return null;
-  const first = body(a), second = body(b);
+  const first = kartFootprint(a), second = kartFootprint(b);
   if (first.top <= second.bottom || second.top <= first.bottom) return null;
   const dx = second.x - first.x, dz = second.z - first.z;
   if (Math.hypot(dx, dz) > Math.hypot(first.width, first.length) + Math.hypot(second.width, second.length)) return null;
@@ -32,7 +32,7 @@ export function kartContact(a: Racer, b: Racer): KartContact | null {
   return contact;
 }
 
-function velocity(racer: Racer): { x: number; z: number } {
+export function kartVelocity(racer: Racer): { x: number; z: number } {
   return { x: Math.sin(racer.heading) * racer.speed + Math.cos(racer.heading) * racer.sideSpeed,
     z: -Math.cos(racer.heading) * racer.speed + Math.sin(racer.heading) * racer.sideSpeed };
 }
@@ -49,7 +49,7 @@ export function resolveKartContacts(racers: Racer[]): Set<Racer> {
       overlap = true; moved.add(a); moved.add(b);
       const { x, z, depth } = contact, separation = (depth + 0.0001) / 2;
       a.x -= x * separation; a.z -= z * separation; b.x += x * separation; b.z += z * separation;
-      const av = velocity(a), bv = velocity(b), closing = (bv.x - av.x) * x + (bv.z - av.z) * z;
+      const av = kartVelocity(a), bv = kartVelocity(b), closing = (bv.x - av.x) * x + (bv.z - av.z) * z;
       if (closing >= 0) continue;
       // Equal-mass arcade response with low restitution; separating contacts receive no extra kick.
       const impulse = -closing * 1.1 / 2;

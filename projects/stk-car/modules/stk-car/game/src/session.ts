@@ -5,6 +5,7 @@ import type { UiLanguage } from "./localization.js";
 import { courseFor, defaultCourse, type Course } from "./courses.js";
 import { GrandPrix, grandPrixCourses } from "./grand-prix.js";
 import { menuData } from "./menu-data.js";
+import { wallsForCourse, type SceneWalls } from "./scene-walls.js";
 
 export type Screen = "main" | "kart" | "setup" | "tracks" | "track-info" | "scene-preview" | "options" | "help" | "notice" | "menu" | "race" | "paused" | "finished" | "downloading" | "scene-loading" | "gp-ready";
 export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; }
@@ -43,15 +44,15 @@ export class PcSession {
   menuHistory: { screen: Screen; page: string }[] = [];
   get course() { return this.grandPrix?.course ?? courseFor(this.settings.trackId) ?? defaultCourse; }
   get bestKey(): string { return `pc-${this.course.id}-${this.settings.mode}-${this.settings.laps}-${this.settings.reverse ? "reverse" : "forward"}-${this.settings.difficulty}`; }
-  createRace(course: Course): Race {
+  createRace(course: Course, walls?: SceneWalls): Race {
     const gp = this.grandPrix;
     const route = !gp && this.settings.reverse ? [...course.route].reverse() : course.route;
     const laps = gp ? (gp.sprint ? 1 : course.defaultLaps) : this.settings.laps;
     const options = gp ? { ...this.settings, mode: "normal" as const, aiCount: Math.max(1, this.settings.aiCount) } : this.settings;
-    return new Race(new Circuit(route), course.pickups, laps, options);
+    return new Race(new Circuit(route), course.pickups, laps, options, walls);
   }
   start(): void {
-    this.race = this.createRace(this.course);
+    this.race = this.createRace(this.course, wallsForCourse(this.course.id));
     this.resultLapPage = 0;
     this.race.start(); this.screen = "race";
   }

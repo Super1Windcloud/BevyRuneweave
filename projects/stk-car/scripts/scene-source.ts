@@ -1,4 +1,5 @@
 import { type SpmMesh, type SpmPrimitive } from "./spm.ts";
+import { join } from "node:path";
 
 export interface XmlNode { tag: string; attributes: Record<string, string>; children: XmlNode[]; }
 export function parseXml(text: string): XmlNode {
@@ -38,6 +39,40 @@ export function sourceTransform(attributes: Record<string, string>): number[] {
   const [a, b, c, d, e, f] = [Math.cos(rx), Math.sin(rx), Math.cos(ry), Math.sin(ry), Math.cos(rz), Math.sin(rz)];
   return [c * e * sx, c * f * sx, -d * sx, 0, (b * d * e - a * f) * sy, (b * d * f + a * e) * sy, b * c * sy, 0,
     (a * d * e + b * f) * sz, (a * d * f - b * e) * sz, a * c * sz, 0, x, y, z, 1];
+}
+
+export function visitSceneModels(
+  source: string, track: string, scene: XmlNode, readXml: (path: string) => XmlNode,
+  mode: "render" | "collision", append: (path: string, matrix: number[], category: string) => void,
+  library: (name: string) => void = () => {},
+): void {
+  function visit(node: XmlNode, directory: string, parent: number[], groups: Map<string, XmlNode>, stack: string[], category: string): void {
+    if (node.tag === "lod") return;
+    const attrs = node.attributes;
+    const interaction = attrs.interaction ?? "";
+    if (attrs.if === "isEasterEgg" || attrs.scale && xyz(attrs.scale).includes(0)) return;
+    if (mode === "render" ? interaction === "physics-only" : attrs.type === "movable" || ["none", "ghost", "movable"].includes(interaction)) return;
+    const matrix = multiply(parent, sourceTransform(attrs));
+    if (node.tag === "library") {
+      const name = attrs.name;
+      if (!/^[\w-]+$/.test(name) || stack.includes(name)) throw new Error(`Invalid or recursive library ${name}`);
+      library(name);
+      const directory = join(source, "library", name);
+      visit(readXml(join(directory, "node.xml")), directory, matrix, new Map(), [...stack, name], "library");
+      return;
+    }
+    if (node.tag === "scene") {
+      groups = new Map(groups);
+      for (const lod of node.children.filter((child) => child.tag === "lod")) for (const group of lod.children) {
+        const selected = [...group.children].sort((a, b) => Number(a.attributes.lod_distance) - Number(b.attributes.lod_distance))[0];
+        if (selected) groups.set(group.attributes.name, selected);
+      }
+    }
+    const model = attrs.model ?? (attrs.lod_instance === "true" ? groups.get(attrs.lod_group)?.attributes.model : undefined);
+    if (model) append(join(directory, model), matrix, attrs.lod_instance === "true" ? `${category}-lod` : category);
+    for (const child of node.children) visit(child, directory, matrix, groups, stack, category);
+  }
+  visit(scene, track, identity(), new Map(), [], "track");
 }
 export function transformPoint(matrix: number[], point: readonly number[]): number[] {
   return [0, 1, 2].map((axis) => matrix[axis] * point[0] + matrix[4 + axis] * point[1] + matrix[8 + axis] * point[2] + matrix[12 + axis]);

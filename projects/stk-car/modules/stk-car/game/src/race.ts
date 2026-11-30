@@ -1,4 +1,5 @@
 import { resolveKartContacts } from "./kart-collision.js";
+import type { SceneWalls } from "./scene-walls.js";
 
 export interface Vec3 { x: number; y: number; z: number; }
 export interface RouteNode { center: readonly number[]; width: number; }
@@ -22,6 +23,7 @@ export interface Racer extends Pose {
   steering: number;
   offRoad: number;
   stun: number;
+  wallImpact: number;
   falseStart: boolean;
   startBoostApplied: boolean;
   item: boolean;
@@ -117,7 +119,8 @@ export class Race {
   lapTime = 0;
   readonly lapTimes: number[] = [];
   constructor(readonly circuit: Circuit, pickups: readonly { kind: string; position: readonly number[] }[], readonly laps = 3,
-    readonly options: RaceOptions = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" }) {
+    readonly options: RaceOptions = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" },
+    private readonly sceneWalls?: SceneWalls) {
     this.pickups = pickups.filter((pickup) => options.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
     const kartIds = [options.kartId, ...["tux", "pidgin", "wilber", "suzanne"].filter((id) => id !== options.kartId)];
     const count = options.mode === "time-trial" ? 1 : clamp(Math.floor(options.aiCount), 0, 3) + 1;
@@ -126,7 +129,7 @@ export class Race {
       const lane = index % 2 ? 1.5 : -1.5;
       const pose = circuit.sample(progress, lane);
       return { ...pose, previous: { ...pose }, id, kartId: kartIds[index], progress, routeDistance: circuit.wrap(progress), lane,
-        speed: 0, sideSpeed: 0, nitro: 0, boost: 0, driftCharge: 0, steering: 0, offRoad: 0, stun: 0, falseStart: false, startBoostApplied: false, item: false, zipperCount: options.mode === "time-trial" ? laps : 0, finishedAt: null };
+        speed: 0, sideSpeed: 0, nitro: 0, boost: 0, driftCharge: 0, steering: 0, offRoad: 0, stun: 0, wallImpact: 0, falseStart: false, startBoostApplied: false, item: false, zipperCount: options.mode === "time-trial" ? laps : 0, finishedAt: null };
     });
   }
   get player(): Racer { return this.racers[0]; }
@@ -160,17 +163,22 @@ export class Race {
     this.elapsed += dt;
     const player = this.player;
     const previousLap = Math.floor(player.progress / this.circuit.length);
+    if (controls.rescue) this.rescue(player);
+    const origins = this.sceneWalls && this.racers.map(({ x, z }) => ({ x, z }));
     for (let i = 0; i < this.racers.length; i++) {
       const racer = this.racers[i];
       if (racer.finishedAt !== null) { racer.speed = 0; racer.sideSpeed = 0; continue; }
       racer.stun = Math.max(0, racer.stun - dt);
+      racer.wallImpact = Math.max(0, racer.wallImpact - dt);
       racer.boost = Math.max(0, racer.boost - dt);
       if (i === 0) this.drive(racer, dt, controls);
       else this.driveAi(racer, i, dt);
+      if (origins) this.hitSceneWall(racer, origins[i]);
       this.updateRoad(racer, dt);
     }
     for (const racer of resolveKartContacts(this.racers)) {
       // Rebase route coordinates after separation without awarding collision-correction distance.
+      if (origins) this.hitSceneWall(racer, origins[this.racers.indexOf(racer)]);
       this.updateRoad(racer, dt, false);
     }
     for (const racer of this.racers) {
@@ -200,8 +208,14 @@ export class Race {
     }
     if (player.finishedAt !== null) this.phase = "finished";
   }
+  private hitSceneWall(racer: Racer, origin: { x: number; z: number }): void {
+    if ((this.sceneWalls?.resolve(racer, origin) ?? 0) > 2) {
+      racer.boost = 0;
+      racer.driftCharge = 0;
+      racer.wallImpact = 0.16;
+    }
+  }
   private drive(racer: Racer, dt: number, controls: Controls): void {
-    if (controls.rescue) this.rescue(racer);
     if (controls.useItem && racer.zipperCount > 0) { racer.zipperCount--; racer.boost = 3.5; racer.speed += 4.5; }
     if (controls.useItem && racer.item) {
       this.traps.push({ x: racer.x - Math.sin(racer.heading) * 2.5, z: racer.z + Math.cos(racer.heading) * 2.5, y: racer.y, lifetime: 18, owner: racer.id });
