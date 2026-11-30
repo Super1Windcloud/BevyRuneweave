@@ -52,8 +52,11 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   } else if (page === "gp_info" && id === "single-race") {
     m.trackSection = "races";
     session.back();
-  } else if (page === "gp_info" && ["start", "continue"].includes(id)) {
-    popup("confirm_dialog", tr("Grand Prix is currently a menu preview. Choose a single race to play.", "大奖赛当前为菜单预览，请选择单场比赛进入游戏。"), "preview");
+  } else if (page === "gp_info" && id === "sprint") {
+    m.grandPrixSprint = !m.grandPrixSprint;
+  } else if (page === "gp_info" && id === "start") {
+    if (session.beginGrandPrix()) start();
+    else popup("confirm_dialog", tr("This Grand Prix needs one local player and playable tracks.", "大奖赛需要一名本地玩家，且全部赛道须可比赛。"), "preview");
   } else if (id === "start" && page === "track_info") {
     if (courseFor(m.track)) {
       if (m.players !== 1 || !["normal", "time-trial"].includes(m.raceMode)) popup("confirm_dialog", tr("Choose Singleplayer and select Normal Race or Time Trial.", "请选择单人游戏，再选择正常比赛或竞速模式。"), "preview");
@@ -124,7 +127,7 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
     [m.draftTracks[m.selectedRow], m.draftTracks[next]] = [m.draftTracks[next], m.draftTracks[m.selectedRow]]; m.selectedRow = next;
   } else if (id.startsWith("draft-row:")) m.selectedRow = Number(id.slice(10));
   else if (page === "edit_track" && id === "ok") { m.draftTracks.push(m.track); session.back(); }
-  else if (page === "edit_gp" && id === "save") { m.status = tr("Draft updated locally. Grand Prix racing is not connected yet.", "草稿已在本次会话更新，大奖赛竞赛逻辑暂未接入。"); }
+  else if (page === "edit_gp" && id === "save") { m.status = tr("Draft updated for this session. Playable series use the preset track lists.", "草稿已在本次会话更新。可参赛的大奖赛使用预设赛道列表。"); }
   else if (m.dialog && id === "ok" && page === "general_text_field_dialog") {
     const name = m.text("textfield").trim().slice(0, 32), purpose = m.dialog.purpose;
     if (!name) m.status = tr("Please enter a name.", "请输入名称。");

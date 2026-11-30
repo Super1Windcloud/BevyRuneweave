@@ -338,13 +338,50 @@ test("mobile Grand Prix details let players choose a single-race track inside th
     game.click("singleplayer"); game.click("gui:karts:continue"); game.click("gui:race_setup:mode-normal");
     game.click("gui:tracks_and_gp:track-section:grand-prix");
     game.click(`gui:tracks_and_gp:gp:${menuData.grandPrix[0].id}`);
-    for (const id of ["start", "single-race"]) {
+    for (const id of ["start", "single-race", "sprint"]) {
       const r = game.styles.get(`gui:gp_info:${id}`)!;
       assert.ok(Number(r.left) >= 0 && Number(r.top) >= 0 && Number(r.top) + Number(r.height) <= 393);
     }
-    game.click("gui:gp_info:start"); assert.ok(game.nodes.has("menu-dialog-frame")); game.press("Escape");
     game.click("gui:gp_info:single-race"); game.click("gui:tracks_and_gp:track:lighthouse");
     game.click("gui:track_info:start"); assert.ok(game.nodes.has("right"));
     assert.equal(game.images.get("map"), "ui/minimap.png");
   }
+});
+
+test("a full Grand Prix advances through its tracks and preserves points across download cancellation", () => {
+  const game = load("en-US", "android");
+  game.saved.set("pc-race-settings-v1", JSON.stringify({ steeringAssist: true, aiCount: 1, difficulty: 0 }));
+  game.callbacks.on_script_reloaded();
+  game.click("singleplayer"); game.click("gui:karts:continue"); game.click("gui:race_setup:mode-normal");
+  game.click("gui:tracks_and_gp:track-section:grand-prix");
+  const cup = menuData.grandPrix[0];
+  game.click(`gui:tracks_and_gp:gp:${cup.id}`);
+  game.click("gui:gp_info:sprint"); game.click("gui:gp_info:start");
+  for (const [round, id] of cup.tracks.entries()) {
+    const course = courseFor(id)!;
+    assert.equal(game.models.get("track"), course.trackModel);
+    assert.equal(game.texts.get("gp-race-round"), `Round ${round + 1} / ${cup.tracks.length}`);
+    assert.equal(game.texts.get("lap"), "1 / 1");
+    for (let frame = 0; frame < 60 * 240 && !game.nodes.has("gp-table"); frame++) game.frame();
+    assert.ok(game.nodes.has("gp-table"), `Race did not finish on ${id}`);
+    assert.equal(game.texts.get("gp-round"), `Round ${round + 1} / ${cup.tracks.length} · ${course.name}`);
+    const points = [0, 1].map((rank) => Number(game.texts.get(`gp-standing-${rank}-points`)));
+    assert.equal(points[0] + points[1], 8 * (round + 1));
+    if (round + 1 === cup.tracks.length) break;
+    if (round === 0) {
+      game.downloads.hold = true;
+      game.click("gp-continue"); assert.ok(game.nodes.has("download-back"));
+      game.click("download-back");
+      assert.equal(game.texts.get("gp-round"), `Round 2 / ${cup.tracks.length} · ${courseFor(cup.tracks[1])!.name}`);
+      assert.equal(game.texts.get("gp-standing-0-points"), String(points[0]));
+      game.downloads.hold = false;
+    }
+    game.click("gp-continue");
+  }
+  assert.equal(game.texts.get("gp-columns-kart"), "Final Standings");
+  assert.equal(game.nodes.has("gp-continue"), false);
+  game.click("gp-exit");
+  assert.ok(game.nodes.has("gui:gp_info:start"));
+  const saved = JSON.parse(game.saved.get("pc-race-settings-v1")!);
+  assert.equal(saved.trackId, "hacienda"); assert.equal(saved.laps, 3);
 });

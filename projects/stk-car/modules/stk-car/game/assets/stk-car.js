@@ -847,6 +847,7 @@
     status = "";
     track = defaultCourse.id;
     grandPrix = menuData.grandPrix[0]?.id ?? "";
+    grandPrixSprint = false;
     raceMode = "normal";
     trackSection = "races";
     scoreMode = "normal";
@@ -1022,8 +1023,11 @@
     } else if (page === "gp_info" && id === "single-race") {
       m.trackSection = "races";
       session2.back();
-    } else if (page === "gp_info" && ["start", "continue"].includes(id)) {
-      popup("confirm_dialog", tr("Grand Prix is currently a menu preview. Choose a single race to play.", "\u5927\u5956\u8D5B\u5F53\u524D\u4E3A\u83DC\u5355\u9884\u89C8\uFF0C\u8BF7\u9009\u62E9\u5355\u573A\u6BD4\u8D5B\u8FDB\u5165\u6E38\u620F\u3002"), "preview");
+    } else if (page === "gp_info" && id === "sprint") {
+      m.grandPrixSprint = !m.grandPrixSprint;
+    } else if (page === "gp_info" && id === "start") {
+      if (session2.beginGrandPrix()) start();
+      else popup("confirm_dialog", tr("This Grand Prix needs one local player and playable tracks.", "\u5927\u5956\u8D5B\u9700\u8981\u4E00\u540D\u672C\u5730\u73A9\u5BB6\uFF0C\u4E14\u5168\u90E8\u8D5B\u9053\u987B\u53EF\u6BD4\u8D5B\u3002"), "preview");
     } else if (id === "start" && page === "track_info") {
       if (courseFor(m.track)) {
         if (m.players !== 1 || !["normal", "time-trial"].includes(m.raceMode)) popup("confirm_dialog", tr("Choose Singleplayer and select Normal Race or Time Trial.", "\u8BF7\u9009\u62E9\u5355\u4EBA\u6E38\u620F\uFF0C\u518D\u9009\u62E9\u6B63\u5E38\u6BD4\u8D5B\u6216\u7ADE\u901F\u6A21\u5F0F\u3002"), "preview");
@@ -1141,7 +1145,7 @@
       m.draftTracks.push(m.track);
       session2.back();
     } else if (page === "edit_gp" && id === "save") {
-      m.status = tr("Draft updated locally. Grand Prix racing is not connected yet.", "\u8349\u7A3F\u5DF2\u5728\u672C\u6B21\u4F1A\u8BDD\u66F4\u65B0\uFF0C\u5927\u5956\u8D5B\u7ADE\u8D5B\u903B\u8F91\u6682\u672A\u63A5\u5165\u3002");
+      m.status = tr("Draft updated for this session. Playable series use the preset track lists.", "\u8349\u7A3F\u5DF2\u5728\u672C\u6B21\u4F1A\u8BDD\u66F4\u65B0\u3002\u53EF\u53C2\u8D5B\u7684\u5927\u5956\u8D5B\u4F7F\u7528\u9884\u8BBE\u8D5B\u9053\u5217\u8868\u3002");
     } else if (m.dialog && id === "ok" && page === "general_text_field_dialog") {
       const name = m.text("textfield").trim().slice(0, 32), purpose = m.dialog.purpose;
       if (!name) m.status = tr("Please enter a name.", "\u8BF7\u8F93\u5165\u540D\u79F0\u3002");
@@ -1241,6 +1245,50 @@
     const height = 2 * depth * Math.tan(camera2[6] * Math.PI / 360);
     return [...forward.map((value, axis) => camera2[axis] + value * depth), 0, 0, 0, height * Math.max(1, layout2.width / layout2.height / 2)];
   }
+
+  // modules/stk-car/game/src/grand-prix.ts
+  var pointsByPlace = [5, 3, 2, 1];
+  function grandPrixCourses(id) {
+    const tracks = menuData.grandPrix.find((event) => event.id === id)?.tracks ?? [];
+    const courses2 = tracks.map(courseFor).filter((course) => course !== void 0);
+    return courses2.length === tracks.length ? courses2 : [];
+  }
+  var GrandPrix = class {
+    constructor(name, rounds, sprint) {
+      this.name = name;
+      this.rounds = rounds;
+      this.sprint = sprint;
+    }
+    name;
+    rounds;
+    sprint;
+    roundIndex = 0;
+    completedRounds = 0;
+    standingsById = /* @__PURE__ */ new Map();
+    get course() {
+      return this.rounds[this.roundIndex];
+    }
+    get finished() {
+      return this.completedRounds === this.rounds.length;
+    }
+    get standings() {
+      return [...this.standingsById.values()].sort((a, b) => b.points - a.points || b.wins - a.wins);
+    }
+    scoreRound(race) {
+      if (this.completedRounds !== this.roundIndex || race.phase !== "finished") return;
+      race.ranking.forEach((racer, rank) => {
+        const standing = this.standingsById.get(racer.id) ?? { id: racer.id, kartId: racer.kartId, points: 0, wins: 0, lastPoints: 0 };
+        standing.lastPoints = pointsByPlace[rank];
+        standing.points += standing.lastPoints;
+        if (rank === 0) standing.wins++;
+        this.standingsById.set(racer.id, standing);
+      });
+      this.completedRounds++;
+    }
+    nextRound() {
+      if (this.completedRounds === this.roundIndex + 1 && !this.finished) this.roundIndex++;
+    }
+  };
 
   // modules/stk-car/game/src/menu-view.ts
   var menuWidgetId = (page, id) => `gui:${page}:${id}`;
@@ -1378,10 +1426,6 @@
       if (mobile2 && currentPage === "options_input" && id === "help1") return tr("Tap a device to view its controls.", "\u70B9\u51FB\u8BBE\u5907\u67E5\u770B\u64CD\u4F5C\u65B9\u5F0F\u3002");
       if (mobile2 && currentPage === "options_input" && id === "help2") return tr("Hold either arrow to steer. Use another finger for the action buttons.", "\u6309\u4F4F\u5DE6\u53F3\u65B9\u5411\u952E\u8F6C\u5411\uFF0C\u53E6\u4E00\u6839\u624B\u6307\u53EF\u540C\u65F6\u64CD\u4F5C\u6280\u80FD\u6309\u94AE\u3002");
       if (m.dialog && id === "title") return m.dialog.title;
-      if (id === "name" && currentPage === "gp_info") {
-        const name = menuData.grandPrix.find((gp) => gp.id === m.grandPrix)?.name;
-        return `${name ? sourceText(name) : tr("Grand Prix", "\u5927\u5956\u8D5B")}${tr(" \xB7 Preview", " \xB7 \u9884\u89C8")}`;
-      }
       if (id === "name" && currentPage === "track_info" || id === "selected_track") return sourceText(m.selectedTrack.name);
       if (id === "author") return m.selectedTrack.designer;
       if (id === "title" && currentPage === "options_device") return tr("Keyboard 0", "\u952E\u76D8 0");
@@ -1434,10 +1478,6 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
           return;
         }
         if (gridTags.has(node2.tag)) {
-          if (currentPage === "gp_info" && logical === "buttons") {
-            button2(menuWidgetId(currentPage, "single-race"), r, singleRaceLabel, action("single-race"));
-            return;
-          }
           let list = items(logical, currentPage);
           if (!list.length && node2.children.length) list = node2.children.map((child, index) => ({ id: child.attributes.id ?? `item-${index}`, text: sourceText(child.attributes.text ?? ""), image: child.attributes.icon, selected: selected(child.attributes.id ?? "", currentPage) }));
           if (currentPage === "race_setup" && logical === "difficulty") list = list.map((item, index) => ({ ...item, selected: session2.settings.difficulty === index }));
@@ -1643,7 +1683,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
         });
         host.focus(menuWidgetId(page, `mode-${session2.settings.mode}`));
       } else if (page === "tracks_and_gp") {
-        const labels2 = [tr("Race Tracks", "\u6BD4\u8D5B\u8D5B\u9053"), tr("3D Scenes", "3D \u573A\u666F"), tr("Grand Prix \xB7 Preview", "\u5927\u5956\u8D5B \xB7 \u9884\u89C8")];
+        const labels2 = [tr("Race Tracks", "\u6BD4\u8D5B\u8D5B\u9053"), tr("3D Scenes", "3D \u573A\u666F"), tr("Grand Prix", "\u5927\u5956\u8D5B")];
         const sectionWidth = Math.min(190, (r.width - 24) / 3), sectionLeft = (r.width - sectionWidth * 3) / 2;
         trackSections.forEach((section, index) => {
           button2(menuWidgetId(page, `track-section:${section}`), rect(sectionLeft + index * sectionWidth + 4, 49, sectionWidth - 8, 44), labels2[index], action(`track-section:${section}`), {
@@ -1670,12 +1710,17 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
         host.focus(menuWidgetId(page, visible.find((item) => item.selected)?.id ?? visible[0]?.id ?? `track-section:${m.trackSection}`));
       } else if (page === "gp_info") {
         const tracks = (gp?.tracks ?? []).map((id) => menuData.tracks.find((track) => track.id === id)).filter((track) => !!track);
-        const left = r.width * 0.5, right = left + 20, column = r.width - right;
-        if (tracks[0]) picture("mobile-gp-preview", tracks[0].image, rect(0, 56, left, Math.max(80, r.height - 130)));
-        text("mobile-gp-tracks", tracks.map((track) => sourceText(track.name)).join(" \xB7 "), rect(0, r.height - 68, left, 60), 15, mobileText);
-        text("mobile-gp-note", tr("Grand Prix menu preview. Choose a track to play a single race.", "\u5927\u5956\u8D5B\u83DC\u5355\u9884\u89C8\u3002\u53EF\u9009\u8D5B\u9053\u5F00\u59CB\u5355\u573A\u6BD4\u8D5B\u3002"), rect(right, 60, column, Math.max(70, r.height - 180)), 18, mobileText, "left");
-        button2(menuWidgetId(page, "start"), rect(right, r.height - 112, column, 44), tr("Grand Prix Preview", "\u5927\u5956\u8D5B\u9884\u89C8"), action("start"));
-        button2(menuWidgetId(page, "single-race"), rect(right, r.height - 56, column, 48), singleRaceLabel, action("single-race"));
+        const playable = m.players === 1 && grandPrixCourses(m.grandPrix).length >= 2;
+        const left = r.width * 0.48, right = left + 16, column = r.width - right, footer = r.height - 52;
+        if (tracks[0]) picture("gp-preview", tracks[0].image, rect(0, 50, left, footer - 58));
+        text("gp-tracks", tracks.map((track, index) => `${index + 1}. ${sourceText(track.name)}`).join("\n"), rect(right, 52, column, footer - 106), 16, mobileText, "left");
+        button2(menuWidgetId(page, "single-race"), rect(0, footer, left, 48), singleRaceLabel, action("single-race"));
+        if (playable) {
+          const laps = m.grandPrixSprint ? tr("Format \xB7 One Lap", "\u8D5B\u5236 \xB7 \u6BCF\u7AD9\u4E00\u5708") : tr("Format \xB7 Track Defaults", "\u8D5B\u5236 \xB7 \u8D5B\u9053\u9ED8\u8BA4\u5708\u6570");
+          button2(menuWidgetId(page, "sprint"), rect(right, footer - 48, column, 44), laps, action("sprint"));
+          button2(menuWidgetId(page, "start"), rect(right, footer, column, 48), tr("Start Grand Prix", "\u5F00\u59CB\u5927\u5956\u8D5B"), action("start"));
+          host.focus(menuWidgetId(page, "start"));
+        }
       } else {
         const left = r.width * 0.43, right = left + 20, column = r.width - right;
         const compact = playableTrack && r.height < 294, rowPitch = compact ? 46 : 52;
@@ -1729,7 +1774,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
         });
       });
     }
-    if (session2.screen !== "main" && !(mobile2 && drawMobilePage(safeRect))) drawPage(page, safeRect);
+    if (session2.screen !== "main" && !((mobile2 || page === "gp_info") && drawMobilePage(safeRect))) drawPage(page, safeRect);
     if (playableTrack) host.focus(menuWidgetId(page, "start"));
     else if (viewableScene) host.focus(menuWidgetId(page, "view-scene"));
     if (m.dialog) {
@@ -1939,6 +1984,53 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
       changed();
     }, actionStyle);
   }
+  function mountGrandPrix(session2, layout2, changed, start) {
+    const gp = session2.grandPrix;
+    const width = layout2.width - layout2.left - layout2.right, height = layout2.height - layout2.top - layout2.bottom;
+    const ready = session2.screen === "gp-ready";
+    const completed = gp.finished;
+    const surface = [0.05, 0.09, 0.14, 0.96];
+    node("gp-panel", "root", { position: "absolute", left: layout2.left, top: layout2.top, width, height, background: surface, borderRadius: 12 });
+    label("gp-title", "gp-panel", sourceText(gp.name), 23, { position: "absolute", top: 10, left: 12 });
+    const progress = `${gp.roundIndex + 1} / ${gp.rounds.length}`;
+    label("gp-round", "gp-panel", `${tr("Round", "\u7AD9\u6B21")} ${progress} \xB7 ${sourceText(gp.course.name)}`, 16, { position: "absolute", top: 42, left: 12 });
+    const tableWidth = width - 24;
+    const tableHeight = Math.max(100, height - 136);
+    node("gp-table", "gp-panel", { position: "absolute", left: 12, top: 70, width: tableWidth, height: tableHeight, flexDirection: "column" });
+    const rowHeight = Math.min(36, Math.floor(tableHeight / 5));
+    const standings = gp.standings;
+    const row = (id, kart, round, total, player = false) => {
+      node(id, "gp-table", { width: tableWidth, height: rowHeight, flexDirection: "row", alignItems: "center", padding: 2, borderRadius: 5, background: player ? [0.46, 0.28, 0.06, 0.9] : surface });
+      label(`${id}-kart`, id, kart, 16, { width: "50%" });
+      label(`${id}-round`, id, round, 16, { width: "25%" });
+      label(`${id}-points`, id, total, 16, { width: "25%" });
+    };
+    if (standings.length) {
+      row("gp-columns", completed ? tr("Final Standings", "\u6700\u7EC8\u6392\u540D") : tr("Standings", "\u603B\u6392\u540D"), tr("Last Round", "\u4E0A\u4E00\u7AD9"), tr("Total Points", "\u603B\u79EF\u5206"));
+      let rank = 1;
+      standings.forEach((standing, index) => {
+        const prior = standings[index - 1];
+        if (prior && (prior.points !== standing.points || prior.wins !== standing.wins)) rank = index + 1;
+        const kart = trackData.karts.find((entry) => entry.id === standing.kartId);
+        const player = standing.id === session2.race.player.id;
+        row(`gp-standing-${index}`, `${rank}. ${kart.name}${player ? tr(" (You)", "\uFF08\u4F60\uFF09") : ""}`, `+${standing.lastPoints}`, `${standing.points}`, player);
+      });
+    }
+    if (ready) label("resource-status", "gp-panel", session2.resourceText, 14, { position: "absolute", left: 12, bottom: 58 });
+    const leave = () => {
+      session2.leaveGrandPrix();
+      changed();
+    };
+    const footer = { position: "absolute", bottom: 8, width: Math.floor((width - 34) / 2), height: 44, padding: 4 };
+    button("gp-exit", "gp-panel", completed ? tr("Back to Grand Prix", "\u8FD4\u56DE\u5927\u5956\u8D5B") : tr("Leave Grand Prix", "\u9000\u51FA\u5927\u5956\u8D5B"), leave, { ...footer, left: 12 });
+    if (completed) return "gp-exit";
+    button("gp-continue", "gp-panel", ready ? tr("Start Round", "\u5F00\u59CB\u672C\u7AD9") : tr("Next Round", "\u4E0B\u4E00\u7AD9"), () => {
+      if (!ready) gp.nextRound();
+      session2.screen = "gp-ready";
+      start();
+    }, { ...footer, right: 12 });
+    return "gp-continue";
+  }
   function highlight() {
     for (let i = 0; i < buttons.length; i++) {
       const button2 = buttons[i];
@@ -2092,14 +2184,19 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     } else if (screen === "paused") {
       heading(tr("Paused", "\u5DF2\u6682\u505C"), tr("Race clock is stopped", "\u6BD4\u8D5B\u8BA1\u65F6\u5DF2\u6682\u505C"));
       centeredPanel("pause-panel", { flexDirection: "row", alignItems: "center", height: "50%", top: "30%", justifyContent: "space-between" });
+      const gp = session2.grandPrix;
+      const width = gp ? "32%" : "24%";
       button("resume", "pause-panel", tr("Resume Race", "\u7EE7\u7EED\u6BD4\u8D5B"), act(() => {
         session2.screen = "race";
-      }), { width: "24%" }, "ui/back.png");
-      button("restart-race", "pause-panel", tr("Restart Race", "\u91CD\u65B0\u6BD4\u8D5B"), start, { width: "24%" }, "ui/restart.png");
-      button("new-race", "pause-panel", tr("New Race", "\u65B0\u7684\u6BD4\u8D5B"), act(() => session2.chooseNewRace()), { width: "24%" }, "ui/menu_race.png");
-      button("leave-race", "pause-panel", tr("Exit to Menu", "\u8FD4\u56DE\u4E3B\u83DC\u5355"), act(() => {
-        session2.screen = "main";
-      }), { width: "24%" }, "ui/main_quit.png");
+      }), { width }, "ui/back.png");
+      button("restart-race", "pause-panel", tr("Restart Race", "\u91CD\u65B0\u6BD4\u8D5B"), start, { width }, "ui/restart.png");
+      if (!gp) button("new-race", "pause-panel", tr("New Race", "\u65B0\u7684\u6BD4\u8D5B"), act(() => session2.chooseNewRace()), { width }, "ui/menu_race.png");
+      button("leave-race", "pause-panel", gp ? tr("Leave Grand Prix", "\u9000\u51FA\u5927\u5956\u8D5B") : tr("Exit to Menu", "\u8FD4\u56DE\u4E3B\u83DC\u5355"), act(() => {
+        if (gp) session2.leaveGrandPrix();
+        else session2.screen = "main";
+      }), { width }, "ui/main_quit.png");
+    } else if (session2.grandPrix && (screen === "finished" || screen === "gp-ready")) {
+      preferredFocus = mountGrandPrix(session2, layout2, changed, start);
     } else if (screen === "finished" && mobile2) {
       mountTouchResults(session2, layout2, changed, start);
       preferredFocus = "race-again";
@@ -2123,7 +2220,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
       label("notice-text", "notice-panel", session2.noticeText, 22);
       button("notice-done", "notice-panel", tr("Back", "\u8FD4\u56DE"), back, { height: 48 });
     }
-    if (!["main", "paused", "finished"].includes(screen)) button("back", "root", tr("Back", "\u8FD4\u56DE"), back, { position: "absolute", left: 18, top: 18, width: 110, height: 60 });
+    if (!["main", "paused", "finished", "gp-ready"].includes(screen)) button("back", "root", tr("Back", "\u8FD4\u56DE"), back, { position: "absolute", left: 18, top: 18, width: 110, height: 60 });
     finish();
   }
   function performanceLabel() {
@@ -2140,6 +2237,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
   function mountRaceHud(session2, layout2, mobile2, changed) {
     const { mapSize, mapBottom, speedUnit: unit, speedBottom } = raceHudLayout(layout2);
     label("time", "root", "", 25, { position: "absolute", top: layout2.top, left: "45%" });
+    if (session2.grandPrix) label("gp-race-round", "root", `${tr("Round", "\u7AD9\u6B21")} ${session2.grandPrix.roundIndex + 1} / ${session2.grandPrix.rounds.length}`, 14, { position: "absolute", top: layout2.top + 31, left: "45%" });
     image("lap-flag", "root", "ui/lap_flag.png", { position: "absolute", top: layout2.top, right: layout2.right + 115, width: 42, height: 42 });
     label("lap", "root", "", 30, { position: "absolute", top: layout2.top + 3, right: layout2.right });
     label("status", "root", "", 48, { position: "absolute", top: "30%", left: "43%" });
@@ -2297,17 +2395,21 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     resourceText = "";
     resourceFailed = false;
     resultLapPage = 0;
+    grandPrix;
     menu = new MenuState();
     menuHistory = [];
     get course() {
-      return courseFor(this.settings.trackId) ?? defaultCourse;
+      return this.grandPrix?.course ?? courseFor(this.settings.trackId) ?? defaultCourse;
     }
     get bestKey() {
       return `pc-${this.course.id}-${this.settings.mode}-${this.settings.laps}-${this.settings.reverse ? "reverse" : "forward"}-${this.settings.difficulty}`;
     }
     createRace(course) {
-      const route = this.settings.reverse ? [...course.route].reverse() : course.route;
-      return new Race(new Circuit(route), course.pickups, this.settings.laps, this.settings);
+      const gp = this.grandPrix;
+      const route = !gp && this.settings.reverse ? [...course.route].reverse() : course.route;
+      const laps = gp ? gp.sprint ? 1 : course.defaultLaps : this.settings.laps;
+      const options = gp ? { ...this.settings, mode: "normal", aiCount: Math.max(1, this.settings.aiCount) } : this.settings;
+      return new Race(new Circuit(route), course.pickups, laps, options);
     }
     start() {
       this.race = this.createRace(this.course);
@@ -2318,6 +2420,10 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     back() {
       if (this.menu.dialog) {
         this.menu.close();
+        return;
+      }
+      if (this.grandPrix && (this.screen === "finished" || this.screen === "gp-ready")) {
+        this.leaveGrandPrix();
         return;
       }
       if (this.menuHistory.length && ["menu", "options", "help", "kart", "setup", "tracks", "track-info"].includes(this.screen)) {
@@ -2333,7 +2439,21 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
       this.returnScreen = this.screen;
       this.openMenu(screen === "options" ? "options_audio" : "help1", screen);
     }
+    beginGrandPrix() {
+      const event = menuData.grandPrix.find((entry) => entry.id === this.menu.grandPrix);
+      const rounds = event ? grandPrixCourses(event.id) : [];
+      if (!event || rounds.length < 2 || this.menu.players !== 1) return false;
+      this.grandPrix = new GrandPrix(event.name, rounds, this.menu.grandPrixSprint);
+      this.screen = "gp-ready";
+      return true;
+    }
+    leaveGrandPrix() {
+      this.grandPrix = void 0;
+      this.screen = "menu";
+      this.menu.show("gp_info");
+    }
     chooseNewRace() {
+      this.grandPrix = void 0;
       this.screen = "main";
       this.menu.show("");
       this.openMenu("karts", "kart");
@@ -2443,10 +2563,11 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
   function resourceStatus() {
     const scene = session.screen === "track-info" ? sceneFor(session.menu.track) : void 0;
     if (session.screen === "track-info" && !scene) return;
-    const status = resources.status(scene ? courseModelPaths(scene) : pendingLoad?.paths);
+    const readyRound = session.screen === "gp-ready";
+    const status = resources.status(scene ? courseModelPaths(scene) : readyRound ? courseModelPaths(session.course) : pendingLoad?.paths);
     session.resourceFailed = !!status.error;
     session.resourceText = status.error === "runtime_update_required" ? tr("Update the game runtime to download resources.", "\u8BF7\u66F4\u65B0\u6E38\u620F\u8FD0\u884C\u65F6\u4EE5\u4E0B\u8F7D\u8D44\u6E90\u3002") : status.error ? tr("Download failed. Please retry.", "\u8D44\u6E90\u4E0B\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002") : status.ready ? tr("Resources ready", "\u8D44\u6E90\u5DF2\u5C31\u7EEA") : `${tr("Downloading resources", "\u6B63\u5728\u4E0B\u8F7D\u8D44\u6E90")} ${(status.received / 1048576).toFixed(1)} / ${(status.total / 1048576).toFixed(1)} MiB`;
-    if (session.screen === "main" || session.screen === "downloading" || scene) updateResourceStatus(session.resourceText);
+    if (session.screen === "main" || session.screen === "downloading" || readyRound || scene) updateResourceStatus(session.resourceText);
   }
   var zeroPose = () => ({ x: 0, y: 0, z: 0, heading: 0, pitch: 0 });
   function spawn2(id, path, pose, scale = 1) {
@@ -2496,6 +2617,8 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
         session.best = Number.isFinite(value) && value > 0 ? value : 0;
       }
     }
+    const gp = session.grandPrix;
+    if (gp && session.screen === "finished" && !gp.finished) resources.ensure(courseModelPaths(gp.rounds[gp.roundIndex + 1]), 70);
     scene_set_3d_enabled(!!detailWarmup || ["kart", "scene-preview", "scene-loading"].includes(session.screen) || worldReady && (["race", "paused", "finished"].includes(session.screen) || ["options", "help"].includes(session.screen) && session.returnScreen === "paused"));
     storage_write("pc-race-settings-v1", JSON.stringify(session.settings));
     mountHud(session, layout, refreshUi, startRace, viewScene, mobile, (id) => {
@@ -2617,7 +2740,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
       return;
     }
     const { course } = load2;
-    session.settings.trackId = course.id;
+    if (!session.grandPrix) session.settings.trackId = course.id;
     session.start();
     accumulator = 0;
     uiClock = 0;
@@ -2634,7 +2757,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
   function presentScene(target, models, origin) {
     if (canWaitForScene) {
       warmup = { target, models, elapsed: 0, firstReadyFrame: 0 };
-      session.returnScreen = origin === "paused" || origin === "finished" ? "track-info" : origin;
+      session.returnScreen = session.grandPrix ? "gp-ready" : origin === "paused" || origin === "finished" ? "track-info" : origin;
       session.screen = "scene-loading";
     } else session.screen = target;
     refreshUi();
@@ -2666,8 +2789,8 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
       loadScene(pendingLoad);
       return;
     }
-    const course = courseFor(session.settings.trackId);
-    if (course) loadScene({ kind: "race", course, paths: raceResources(course) });
+    const course = session.course;
+    loadScene({ kind: "race", course, paths: raceResources(course) });
   }
   function viewScene() {
     const scene = sceneFor(session.menu.track);
@@ -2739,6 +2862,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     const stored = storage_read("pc-race-settings-v1");
     session.settings = parseSettings(stored.state === "ok" ? stored.value : "{}");
     session.screen = "main";
+    session.grandPrix = void 0;
     session.menu.track = session.settings.trackId;
     setUiLanguage(session.settings.language);
     session.menu.close();
@@ -2829,11 +2953,14 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
       pendingRescue = false;
       accumulator -= fixedStep;
       if (session.race.phase === "finished") {
-        const stored = storage_read(session.bestKey), best = stored.state === "ok" ? Number(stored.value) : 0;
-        if (!Number.isFinite(best) || best <= 0 || session.race.elapsed < best) {
-          session.best = session.race.elapsed;
-          const saved = storage_write(session.bestKey, `${session.best}`);
-          if (saved.state === "error") console.log(`Could not save race time: ${saved.error}`);
+        if (session.grandPrix) session.grandPrix.scoreRound(session.race);
+        else {
+          const stored = storage_read(session.bestKey), best = stored.state === "ok" ? Number(stored.value) : 0;
+          if (!Number.isFinite(best) || best <= 0 || session.race.elapsed < best) {
+            session.best = session.race.elapsed;
+            const saved = storage_write(session.bestKey, `${session.best}`);
+            if (saved.state === "error") console.log(`Could not save race time: ${saved.error}`);
+          }
         }
         session.screen = "finished";
         refreshUi();

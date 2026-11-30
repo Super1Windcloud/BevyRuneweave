@@ -3,8 +3,10 @@ import { trackData } from "./track-data.js";
 import { MenuState } from "./menu-state.js";
 import type { UiLanguage } from "./localization.js";
 import { courseFor, defaultCourse, type Course } from "./courses.js";
+import { GrandPrix, grandPrixCourses } from "./grand-prix.js";
+import { menuData } from "./menu-data.js";
 
-export type Screen = "main" | "kart" | "setup" | "tracks" | "track-info" | "scene-preview" | "options" | "help" | "notice" | "menu" | "race" | "paused" | "finished" | "downloading" | "scene-loading";
+export type Screen = "main" | "kart" | "setup" | "tracks" | "track-info" | "scene-preview" | "options" | "help" | "notice" | "menu" | "race" | "paused" | "finished" | "downloading" | "scene-loading" | "gp-ready";
 export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; }
 export const defaultSettings = (): Settings => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system" });
 export function parseSettings(value: string): Settings {
@@ -36,13 +38,17 @@ export class PcSession {
   resourceText = "";
   resourceFailed = false;
   resultLapPage = 0;
+  grandPrix: GrandPrix | undefined;
   menu = new MenuState();
   menuHistory: { screen: Screen; page: string }[] = [];
-  get course() { return courseFor(this.settings.trackId) ?? defaultCourse; }
+  get course() { return this.grandPrix?.course ?? courseFor(this.settings.trackId) ?? defaultCourse; }
   get bestKey(): string { return `pc-${this.course.id}-${this.settings.mode}-${this.settings.laps}-${this.settings.reverse ? "reverse" : "forward"}-${this.settings.difficulty}`; }
   createRace(course: Course): Race {
-    const route = this.settings.reverse ? [...course.route].reverse() : course.route;
-    return new Race(new Circuit(route), course.pickups, this.settings.laps, this.settings);
+    const gp = this.grandPrix;
+    const route = !gp && this.settings.reverse ? [...course.route].reverse() : course.route;
+    const laps = gp ? (gp.sprint ? 1 : course.defaultLaps) : this.settings.laps;
+    const options = gp ? { ...this.settings, mode: "normal" as const, aiCount: Math.max(1, this.settings.aiCount) } : this.settings;
+    return new Race(new Circuit(route), course.pickups, laps, options);
   }
   start(): void {
     this.race = this.createRace(this.course);
@@ -51,6 +57,9 @@ export class PcSession {
   }
   back(): void {
     if (this.menu.dialog) { this.menu.close(); return; }
+    if (this.grandPrix && (this.screen === "finished" || this.screen === "gp-ready")) {
+      this.leaveGrandPrix(); return;
+    }
     if (this.menuHistory.length && ["menu", "options", "help", "kart", "setup", "tracks", "track-info"].includes(this.screen)) {
       const previous = this.menuHistory.pop()!; this.screen = previous.screen; this.menu.show(previous.page); return;
     }
@@ -58,7 +67,21 @@ export class PcSession {
     this.screen = ["options", "help", "notice", "downloading", "scene-loading"].includes(this.screen) ? this.returnScreen : previous[this.screen] ?? "main";
   }
   open(screen: "options" | "help"): void { this.returnScreen = this.screen; this.openMenu(screen === "options" ? "options_audio" : "help1", screen); }
+  beginGrandPrix(): boolean {
+    const event = menuData.grandPrix.find((entry) => entry.id === this.menu.grandPrix);
+    const rounds = event ? grandPrixCourses(event.id) : [];
+    if (!event || rounds.length < 2 || this.menu.players !== 1) return false;
+    this.grandPrix = new GrandPrix(event.name, rounds, this.menu.grandPrixSprint);
+    this.screen = "gp-ready";
+    return true;
+  }
+  leaveGrandPrix(): void {
+    this.grandPrix = undefined;
+    this.screen = "menu";
+    this.menu.show("gp_info");
+  }
   chooseNewRace(): void {
+    this.grandPrix = undefined;
     this.screen = "main"; this.menu.show("");
     this.openMenu("karts", "kart");
   }

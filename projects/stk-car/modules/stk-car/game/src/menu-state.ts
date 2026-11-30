@@ -22,6 +22,7 @@ export class MenuState {
   status = "";
   track = defaultCourse.id;
   grandPrix = menuData.grandPrix[0]?.id ?? "";
+  grandPrixSprint = false;
   raceMode = "normal";
   trackSection: typeof trackSections[number] = "races";
   scoreMode = "normal";

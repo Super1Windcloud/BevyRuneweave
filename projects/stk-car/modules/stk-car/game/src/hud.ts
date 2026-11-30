@@ -149,6 +149,50 @@ function mountTouchResults(session: PcSession, layout: Layout, changed: () => vo
   button("choose-new-race", "result-actions", tr("New Race", "新的比赛"), () => { session.chooseNewRace(); changed(); }, actionStyle);
   button("result-menu", "result-actions", tr("Main Menu", "主菜单"), () => { session.screen = "main"; changed(); }, actionStyle);
 }
+function mountGrandPrix(session: PcSession, layout: Layout, changed: () => void, start: () => void): string {
+  const gp = session.grandPrix!;
+  const width = layout.width - layout.left - layout.right, height = layout.height - layout.top - layout.bottom;
+  const ready = session.screen === "gp-ready";
+  const completed = gp.finished;
+  const surface = [0.05, 0.09, 0.14, 0.96];
+  node("gp-panel", "root", { position: "absolute", left: layout.left, top: layout.top, width, height, background: surface, borderRadius: 12 });
+  label("gp-title", "gp-panel", sourceText(gp.name), 23, { position: "absolute", top: 10, left: 12 });
+  const progress = `${gp.roundIndex + 1} / ${gp.rounds.length}`;
+  label("gp-round", "gp-panel", `${tr("Round", "站次")} ${progress} · ${sourceText(gp.course.name)}`, 16, { position: "absolute", top: 42, left: 12 });
+  const tableWidth = width - 24;
+  const tableHeight = Math.max(100, height - 136);
+  node("gp-table", "gp-panel", { position: "absolute", left: 12, top: 70, width: tableWidth, height: tableHeight, flexDirection: "column" });
+  const rowHeight = Math.min(36, Math.floor(tableHeight / 5));
+  const standings = gp.standings;
+  const row = (id: string, kart: string, round: string, total: string, player = false) => {
+    node(id, "gp-table", { width: tableWidth, height: rowHeight, flexDirection: "row", alignItems: "center", padding: 2, borderRadius: 5, background: player ? [0.46, 0.28, 0.06, 0.9] : surface });
+    label(`${id}-kart`, id, kart, 16, { width: "50%" });
+    label(`${id}-round`, id, round, 16, { width: "25%" });
+    label(`${id}-points`, id, total, 16, { width: "25%" });
+  };
+  if (standings.length) {
+    row("gp-columns", completed ? tr("Final Standings", "最终排名") : tr("Standings", "总排名"), tr("Last Round", "上一站"), tr("Total Points", "总积分"));
+    let rank = 1;
+    standings.forEach((standing, index) => {
+      const prior = standings[index - 1];
+      if (prior && (prior.points !== standing.points || prior.wins !== standing.wins)) rank = index + 1;
+      const kart = trackData.karts.find((entry) => entry.id === standing.kartId)!;
+      const player = standing.id === session.race.player.id;
+      row(`gp-standing-${index}`, `${rank}. ${kart.name}${player ? tr(" (You)", "（你）") : ""}`, `+${standing.lastPoints}`, `${standing.points}`, player);
+    });
+  }
+  if (ready) label("resource-status", "gp-panel", session.resourceText, 14, { position: "absolute", left: 12, bottom: 58 });
+  const leave = () => { session.leaveGrandPrix(); changed(); };
+  const footer = { position: "absolute", bottom: 8, width: Math.floor((width - 34) / 2), height: 44, padding: 4 };
+  button("gp-exit", "gp-panel", completed ? tr("Back to Grand Prix", "返回大奖赛") : tr("Leave Grand Prix", "退出大奖赛"), leave, { ...footer, left: 12 });
+  if (completed) return "gp-exit";
+  button("gp-continue", "gp-panel", ready ? tr("Start Round", "开始本站") : tr("Next Round", "下一站"), () => {
+    if (!ready) gp.nextRound();
+    session.screen = "gp-ready";
+    start();
+  }, { ...footer, right: 12 });
+  return "gp-continue";
+}
 function highlight(): void {
   for (let i = 0; i < buttons.length; i++) {
     const button = buttons[i];
@@ -252,10 +296,14 @@ export function mountHud(session: PcSession, layout: Layout, changed: () => void
   } else if (screen === "paused") {
     heading(tr("Paused", "已暂停"), tr("Race clock is stopped", "比赛计时已暂停"));
     centeredPanel("pause-panel", { flexDirection: "row", alignItems: "center", height: "50%", top: "30%", justifyContent: "space-between" });
-    button("resume", "pause-panel", tr("Resume Race", "继续比赛"), act(() => { session.screen = "race"; }), { width: "24%" }, "ui/back.png");
-    button("restart-race", "pause-panel", tr("Restart Race", "重新比赛"), start, { width: "24%" }, "ui/restart.png");
-    button("new-race", "pause-panel", tr("New Race", "新的比赛"), act(() => session.chooseNewRace()), { width: "24%" }, "ui/menu_race.png");
-    button("leave-race", "pause-panel", tr("Exit to Menu", "返回主菜单"), act(() => { session.screen = "main"; }), { width: "24%" }, "ui/main_quit.png");
+    const gp = session.grandPrix;
+    const width = gp ? "32%" : "24%";
+    button("resume", "pause-panel", tr("Resume Race", "继续比赛"), act(() => { session.screen = "race"; }), { width }, "ui/back.png");
+    button("restart-race", "pause-panel", tr("Restart Race", "重新比赛"), start, { width }, "ui/restart.png");
+    if (!gp) button("new-race", "pause-panel", tr("New Race", "新的比赛"), act(() => session.chooseNewRace()), { width }, "ui/menu_race.png");
+    button("leave-race", "pause-panel", gp ? tr("Leave Grand Prix", "退出大奖赛") : tr("Exit to Menu", "返回主菜单"), act(() => { if (gp) session.leaveGrandPrix(); else session.screen = "main"; }), { width }, "ui/main_quit.png");
+  } else if (session.grandPrix && (screen === "finished" || screen === "gp-ready")) {
+    preferredFocus = mountGrandPrix(session, layout, changed, start);
   } else if (screen === "finished" && mobile) {
     mountTouchResults(session, layout, changed, start);
     preferredFocus = "race-again";
@@ -276,7 +324,7 @@ export function mountHud(session: PcSession, layout: Layout, changed: () => void
     label("notice-text", "notice-panel", session.noticeText, 22);
     button("notice-done", "notice-panel", tr("Back", "返回"), back, { height: 48 });
   }
-  if (!["main", "paused", "finished"].includes(screen)) button("back", "root", tr("Back", "返回"), back, { position: "absolute", left: 18, top: 18, width: 110, height: 60 });
+  if (!["main", "paused", "finished", "gp-ready"].includes(screen)) button("back", "root", tr("Back", "返回"), back, { position: "absolute", left: 18, top: 18, width: 110, height: 60 });
   finish();
 }
 function performanceLabel(): void {
@@ -292,6 +340,7 @@ export function updatePerformance(metrics: FrameMetrics | null, visible: boolean
 function mountRaceHud(session: PcSession, layout: Layout, mobile: boolean, changed: () => void): void {
   const { mapSize, mapBottom, speedUnit: unit, speedBottom } = raceHudLayout(layout);
   label("time", "root", "", 25, { position: "absolute", top: layout.top, left: "45%" });
+  if (session.grandPrix) label("gp-race-round", "root", `${tr("Round", "站次")} ${session.grandPrix.roundIndex + 1} / ${session.grandPrix.rounds.length}`, 14, { position: "absolute", top: layout.top + 31, left: "45%" });
   image("lap-flag", "root", "ui/lap_flag.png", { position: "absolute", top: layout.top, right: layout.right + 115, width: 42, height: 42 });
   label("lap", "root", "", 30, { position: "absolute", top: layout.top + 3, right: layout.right });
   label("status", "root", "", 48, { position: "absolute", top: "30%", left: "43%" });

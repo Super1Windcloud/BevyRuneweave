@@ -48,13 +48,14 @@ function raceResources(course: Course, race = session.createRace(course)): strin
 function resourceStatus(): void {
   const scene = session.screen === "track-info" ? sceneFor(session.menu.track) : undefined;
   if (session.screen === "track-info" && !scene) return;
-  const status = resources.status(scene ? courseModelPaths(scene) : pendingLoad?.paths);
+  const readyRound = session.screen === "gp-ready";
+  const status = resources.status(scene ? courseModelPaths(scene) : readyRound ? courseModelPaths(session.course) : pendingLoad?.paths);
   session.resourceFailed = !!status.error;
   session.resourceText = status.error === "runtime_update_required" ? tr("Update the game runtime to download resources.", "请更新游戏运行时以下载资源。")
     : status.error ? tr("Download failed. Please retry.", "资源下载失败，请重试。")
     : status.ready ? tr("Resources ready", "资源已就绪")
     : `${tr("Downloading resources", "正在下载资源")} ${(status.received / 1048576).toFixed(1)} / ${(status.total / 1048576).toFixed(1)} MiB`;
-  if (session.screen === "main" || session.screen === "downloading" || scene) updateResourceStatus(session.resourceText);
+  if (session.screen === "main" || session.screen === "downloading" || readyRound || scene) updateResourceStatus(session.resourceText);
 }
 const zeroPose = (): Pose => ({ x: 0, y: 0, z: 0, heading: 0, pitch: 0 });
 
@@ -99,6 +100,8 @@ function refreshUi(): void {
       session.best = Number.isFinite(value) && value > 0 ? value : 0;
     }
   }
+  const gp = session.grandPrix;
+  if (gp && session.screen === "finished" && !gp.finished) resources.ensure(courseModelPaths(gp.rounds[gp.roundIndex + 1]), 70);
   scene_set_3d_enabled(!!detailWarmup || ["kart", "scene-preview", "scene-loading"].includes(session.screen) || worldReady && (["race", "paused", "finished"].includes(session.screen) || ["options", "help"].includes(session.screen) && session.returnScreen === "paused"));
   storage_write("pc-race-settings-v1", JSON.stringify(session.settings));
   mountHud(session, layout, refreshUi, startRace, viewScene, mobile, (id) => {
@@ -195,7 +198,7 @@ function loadScene(load: SceneLoad): void {
     return;
   }
   const { course } = load;
-  session.settings.trackId = course.id;
+  if (!session.grandPrix) session.settings.trackId = course.id;
   session.start(); accumulator = 0; uiClock = 0; lookBack = false;
   wheelAngles.clear(); pickupVisible.clear(); trapIds.clear();
   camera = { ...session.race.player };
@@ -206,7 +209,7 @@ function loadScene(load: SceneLoad): void {
 function presentScene(target: "race" | "scene-preview", models: string[], origin: PcSession["screen"]): void {
   if (canWaitForScene) {
     warmup = { target, models, elapsed: 0, firstReadyFrame: 0 };
-    session.returnScreen = origin === "paused" || origin === "finished" ? "track-info" : origin;
+    session.returnScreen = session.grandPrix ? "gp-ready" : origin === "paused" || origin === "finished" ? "track-info" : origin;
     session.screen = "scene-loading";
   } else session.screen = target;
   refreshUi();
@@ -235,8 +238,8 @@ function tickSceneWarmup(dt: number): void {
 }
 function startRace(): void {
   if (pendingLoad) { loadScene(pendingLoad); return; }
-  const course = courseFor(session.settings.trackId);
-  if (course) loadScene({ kind: "race", course, paths: raceResources(course) });
+  const course = session.course;
+  loadScene({ kind: "race", course, paths: raceResources(course) });
 }
 function viewScene(): void {
   const scene = sceneFor(session.menu.track);
@@ -288,6 +291,7 @@ function load(): void {
   sound.reset();
   const stored = storage_read("pc-race-settings-v1");
   session.settings = parseSettings(stored.state === "ok" ? stored.value : "{}"); session.screen = "main";
+  session.grandPrix = undefined;
   session.menu.track = session.settings.trackId;
   setUiLanguage(session.settings.language); session.menu.close(); session.menuHistory = [];
   clearScene(); scene_set_3d_enabled(false);
@@ -337,11 +341,14 @@ function updateGame(frameDt: number): void {
     controls.useItem = pendingItem; controls.rescue = pendingRescue;
     session.race.step(fixedStep, controls); pendingItem = false; pendingRescue = false; accumulator -= fixedStep;
     if (session.race.phase === "finished") {
-      const stored = storage_read(session.bestKey), best = stored.state === "ok" ? Number(stored.value) : 0;
-      if (!Number.isFinite(best) || best <= 0 || session.race.elapsed < best) {
-        session.best = session.race.elapsed;
-        const saved = storage_write(session.bestKey, `${session.best}`);
-        if (saved.state === "error") console.log(`Could not save race time: ${saved.error}`);
+      if (session.grandPrix) session.grandPrix.scoreRound(session.race);
+      else {
+        const stored = storage_read(session.bestKey), best = stored.state === "ok" ? Number(stored.value) : 0;
+        if (!Number.isFinite(best) || best <= 0 || session.race.elapsed < best) {
+          session.best = session.race.elapsed;
+          const saved = storage_write(session.bestKey, `${session.best}`);
+          if (saved.state === "error") console.log(`Could not save race time: ${saved.error}`);
+        }
       }
       session.screen = "finished"; refreshUi(); break;
     }

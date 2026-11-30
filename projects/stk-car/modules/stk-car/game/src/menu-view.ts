@@ -11,6 +11,7 @@ import type { PcSession } from "./session.js";
 import { trackData } from "./track-data.js";
 import { courseFor, courses, sceneFor } from "./courses.js";
 import { kartMenuSource, menuGeometry, playerKartRects } from "./kart-layout.js";
+import { grandPrixCourses } from "./grand-prix.js";
 
 export interface MenuButton {
   id: string; action: () => void; base: number[]; hint?: string;
@@ -136,10 +137,6 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     if (mobile && currentPage === "options_input" && id === "help1") return tr("Tap a device to view its controls.", "点击设备查看操作方式。");
     if (mobile && currentPage === "options_input" && id === "help2") return tr("Hold either arrow to steer. Use another finger for the action buttons.", "按住左右方向键转向，另一根手指可同时操作技能按钮。");
     if (m.dialog && id === "title") return m.dialog.title;
-    if (id === "name" && currentPage === "gp_info") {
-      const name = menuData.grandPrix.find((gp) => gp.id === m.grandPrix)?.name;
-      return `${name ? sourceText(name) : tr("Grand Prix", "大奖赛")}${tr(" · Preview", " · 预览")}`;
-    }
     if (id === "name" && currentPage === "track_info" || id === "selected_track") return sourceText(m.selectedTrack.name);
     if (id === "author") return m.selectedTrack.designer;
     if (id === "title" && currentPage === "options_device") return tr("Keyboard 0", "键盘 0");
@@ -183,10 +180,6 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
         box.children.forEach(draw); return;
       }
       if (gridTags.has(node.tag)) {
-        if (currentPage === "gp_info" && logical === "buttons") {
-          button(menuWidgetId(currentPage, "single-race"), r, singleRaceLabel, action("single-race"));
-          return;
-        }
         let list = items(logical, currentPage);
         if (!list.length && node.children.length) list = node.children.map((child, index) => ({ id: child.attributes.id ?? `item-${index}`, text: sourceText(child.attributes.text ?? ""), image: child.attributes.icon, selected: selected(child.attributes.id ?? "", currentPage) }));
         if (currentPage === "race_setup" && logical === "difficulty") list = list.map((item, index) => ({ ...item, selected: session.settings.difficulty === index }));
@@ -341,7 +334,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       });
       host.focus(menuWidgetId(page, `mode-${session.settings.mode}`));
     } else if (page === "tracks_and_gp") {
-      const labels = [tr("Race Tracks", "比赛赛道"), tr("3D Scenes", "3D 场景"), tr("Grand Prix · Preview", "大奖赛 · 预览")];
+      const labels = [tr("Race Tracks", "比赛赛道"), tr("3D Scenes", "3D 场景"), tr("Grand Prix", "大奖赛")];
       const sectionWidth = Math.min(190, (r.width - 24) / 3), sectionLeft = (r.width - sectionWidth * 3) / 2;
       trackSections.forEach((section, index) => {
         button(menuWidgetId(page, `track-section:${section}`), rect(sectionLeft + index * sectionWidth + 4, 49, sectionWidth - 8, 44), labels[index], action(`track-section:${section}`), {
@@ -364,12 +357,17 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       host.focus(menuWidgetId(page, visible.find((item) => item.selected)?.id ?? visible[0]?.id ?? `track-section:${m.trackSection}`));
     } else if (page === "gp_info") {
       const tracks = (gp?.tracks ?? []).map((id) => menuData.tracks.find((track) => track.id === id)).filter((track) => !!track);
-      const left = r.width * 0.5, right = left + 20, column = r.width - right;
-      if (tracks[0]) picture("mobile-gp-preview", tracks[0].image, rect(0, 56, left, Math.max(80, r.height - 130)));
-      text("mobile-gp-tracks", tracks.map((track) => sourceText(track.name)).join(" · "), rect(0, r.height - 68, left, 60), 15, mobileText);
-      text("mobile-gp-note", tr("Grand Prix menu preview. Choose a track to play a single race.", "大奖赛菜单预览。可选赛道开始单场比赛。"), rect(right, 60, column, Math.max(70, r.height - 180)), 18, mobileText, "left");
-      button(menuWidgetId(page, "start"), rect(right, r.height - 112, column, 44), tr("Grand Prix Preview", "大奖赛预览"), action("start"));
-      button(menuWidgetId(page, "single-race"), rect(right, r.height - 56, column, 48), singleRaceLabel, action("single-race"));
+      const playable = m.players === 1 && grandPrixCourses(m.grandPrix).length >= 2;
+      const left = r.width * 0.48, right = left + 16, column = r.width - right, footer = r.height - 52;
+      if (tracks[0]) picture("gp-preview", tracks[0].image, rect(0, 50, left, footer - 58));
+      text("gp-tracks", tracks.map((track, index) => `${index + 1}. ${sourceText(track.name)}`).join("\n"), rect(right, 52, column, footer - 106), 16, mobileText, "left");
+      button(menuWidgetId(page, "single-race"), rect(0, footer, left, 48), singleRaceLabel, action("single-race"));
+      if (playable) {
+        const laps = m.grandPrixSprint ? tr("Format · One Lap", "赛制 · 每站一圈") : tr("Format · Track Defaults", "赛制 · 赛道默认圈数");
+        button(menuWidgetId(page, "sprint"), rect(right, footer - 48, column, 44), laps, action("sprint"));
+        button(menuWidgetId(page, "start"), rect(right, footer, column, 48), tr("Start Grand Prix", "开始大奖赛"), action("start"));
+        host.focus(menuWidgetId(page, "start"));
+      }
     } else {
       const left = r.width * 0.43, right = left + 20, column = r.width - right;
       const compact = playableTrack && r.height < 294, rowPitch = compact ? 46 : 52;
@@ -415,7 +413,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     }); });
   }
 
-  if (session.screen !== "main" && !(mobile && drawMobilePage(safeRect))) drawPage(page, safeRect);
+  if (session.screen !== "main" && !((mobile || page === "gp_info") && drawMobilePage(safeRect))) drawPage(page, safeRect);
   if (playableTrack) host.focus(menuWidgetId(page, "start"));
   else if (viewableScene) host.focus(menuWidgetId(page, "view-scene"));
   if (m.dialog) {

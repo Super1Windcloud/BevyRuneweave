@@ -150,12 +150,11 @@ test("a scene load can be cancelled or return to its details after failure", () 
   game.click("notice-done");
   assert.ok(game.nodes.has("gui:track_info:start"));
 });
-test("desktop Grand Prix previews return to the track picker without selecting Hacienda", () => {
+test("desktop Grand Prix details still offer a direct return to the single-race picker", () => {
   const game = load("zh-CN", "windows");
   game.click("singleplayer"); game.press("Enter"); game.click("gui:race_setup:mode-normal");
   game.click(`gui:tracks_and_gp:gp:${menuData.grandPrix[0].id}`);
-  assert.match(game.texts.get("gui:gp_info:name:text")!, /预览$/);
-  assert.ok(!game.nodes.has("gui:gp_info:start"));
+  assert.ok(game.nodes.has("gui:gp_info:start"));
   assert.ok(!game.nodes.has("gui:gp_info:continue"));
   game.click("gui:gp_info:single-race");
   assert.ok(!game.nodes.has("gui:track_info:start"));
