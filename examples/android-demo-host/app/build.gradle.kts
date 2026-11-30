@@ -11,7 +11,9 @@ val supportedRuntimeAbis = setOf("arm64-v8a", "x86_64")
 val runtimeAbis = providers.gradleProperty("runeweaveAbis").orElse("arm64-v8a")
 val requestedRelease = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
 val runtimeProfile = if (requestedRelease) "release" else "debug"
-val runtimeDist = rootProject.layout.projectDirectory.dir("../../dist/runtimes/android")
+val runtimeDist = rootProject.layout.projectDirectory.dir(
+    providers.gradleProperty("runeweaveRuntimeDir").orElse("../../dist/runtimes/android").get()
+)
 val rustJniLibs = layout.buildDirectory.dir("generated/rustJniLibs")
 val debugGitHubToken = Properties().run {
     val environment = rootProject.layout.projectDirectory.file("../../.env").asFile

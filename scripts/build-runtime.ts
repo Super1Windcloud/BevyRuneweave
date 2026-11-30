@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
+import { publishRuntime, runtimeFingerprint, type RuntimePlatform as Platform } from "./runtime-build-cache.js";
 
-type Platform = "windows" | "macos" | "linux" | "android" | "ios";
 const platforms: Platform[] = ["windows", "macos", "linux", "android", "ios"];
 const root = resolve(import.meta.dirname, "..");
 const dist = resolve(process.env.RUNEWEAVE_DIST_DIR ?? join(root, "dist", "runtimes"));
@@ -16,26 +16,28 @@ const capabilityOptions = {
   "--script-systems": "script_systems",
   "--full-scripting": "full_scripting",
 } as const;
-const supportedOptions = new Set(["--release", ...Object.keys(capabilityOptions)]);
+const supportedOptions = new Set(["--release", "--if-needed", ...Object.keys(capabilityOptions)]);
 const unknownOptions = options.filter((option) => !supportedOptions.has(option));
 if (unknownOptions.length) throw new Error(`Unsupported argument: ${unknownOptions.join(", ")}`);
 const profile = options.includes("--release") ? "release" : "debug";
+const ifNeeded = options.includes("--if-needed");
 const cargoProfileArgs = profile === "release" ? ["--release"] : [];
 const cargoFeatures = [...new Set(options.flatMap((option) => option in capabilityOptions
   ? [capabilityOptions[option as keyof typeof capabilityOptions]]
-  : []))];
+  : []))].sort();
 const cargoFeatureArgs = cargoFeatures.length ? ["--features", cargoFeatures.join(",")] : [];
 const capabilities = cargoFeatures.includes("full_scripting")
   ? ["documentation", "dynamic_components", "script_systems"]
   : cargoFeatures;
 
 function run(command: string, args: string[], env?: NodeJS.ProcessEnv) {
-  execFileSync(command, args, { cwd: root, stdio: "inherit", env: { ...process.env, ...env } });
+  execFileSync(command, args, { cwd: root, stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: targetDir, ...env } });
 }
 function output(command: string, args: string[]) {
   return execFileSync(command, args, { cwd: root, encoding: "utf8" }).trim();
 }
-function hostTarget() { return output("rustc", ["-vV"]).split(/\r?\n/).find((line) => line.startsWith("host: "))!.slice(6); }
+let compiler: string, cargo: string;
+function hostTarget() { return compiler.split(/\r?\n/).find((line) => line.startsWith("host: "))!.slice(6); }
 function hostOs(): Platform | "unknown" {
   const target = hostTarget();
   return target.includes("apple-darwin") ? "macos" : target.includes("pc-windows") ? "windows" : target.includes("unknown-linux") ? "linux" : "unknown";
@@ -100,39 +102,33 @@ function androidNdk() {
   }
   throw new Error("Android NDK was not found; install it with sdkmanager 'ndk;<version>' or set ANDROID_NDK_HOME");
 }
-function fresh(platform: Platform, architecture: string) {
+function buildPackage(platform: Platform, architecture: string, target: string, toolchain: unknown, build: (staging: string) => void) {
   const destination = resolve(dist, platform, architecture);
   if (!destination.toLowerCase().startsWith(`${dist.toLowerCase()}${process.platform === "win32" ? "\\" : "/"}`)) throw new Error(`Refusing to replace output outside ${dist}`);
-  rmSync(destination, { recursive: true, force: true });
-  mkdirSync(join(destination, "lib"), { recursive: true });
-  cpSync(join(root, "include", "game_runtime.h"), join(destination, "game_runtime.h"));
-  return destination;
-}
-function info(destination: string, platform: Platform, target: string) {
-  writeFileSync(join(destination, "build-info.txt"), `package=${platform === "ios" ? "bevy-runeweave-runtime-staticlib" : "bevy-runeweave-runtime-cdylib"}\nplatform=${platform}\nbackends=lua,quickjs\nscript_languages=lua,js,typescript\ncapabilities=${capabilities.join(",")}\ntarget=${target}\nprofile=${profile}\n`, "ascii");
+  const metadata = `package=${platform === "ios" ? "bevy-runeweave-runtime-staticlib" : "bevy-runeweave-runtime-cdylib"}\nplatform=${platform}\nbackends=lua,quickjs\nscript_languages=lua,js,typescript\ncapabilities=${capabilities.join(",")}\ntarget=${target}\nprofile=${profile}\n`;
+  const fingerprint = () => runtimeFingerprint(root, platform, { compiler, cargo, target, profile, cargoFeatures, toolchain });
+  const built = publishRuntime(destination, fingerprint, metadata, (staging) => {
+    console.log(`Building runtime: ${platform}/${architecture} (${profile})`);
+    cpSync(join(root, "include", "game_runtime.h"), join(staging, "game_runtime.h"));
+    build(staging);
+  }, ifNeeded);
+  console.log(`${built ? "Runtime package" : "Runtime up to date"}: ${destination}`);
 }
 function desktop(platform: Exclude<Platform, "android" | "ios">) {
   if (platform === "macos" && hostOs() !== "macos") throw new Error("macOS runtimes can only be built on macOS");
   const fallback = platform === hostOs() ? hostTarget() : platform === "windows" ? "x86_64-pc-windows-msvc" : "x86_64-unknown-linux-gnu";
   for (const target of values(`${platform.toUpperCase()}_TARGETS`, fallback)) {
     if (targetPlatform(target) !== platform) throw new Error(`Target '${target}' does not belong to platform '${platform}'`);
-    requireTarget(target);
     const cross = target !== hostTarget();
-
-    const staging = resolve(dist, platform, `.staging-${target}-${process.pid}`);
-    rmSync(staging, { recursive: true, force: true }); mkdirSync(join(staging, "lib"), { recursive: true });
-    cpSync(join(root, "include", "game_runtime.h"), join(staging, "game_runtime.h"));
     const extension = platform === "windows" ? ".dll" : platform === "macos" ? ".dylib" : ".so";
     const libraryName = platform === "windows" ? "bevy_runeweave.dll" : `libbevy_runeweave${extension}`;
-    const cargoArgs = cross ? crossCargoArgs(target) : ["build"];
-    run("cargo", [...cargoArgs, ...cargoProfileArgs, ...cargoFeatureArgs, "--lib", "-p", "bevy-runeweave-runtime-cdylib", "--target", target]);
-    cpSync(join(targetDir, target, profile, libraryName), join(staging, "lib", libraryName));
-    if (platform === "macos") run("install_name_tool", ["-id", "@rpath/libbevy_runeweave.dylib", join(staging, "lib", libraryName)]);
-    info(staging, platform, target);
-    const destination = resolve(dist, platform, target);
-    rmSync(destination, { recursive: true, force: true }); mkdirSync(resolve(destination, ".."), { recursive: true });
-    renameSync(staging, destination);
-    console.log(`Runtime package: ${destination}`);
+    buildPackage(platform, target, target, null, (staging) => {
+      requireTarget(target);
+      const cargoArgs = cross ? crossCargoArgs(target) : ["build"];
+      run("cargo", [...cargoArgs, ...cargoProfileArgs, ...cargoFeatureArgs, "--lib", "-p", "bevy-runeweave-runtime-cdylib", "--target", target]);
+      cpSync(join(targetDir, target, profile, libraryName), join(staging, "lib", libraryName));
+      if (platform === "macos") run("install_name_tool", ["-id", "@rpath/libbevy_runeweave.dylib", join(staging, "lib", libraryName)]);
+    });
   }
 }
 function android() {
@@ -140,24 +136,22 @@ function android() {
     "arm64-v8a": "aarch64-linux-android",
     x86_64: "x86_64-linux-android",
   };
-  const androidOutput = resolve(dist, "android");
-  if (existsSync(androidOutput)) {
-    for (const entry of readdirSync(androidOutput, { withFileTypes: true })) {
-      if (entry.isDirectory() && !mapping[entry.name]) {
-        rmSync(join(androidOutput, entry.name), { recursive: true, force: true });
-      }
-    }
-  }
   const ndk = androidNdk();
+  const api = process.env.ANDROID_PLATFORM ?? "26";
+  const ndkVersion = readFileSync(join(ndk, "source.properties"), "utf8");
   console.log(`Android NDK: ${ndk}`);
   for (const abi of values("ANDROID_ABIS", "arm64-v8a")) {
-    const target = mapping[abi]; if (!target) throw new Error(`Unsupported Android ABI '${abi}'; supported ABIs: arm64-v8a, x86_64`); requireTarget(target);
-    const destination = fresh("android", abi);
-    run("cargo", ["ndk", "-t", abi, "-P", process.env.ANDROID_PLATFORM ?? "26", "-o", join(destination, "lib"), "build", ...cargoProfileArgs, ...cargoFeatureArgs, "--lib", "-p", "bevy-runeweave-runtime-cdylib"], { ANDROID_NDK_HOME: ndk, ANDROID_NDK_ROOT: ndk });
-    const nested = join(destination, "lib", abi, "libbevy_runeweave.so");
-    if (!existsSync(nested)) throw new Error(`Android runtime was not produced for ${abi}`);
-    renameSync(nested, join(destination, "lib", "libbevy_runeweave.so")); rmSync(join(destination, "lib", abi), { recursive: true });
-    info(destination, "android", target);
+    if (!Object.hasOwn(mapping, abi)) throw new Error(`Unsupported Android ABI '${abi}'; supported ABIs: arm64-v8a, x86_64`);
+    const target = mapping[abi];
+    buildPackage("android", abi, target, { ndk, ndkVersion, api }, (staging) => {
+      requireTarget(target);
+      run("cargo", ["ndk", "-t", abi, "-P", api, "-o", join(staging, "lib"), "build", ...cargoProfileArgs, ...cargoFeatureArgs, "--lib", "-p", "bevy-runeweave-runtime-cdylib"], { ANDROID_NDK_HOME: ndk, ANDROID_NDK_ROOT: ndk });
+      const abiDirectory = join(staging, "lib", abi);
+      const nested = join(abiDirectory, "libbevy_runeweave.so");
+      if (!existsSync(nested)) throw new Error(`Android runtime was not produced for ${abi}`);
+      renameSync(nested, join(staging, "lib", "libbevy_runeweave.so"));
+      rmdirSync(abiDirectory);
+    });
   }
 }
 function vendoredLua(target: string) {
@@ -171,27 +165,49 @@ function vendoredLua(target: string) {
 }
 function ios() {
   if (hostOs() !== "macos") throw new Error("iOS runtimes can only be built on macOS");
-  const device = values("IOS_DEVICE_TARGETS", "aarch64-apple-ios");
-  const work = join(tmpdir(), `runeweave-ios-${process.pid}`); rmSync(work, { recursive: true, force: true }); mkdirSync(join(work, "device"), { recursive: true });
-  try {
-    for (const target of device) {
-      requireTarget(target); run("cargo", ["build", ...cargoProfileArgs, ...cargoFeatureArgs, "--lib", "-p", "bevy-runeweave-runtime-staticlib", "--target", target], { IPHONEOS_DEPLOYMENT_TARGET: process.env.IOS_DEPLOYMENT_TARGET ?? "13.0" });
-      run("libtool", ["-static", "-o", join(work, "device", `${target}.a`), join(targetDir, target, profile, "libbevy_runeweave.a"), vendoredLua(target)]);
+  const device = [...new Set(values("IOS_DEVICE_TARGETS", "aarch64-apple-ios"))].sort();
+  const simulator = [...new Set(values("IOS_SIMULATOR_TARGETS", ""))].sort();
+  if (!device.length && !simulator.length) throw new Error("No iOS device or simulator targets were configured");
+  if (device.some((target) => !/^aarch64e?-apple-ios$/.test(target)) ||
+    simulator.some((target) => !["aarch64-apple-ios-sim", "x86_64-apple-ios"].includes(target))) {
+    throw new Error("iOS targets must match their configured device or simulator SDK");
+  }
+  const deploymentTarget = process.env.IOS_DEPLOYMENT_TARGET ?? "13.0";
+  const toolchain = { xcode: output("xcodebuild", ["-version"]), deploymentTarget };
+  buildPackage("ios", "xcframework", [...device, ...simulator].join(","), toolchain, (staging) => {
+    const work = mkdtempSync(join(staging, ".ios-"));
+    try {
+      const framework = ["-create-xcframework"];
+      for (const [variant, targets] of [["device", device], ["simulator", simulator]] as const) {
+        if (!targets.length) continue;
+        const archives = targets.map((target) => {
+          requireTarget(target);
+          run("cargo", ["build", ...cargoProfileArgs, ...cargoFeatureArgs, "--lib", "-p", "bevy-runeweave-runtime-staticlib", "--target", target], { IPHONEOS_DEPLOYMENT_TARGET: deploymentTarget });
+          const archive = join(work, `${target}.a`);
+          run("libtool", ["-static", "-o", archive, join(targetDir, target, profile, "libbevy_runeweave.a"), vendoredLua(target)]);
+          return archive;
+        });
+        // An XCFramework can contain a device library and a separate simulator library.
+        const variantDirectory = join(work, variant);
+        mkdirSync(variantDirectory);
+        const library = join(variantDirectory, "libbevy_runeweave.a");
+        if (archives.length === 1) renameSync(archives[0], library);
+        else run("lipo", ["-create", ...archives, "-output", library]);
+        framework.push("-library", library, "-headers", join(root, "include"));
+      }
+      const destination = join(staging, "lib", "BevyRuneweave.xcframework");
+      run("xcodebuild", [...framework, "-output", destination]);
+      if (!existsSync(join(destination, "Info.plist"))) throw new Error("iOS XCFramework was not produced");
+    } finally {
+      rmSync(work, { recursive: true, force: true });
     }
-    const deviceLib = join(work, "libbevy_runeweave-device.a");
-    const deviceInputs = readdirSync(join(work, "device")).map((x) => join(work, "device", x));
-    if (deviceInputs.length === 0) throw new Error("No iOS device targets were configured");
-    if (deviceInputs.length === 1) cpSync(deviceInputs[0], deviceLib);
-    else run("lipo", ["-create", ...deviceInputs, "-output", deviceLib]);
-    const destination = fresh("ios", "xcframework");
-    run("xcodebuild", ["-create-xcframework", "-library", deviceLib, "-headers", join(root, "include"), "-output", join(destination, "lib", "BevyRuneweave.xcframework")]);
-    info(destination, "ios", device.join(","));
-  } finally { rmSync(work, { recursive: true, force: true }); }
+  });
 }
 
-if (["-h", "--help"].includes(platformArg)) { console.log("Usage: npm exec -- tsx scripts/build-runtime.ts <windows|macos|linux|android|ios> [--release] [--documentation] [--dynamic-components] [--script-systems] [--full-scripting]"); process.exit(0); }
+if (["-h", "--help"].includes(platformArg)) { console.log("Usage: npm exec -- tsx scripts/build-runtime.ts <windows|macos|linux|android|ios> [--if-needed] [--release] [--documentation] [--dynamic-components] [--script-systems] [--full-scripting]"); process.exit(0); }
 if (!platforms.includes(platformArg as Platform)) throw new Error("Unsupported or missing platform");
-mkdirSync(dist, { recursive: true });
+compiler = output(process.env.RUSTC ?? "rustc", ["-vV"]);
+cargo = output("cargo", ["--version"]);
 const platform = platformArg as Platform;
 platform === "android" ? android() : platform === "ios" ? ios() : desktop(platform);
 console.log(`Runtime packages are available under ${dist}`);

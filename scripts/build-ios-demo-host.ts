@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { selectPhysicalDevice, type CoreDevice } from "./ios-device-selection.js";
+import { ensureRuntime } from "./runtime-build-cache.js";
 
 interface CoreDeviceList {
   result?: { devices?: CoreDevice[] };
@@ -69,6 +70,12 @@ function xcodebuild(
   destination: string,
   developmentTeam?: string,
 ) {
+  // The Xcode project links the framework in the repository's default runtime directory.
+  ensureRuntime("ios", configuration === "Release", {
+    RUNEWEAVE_DIST_DIR: resolve(root, "dist/runtimes"),
+    IOS_DEVICE_TARGETS: sdk === "iphoneos" ? "aarch64-apple-ios" : "",
+    IOS_SIMULATOR_TARGETS: sdk === "iphonesimulator" ? "aarch64-apple-ios-sim" : "",
+  });
   const args = [
     "-project", project,
     "-scheme", "BevyRuneweaveHost",

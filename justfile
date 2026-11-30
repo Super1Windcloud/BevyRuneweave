@@ -239,7 +239,7 @@ package-macos-dmg profile="":
 build-android-demo profile="" abis="arm64-v8a":
     npm exec -- tsx scripts/build-android-demo-host.ts {{profile}} --abis="{{abis}}"
 
-# Package only the APK using prebuilt runtimes, without installation or device access.
+# Refresh changed runtimes and package the APK without installation or device access.
 package-android-apk profile="" abis="arm64-v8a":
     npm exec -- tsx scripts/package-android.ts {{profile}} --abis="{{abis}}"
 

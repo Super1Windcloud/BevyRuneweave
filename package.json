@@ -32,7 +32,7 @@
     "test:ios-download": "tsx --test scripts/ios-download.test.ts",
     "test:mobile-resources": "tsx --test scripts/mobile-resource-cleanup.test.ts",
     "test:release-assets": "tsx --test scripts/release-assets.test.ts",
-    "test:build-defaults": "tsx --test scripts/benchmark.test.ts",
+    "test:build-defaults": "tsx --test scripts/benchmark.test.ts scripts/runtime-build-cache.test.ts",
     "test": "npm run typecheck:scripts && npm run test:build-defaults && npm run test:release-assets && npm run test:host-locales"
   },
   "devDependencies": {

@@ -7,11 +7,10 @@ an event loop. The downloader never starts a second NativeActivity: it reorders 
 `RuntimeActivity` and sends `game_runtime_switch_script` through JNI. This avoids winit's
 `RecreationAttempt` failure and stale Activity/logger state.
 
-The APK reuses the prebuilt runtime under `dist/runtimes/android` instead of compiling Rust from
-Gradle. Build the runtime once, then build and install the APK as often as needed:
+The host build checks the runtime under `dist/runtimes/android` before invoking Gradle. It builds
+the selected ABIs when the package is missing or the runtime inputs change.
 
 ```bash
-just build-runtime-android
 just build-android-demo
 ```
 
@@ -28,16 +27,16 @@ npm run package:android -- --release
 just package-android-apk
 ```
 
-This reuses the existing runtime `.so` under `dist/runtimes/android` and never invokes Cargo or
-adb. It defaults to Debug and `arm64-v8a`; `--abis=arm64-v8a,x86_64` selects both supported ABIs.
-Each runtime must already match the requested Debug/Release profile. Debug output is
+This reuses a current runtime `.so` or invokes Cargo before Gradle. The APK-only command never
+installs or launches the APK. It defaults to Debug and `arm64-v8a`. Use `--abis=arm64-v8a,x86_64`
+to select both supported ABIs with npm, or `just package-android-apk "" arm64-v8a,x86_64` with Just.
+Debug output is
 `examples/android-demo-host/app/build/outputs/apk/debug/app-debug.apk`; Release output is
 `examples/android-demo-host/app/build/outputs/apk/release/app-release-unsigned.apk`.
 Use `npm run package:android -- --dry-run` to print the selected ABI and Gradle task without building.
 
-Both runtime and APK recipes default to debug. For release, run `just build-runtime-android --release`
-once before `just build-android-demo --release`. The APK build checks that every selected ABI exists
-and matches the requested profile. Android Debug builds accept invalid TLS certificate chains and
+For Release, run `just package-android-apk --release`. Direct Gradle calls use the local runtime
+and check that each selected ABI matches the requested profile. Android Debug builds accept invalid TLS certificate chains and
 hostnames in both the launcher downloader and script HTTP API. Release builds always use strict TLS
 validation. In-game resource packs use strict TLS in every profile. The Rust runtime uses bundled
 Mozilla root certificates for strict TLS on Android.

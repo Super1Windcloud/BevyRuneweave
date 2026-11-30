@@ -16,6 +16,17 @@ runtime、脚本资源还是宿主安装包。
 判断原则：修改是否会进入 native runtime library，或者改变 runtime package 内的头文件和
 构建信息。若不会，则不应仅因为脚本或宿主变化而重新构建 runtime。
 
+## 宿主构建时自动检查
+
+`just package-android-apk`、`just build-android-demo`、`just build-ios-demo` 和桌面安装器
+会在构建宿主前核对目标 runtime 的输入指纹。指纹按内容计算，包含未提交的 runtime 修改、
+BMS、Cargo 依赖、编译配置、目标和 profile。Android 按所选 ABI 检查，iOS 按所选 SDK
+检查。游戏脚本和宿主 UI 文件不进入 runtime 指纹。
+
+指纹一致且产物完整时直接复用库。旧产物缺少指纹、目标切换或输入发生变化时，构建脚本
+调用 Cargo 并复用 `target/` 的增量缓存。检查记录写入 `build-info.txt`，构建成功后才更新
+runtime 包。直接使用 Gradle 或 Xcode 构建宿主时，仍使用预先生成的库。
+
 ## 必须重新构建 Runtime
 
 下列修改会影响 native runtime library：
@@ -53,8 +64,7 @@ just build-runtime-ios --release
 ```
 
 Android runtime 和示例 APK 默认只构建、打包 `arm64-v8a`，减少默认产物体积。
-需要模拟器等其他架构时，可显式使用 `ANDROID_ABIS=arm64-v8a,x86_64 just build-runtime-android`
-构建运行库，再用 `just build-android-demo "" arm64-v8a,x86_64` 打包对应架构。
+需要其他架构时，可运行 `just package-android-apk "" arm64-v8a,x86_64` 构建并打包对应架构。
 直接调用 Gradle 时使用 `-PruneweaveAbis=arm64-v8a,x86_64`。仅支持 `arm64-v8a` 和
 `x86_64`，不能重新启用 `armeabi-v7a` 或 `x86`。
 
@@ -116,7 +126,7 @@ just upload-asset 0.0.1
 - iOS host 的 Swift、Xcode project 和普通 iOS resources。
 - NSIS、DMG 脚本及只用于应用包的图标或 metadata。
 
-desktop 完整安装包命令会按当前实现自动重新构建 runtime 和 launcher：
+desktop 完整安装包命令会自动检查 runtime 并构建 launcher：
 
 ```bash
 just package-windows-installer --release
@@ -124,8 +134,7 @@ just package-macos-dmg --release
 ```
 
 若只修改 desktop launcher 并进行本地验证，可以直接构建
-`examples/desktop-demo-host`，无需主动运行 `build-runtime`。完整 installer 命令仍会为了
-生成自洽安装包而重新执行 runtime 构建。
+`examples/desktop-demo-host`。完整安装包命令会复用已匹配的 runtime。
 
 ## 混合修改判断流程
 

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { ensureRuntime } from "./runtime-build-cache.js";
 
 type InstallerPlatform = "windows" | "macos";
 
@@ -46,8 +47,7 @@ function targets() {
   return (process.env[variable] ?? fallback).split(",").map((target) => target.trim()).filter(Boolean);
 }
 
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-run(npm, ["exec", "--", "tsx", "scripts/build-runtime.ts", platform, ...(release ? ["--release"] : [])]);
+ensureRuntime(platform, release);
 
 for (const target of targets()) {
   const runtime = join(runtimeDist, platform, target);

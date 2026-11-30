@@ -17,18 +17,17 @@ xcodebuild -project examples/ios-demo-host/BevyRuneweaveHost.xcodeproj \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
 ```
 
-`just build-ios-demo` reuses the XCFramework under `dist/runtimes/ios`. Debug builds prefer an
+`just build-ios-demo` checks the XCFramework under `dist/runtimes/ios` and rebuilds it when the runtime
+inputs, build profile, or target SDK change. Debug builds prefer an
 available physical iPhone, install the app, and launch it through CoreDevice. When no usable iPhone
 or signing setup is available, the command falls back to a simulator. The launch command remains
 attached to the app so Swift, Rust, Bevy, and script stdout/stderr are visible in the current
 terminal; close the app or press `Ctrl+C` to stop streaming. Native crash reports remain available
-under `$HOME/Library/Logs/DiagnosticReports/BevyRuneweave-*.ips`. Run `just build-runtime-ios`
-separately when the runtime changes.
+under `$HOME/Library/Logs/DiagnosticReports/BevyRuneweave-*.ips`.
 
-The default runtime build currently produces a device-only arm64 XCFramework. Simulator builds,
-including the host script's fallback and Release simulator path, require a separately prepared
-matching simulator slice; the device library cannot be linked into a simulator app. This batch
-validated the signed Debug app on a physical iPhone, not those simulator paths. A paired iPhone
+The standalone `just build-runtime-ios` produces a device-only arm64 XCFramework by default.
+The host script selects the device slice (`aarch64-apple-ios`) or the simulator slice
+(`aarch64-apple-ios-sim`) for the selected SDK. A paired iPhone
 whose CoreDevice tunnel has not opened yet is eligible for selection; DDI availability alone is
 not a reliable pre-launch filter.
 
