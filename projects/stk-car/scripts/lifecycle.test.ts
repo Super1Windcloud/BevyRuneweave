@@ -6,7 +6,7 @@ test("PC menus use original assets, follow system language and exclude touch HUD
   for (const locale of ["en-US", "zh-CN", "zh-TW", "fr-FR"]) {
     const game = load(locale);
     assert.equal(game.texts.get("singleplayer-label"), locale.startsWith("zh") ? "单人游戏" : "Singleplayer");
-    assert.equal(game.images.get("logo"), "ui/logo.png");
+    assert.equal(game.texts.get("logo:text"), "SuperCar");
     assert.equal(game.images.get("menu-background"), "ui/background.jpg");
     assert.equal(game.transforms.size, 0);
     game.resize(); game.frame(); game.start();
@@ -15,6 +15,24 @@ test("PC menus use original assets, follow system language and exclude touch HUD
     assert.equal(game.nodes.has("speed-meter"), true);
     game.callbacks.on_script_reloaded();
     assert.ok(game.texts.has("singleplayer-label"));
+  }
+});
+test("SuperCar is the only player-facing game brand across the host layouts", () => {
+  for (const platform of ["macos", "android", "ios"]) for (const locale of ["en-US", "zh-CN"]) {
+    const game = load(locale, platform);
+    const check = () => {
+      const text = [...game.texts.values()].join("\n");
+      assert.match(text, /SuperCar/);
+      assert.doesNotMatch(text, /super\s*tux\s*kart/i);
+      assert.ok(![...game.images.values()].some((path) => /(?:^|\/)(logo(_slim)?|menu_story(_focus)?|story_mode_book)\.png$/.test(path)));
+    };
+    check();
+    assert.ok(game.nodes.has("story-book:left"));
+    for (const page of ["options", "help", "addons", "online", "about", "quit"]) {
+      game.click(page);
+      check();
+      game.press("Escape");
+    }
   }
 });
 test("keyboard navigation traverses source menus and preserves the race configuration on return", () => {

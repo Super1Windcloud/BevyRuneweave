@@ -183,7 +183,7 @@ copy(join(track, "screenshot.jpg"), "branding/lighthouse.jpg");
 copy(join(code, "data/ttf/wqy-microhei.ttf"), "fonts/wqy-microhei.ttf");
 copy(join(code, "data/ttf/Cantarell-Regular.otf"), "fonts/Cantarell-Regular.otf");
 copy(join(code, "data/ttf/SigmarOne.otf"), "fonts/SigmarOne.otf");
-for (const name of ["logo", "menu_story", "menu_story_focus", "menu_race", "menu_race_focus", "menu_multi", "menu_multi_focus", "menu_online", "menu_online_focus", "menu_addons", "menu_addons_focus", "main_options", "main_help", "tutorial", "crown", "gp_copy", "gpeditor", "main_about", "main_quit", "back", "green_check", "restart", "mode_normal", "mode_tt", "difficulty_easy", "difficulty_medium", "difficulty_hard", "difficulty_best", "speedback", "nitro", "lap_flag", "power", "zipper_collect", "banana"]) {
+for (const name of ["menu_race", "menu_race_focus", "menu_multi", "menu_multi_focus", "menu_online", "menu_online_focus", "menu_addons", "menu_addons_focus", "main_options", "main_help", "tutorial", "crown", "gp_copy", "gpeditor", "main_about", "main_quit", "back", "green_check", "restart", "mode_normal", "mode_tt", "difficulty_easy", "difficulty_medium", "difficulty_hard", "difficulty_best", "speedback", "nitro", "lap_flag", "power", "zipper_collect", "banana"]) {
   copy(join(code, `data/gui/icons/${name}.png`), `ui/${name}.png`);
 }
 copy(join(code, "data/skins/common/background.jpg"), "ui/background.jpg");

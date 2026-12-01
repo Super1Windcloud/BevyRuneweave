@@ -13,6 +13,7 @@ import { courseFor, courses, sceneFor } from "./courses.js";
 import { kartMenuSource, menuGeometry, playerKartRects } from "./kart-layout.js";
 import { grandPrixCourses } from "./grand-prix.js";
 import { bindingRows } from "./keyboard.js";
+import { appTitle, isSourceStoryIcon, isSourceWordmark } from "./branding.js";
 
 export interface MenuButton {
   id: string; action: () => void; base: number[]; hint?: string;
@@ -43,6 +44,7 @@ function spawn(id: string, kind: "node" | "button" | "image" | "text", parent: s
 }
 function position(rect: Rect): Record<string, unknown> { return { position: "absolute", left: rect.x, top: rect.y, width: Math.max(0, rect.width), height: Math.max(0, rect.height) }; }
 function picture(id: string, path: string, rect: Rect, stretch = false, parent = "root"): void {
+  if (isSourceStoryIcon(path)) { mountStoryIcon(id, parent, rect); return; }
   const image = menuData.images[path];
   if (image && !stretch) {
     const ratio = Math.min(rect.width / image.width, rect.height / image.height), width = image.width * ratio, height = image.height * ratio;
@@ -70,6 +72,22 @@ function text(id: string, value: string, rect: Rect, size: number, color = ink, 
   spawn(`${id}:text`, "text", id, { maxWidth: "100%", flexShrink: 1 });
   ui_set_text(`${id}:text`, value, size, color[0], color[1], color[2], color[3]);
   ui_set_font(`${id}:text`, isChinese() ? "fonts/wqy-microhei.ttf" : "fonts/Cantarell-Regular.otf");
+}
+export function mountWordmark(id: string, parent: string, rect: Rect): void {
+  const size = Math.min(rect.width * 0.17, rect.height * 0.62);
+  text(id, appTitle, rect, size, [1, 0.89, 0.62, 1], "center", parent);
+  ui_set_style(id, JSON.stringify({ background: [0.055, 0.075, 0.105, 0.94], borderRadius: size * 0.28 }));
+  if (!ui_set_font(`${id}:text`, "fonts/SigmarOne.otf")) throw new Error(`Cannot set wordmark font for ${id}`);
+}
+export function mountStoryIcon(id: string, parent: string, rect: Rect): void {
+  const size = Math.min(rect.width, rect.height);
+  const cover = { x: rect.x + (rect.width - size) / 2 + size * 0.11,
+    y: rect.y + (rect.height - size) / 2 + size * 0.16, width: size * 0.78, height: size * 0.68 };
+  spawn(id, "node", parent, { ...position(cover), background: [0.44, 0.15, 0.09, 1], borderRadius: size * 0.07 });
+  for (const [side, x] of [["left", 0.045], ["right", 0.405]] as const) {
+    const page = { x: size * x, y: size * 0.045, width: size * 0.33, height: size * 0.55 };
+    spawn(`${id}:${side}`, "node", id, { ...position(page), background: [1, 0.90, 0.68, 1], borderRadius: size * 0.04 });
+  }
 }
 interface Item { id: string; text: string; image?: string; selected?: boolean; }
 
@@ -218,7 +236,12 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       if (node.tag === "icon" || node.tag === "icon-button") {
         let icon = a.icon;
         if (!icon && ["screenshot", "track_screenshot"].includes(logical)) icon = m.selectedTrack.image;
-        if (node.tag === "icon" && icon) picture(id, icon, r);
+        if (node.tag === "icon" && icon) {
+          if (isSourceWordmark(icon)) {
+            const width = Math.min(r.width, r.height * 3.6);
+            mountWordmark(id, "root", { ...r, x: r.x + (r.width - width) / 2, width });
+          } else picture(id, icon, r);
+        }
         if (node.tag === "icon-button") button(id, r, sourceText(a.text ?? ""), action(logical), { image: icon, normal: "", focused: "" });
         return;
       }
@@ -296,8 +319,15 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
   }
   function drawCredits(id: string, r: Rect): void {
     const pageNumber = m.listPages[id] ?? 0, lines = Math.max(1, Math.floor((r.height - 34 * scale) / (26 * scale)));
-    text(`${id}:credits`, menuData.credits.slice(pageNumber * lines, (pageNumber + 1) * lines).map((line) => line.replace(/\$STKVERSION\$/g, "PC Edition")).join("\n"), { ...r, height: r.height - 34 * scale }, 18 * scale, [0.25, 0.06, 0, 1]);
-    pagination(id, r, Math.ceil(menuData.credits.length / lines));
+    const credits = menuData.credits.filter((line) => line !== "- Visit us at supertuxkart.net");
+    const edition = mobile ? tr("Mobile Edition", "移动版") : tr("PC Edition", "桌面版");
+    const pageLines = credits.slice(pageNumber * lines, (pageNumber + 1) * lines).map((line) => {
+      if (line === "- SuperTuxKart is released under GPL 3.0") return tr("- Original game code is licensed under GPL 3.0", "- 原版游戏代码采用 GPL 3.0 许可证");
+      if (line === "- SuperTuxKart Blog") return tr("- Original project blog", "- 原项目博客");
+      return sourceText(line.replace(/\$STKVERSION\$/g, edition));
+    });
+    text(`${id}:credits`, pageLines.join("\n"), { ...r, height: r.height - 34 * scale }, 18 * scale, [0.25, 0.06, 0, 1]);
+    pagination(id, r, Math.ceil(credits.length / lines));
   }
   function drawStory(r: Rect): void {
     const map = menuData.tracks.find((track) => track.id === "overworld");

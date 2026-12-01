@@ -3,6 +3,7 @@ import { basename, extname, join } from "node:path";
 import type { MenuData, GuiNode } from "../modules/stk-car/game/src/menu-data-types.js";
 import { parseXml } from "./scene-source.ts";
 import { skinSlices } from "./skin-slices.ts";
+import { isSourceStoryIcon, isSourceWordmark } from "../modules/stk-car/game/src/branding.ts";
 
 export const menuSources = [
   "screens/main_menu", "screens/karts", "screens/race_setup", "screens/tracks_and_gp", "screens/track_info", "screens/gp_info",
@@ -52,7 +53,7 @@ export function prepareMenus(source: string, code: string, record: (path: string
   const texts = new Set<string>();
   const translations = gettextTranslations(record(join(code, "data/po/zh_CN.po")).toString("utf8"));
   function image(name: string): void {
-    if (!name || data.images[name]) return;
+    if (!name || data.images[name] || isSourceWordmark(name) || isSourceStoryIcon(name)) return;
     const input = join(code, "data", name);
     const bytes = record(input), path = `ui/source/${name}`;
     data.images[name] = { path, ...imageSize(bytes) }; write(path, bytes);
@@ -92,7 +93,7 @@ export function prepareMenus(source: string, code: string, record: (path: string
     });
     Object.assign(info, { borders, slices, preserveHorizontal: a.preserve_h_aspect_ratios === "true" });
   }
-  for (const name of ["blue_plus", "remove", "rename", "gp_new", "gp_copy", "gp_edit", "gp_remove", "green_check", "red_x", "track_random", "logo_slim", "karts", "mode_normal", "mode_tt", "mode_ftl", "mode_weapons", "mode_soccer", "mode_easter", "mode_ghost", "mode_laptrial", "story_mode_book"]) image(`gui/icons/${name}.png`);
+  for (const name of ["blue_plus", "remove", "rename", "gp_new", "gp_copy", "gp_edit", "gp_remove", "green_check", "red_x", "track_random", "karts", "mode_normal", "mode_tt", "mode_ftl", "mode_weapons", "mode_soccer", "mode_easter", "mode_ghost", "mode_laptrial"]) image(`gui/icons/${name}.png`);
   for (const entry of readdirSync(join(source, "tracks"), { withFileTypes: true }).filter((entry) => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
     const directory = join(source, "tracks", entry.name), config = join(directory, "track.xml");
     if (!existsSync(config)) continue;

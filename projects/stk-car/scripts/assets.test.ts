@@ -16,7 +16,7 @@ test("original menu and race music and effect resources are included in the asse
     const data = readLocalAsset(path);
     if (data) assert.equal(data.subarray(0, 4).toString(), "OggS");
   }
-  for (const path of ["licenses/music.txt", "licenses/sfx.txt", "ui/bottom_bar.png", "ui/menu_story.png", "ui/menu_multi.png"]) assert.ok(manifest.files.includes(path));
+  for (const path of ["licenses/music.txt", "licenses/sfx.txt", "ui/bottom_bar.png", "ui/menu_race.png", "ui/menu_multi.png"]) assert.ok(manifest.files.includes(path), path);
 });
 test("SPM decoding rejects unsupported headers and truncated buffers", () => {
   assert.equal(halfFloat(0x3c00), 1);

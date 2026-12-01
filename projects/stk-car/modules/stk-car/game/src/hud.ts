@@ -5,7 +5,8 @@ import { trackData } from "./track-data.js";
 import type { FrameMetrics } from "./performance.js";
 import { menuSound } from "./sound.js";
 import { isChinese, sourceText, tr } from "./localization.js";
-import { mountSourceMenu, textFieldColors, type MenuButton, type MenuHost } from "./menu-view.js";
+import { mountSourceMenu, mountStoryIcon, mountWordmark, textFieldColors, type MenuButton, type MenuHost } from "./menu-view.js";
+import { appTitle } from "./branding.js";
 import { pollMenuBinding, pollMenuText } from "./menu-actions.js";
 import { pressedMenuAction } from "./keyboard.js";
 import type { Rect } from "./gui-layout.js";
@@ -55,9 +56,13 @@ function button(id: string, parent: string, value: string, action: () => void, s
 }
 function mainIcon(id: string, parent: string, value: string, icon: string, action: () => void, size: number, small = false): void {
   node(id, parent, { width: small ? size : "18%", height: "100%", flexDirection: "column", alignItems: "center", gap: 2, background: [0, 0, 0, 0] }, "button");
-  image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
+  const story = icon === "menu_story";
+  if (story) {
+    node(`${id}-icon`, id, { width: size, height: size, flexShrink: 0, background: [0.10, 0.12, 0.16, 1], borderRadius: size * 0.08 });
+    mountStoryIcon(`${id}-book`, `${id}-icon`, { x: size * 0.08, y: size * 0.08, width: size * 0.84, height: size * 0.84 });
+  } else image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
   if (!small) label(`${id}-label`, id, value, dimensions.mobile ? 16 : 21, { height: dimensions.mobile ? 36 : 50 }, [0, 0, 0, 1]);
-  buttons.push({ id, action, base: [0, 0, 0, 0], icon: `ui/${icon}.png`, focusIcon: small ? undefined : `ui/${icon}_focus.png`, hint: small ? value : undefined });
+  buttons.push({ id, action, base: [0, 0, 0, 0], icon: story ? undefined : `ui/${icon}.png`, focusIcon: small || story ? undefined : `ui/${icon}_focus.png`, hint: small ? value : undefined });
 }
 function setRowBounds(first: number, row: Rect, width: number): void {
   const count = buttons.length - first;
@@ -66,11 +71,14 @@ function setRowBounds(first: number, row: Rect, width: number): void {
 }
 function mountMainMenu(session: PcSession, act: (action: () => void) => () => void, layout: Layout): void {
   const parent = "main-surface";
-  node(parent, "root", { position: "absolute", left: layout.mobile ? layout.left : 0, top: layout.mobile ? layout.top : 0, width: layout.mobile ? layout.width - layout.left - layout.right : layout.width, height: layout.mobile ? layout.height - layout.top - layout.bottom : layout.height });
+  const width = layout.mobile ? layout.width - layout.left - layout.right : layout.width;
+  const height = layout.mobile ? layout.height - layout.top - layout.bottom : layout.height;
+  node(parent, "root", { position: "absolute", left: layout.mobile ? layout.left : 0, top: layout.mobile ? layout.top : 0, width, height });
   const unit = clamp(layout.height / 720, 0.5, 1.5);
   const open = (page: string) => act(() => session.openMenu(page));
   const chooseKarts = (players: number) => act(() => { session.menu.players = players; session.menu.raceMode = "normal"; session.settings.mode = "normal"; session.openMenu("karts", "kart"); if (players > 1) session.menu.popup("splitscreen_player_dialog", tr("Splitscreen Multiplayer", "分屏多人游戏"), "splitscreen"); });
-  image("logo", parent, "ui/logo.png", { position: "absolute", left: "33%", top: "0%", width: "34%", height: "44%" });
+  const wordmarkWidth = Math.min(width * 0.62, height * 1.55);
+  mountWordmark("logo", parent, { x: (width - wordmarkWidth) / 2, y: height * 0.1, width: wordmarkWidth, height: height * 0.28 });
   node("resource-status-row", parent, { position: "absolute", left: "8%", top: "44%", width: "84%", flexDirection: "row", justifyContent: "center" });
   label("resource-status", "resource-status-row", session.resourceText, layout.mobile ? 12 : 15, { maxWidth: "100%", background: [0, 0, 0, 0.6], borderRadius: 5, padding: 3 });
   node("main-cards", parent, { position: "absolute", top: "51%", left: "5%", width: "90%", height: "31%", justifyContent: "space-between", flexDirection: "row" });
@@ -87,7 +95,7 @@ function mountMainMenu(session: PcSession, act: (action: () => void) => () => vo
   image("profile-background", "profile", "ui/profile.png", { position: "absolute", width: "100%", height: "100%", imageMode: "stretch" });
   label("profile-name", "profile", session.menu.profiles[session.menu.player] === "Player" ? tr("Player", "玩家") : session.menu.profiles[session.menu.player], layout.mobile ? 18 : 21, {}, [0, 0, 0, 1]);
   image("bottom-bar", parent, "ui/bottom_bar.png", { position: "absolute", bottom: 0, width: "100%", height: "8.5%", imageMode: "stretch" });
-  label("news", parent, layout.mobile ? "SuperTuxKart" : tr("SuperTuxKart · PC Singleplayer", "SuperTuxKart · PC 单人竞速"), 18, { position: "absolute", bottom: "2%", left: layout.mobile ? "1%" : "20%" }, [0, 0, 0, 1]);
+  label("news", parent, layout.mobile ? appTitle : tr(`${appTitle} · PC Singleplayer`, `${appTitle} · PC 单人竞速`), 18, { position: "absolute", bottom: "2%", left: layout.mobile ? "1%" : "20%" }, [0, 0, 0, 1]);
   node("main-bottom", parent, { position: "absolute", bottom: 0, right: "1%", width: layout.mobile ? "60%" : "42%", height: layout.mobile ? 48 : "8%", flexDirection: "row", justifyContent: "space-between" });
   const tools: [string, string, string, () => void][] = [
     ["options", tr("Options", "选项"), "main_options", act(() => session.open("options"))],
@@ -97,7 +105,7 @@ function mountMainMenu(session: PcSession, act: (action: () => void) => () => vo
     ["achievements", tr("Achievements", "成就"), "gp_copy", open("profile_achievements")],
     ["gpeditor", tr("Grand Prix Editor", "大奖赛编辑器"), "gpeditor", open("grand_prix_editor")],
     ["about", tr("About", "关于"), "main_about", open("credits")],
-    ["quit", tr("Quit", "退出"), "main_quit", act(() => session.menu.popup("confirm_dialog", tr("Quit SuperTuxKart?", "退出 SuperTuxKart？"), "quit"))],
+    ["quit", tr("Quit", "退出"), "main_quit", act(() => session.menu.popup("confirm_dialog", tr(`Quit ${appTitle}?`, `退出 ${appTitle}？`), "quit"))],
   ];
   const toolSize = layout.mobile ? 44 : Math.min(layout.width * 0.047, 54 * unit), firstTool = buttons.length;
   for (const [id, name, icon, action] of tools) mainIcon(id, "main-bottom", name, icon, action, toolSize, true);
