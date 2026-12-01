@@ -66,10 +66,14 @@ test("PC drift locks its initial direction until release and countersteer keeps 
 });
 test("PC menu moves between rows, activates with Space, and cancels from the main menu", () => {
   const game = load("en-US", "windows");
+  const muted = game.styles.get("multiplayer")?.background;
   game.press("ArrowDown");
-  assert.equal(game.texts.get("tool-tip"), "Options");
+  assert.notDeepEqual(game.styles.get("multiplayer")?.background, muted);
   game.press("ArrowRight");
-  assert.equal(game.texts.get("tool-tip"), "Help");
+  assert.deepEqual(game.styles.get("multiplayer")?.background, muted);
+  assert.notDeepEqual(game.styles.get("online")?.background, muted);
+  game.press("ArrowDown");
+  game.press("ArrowLeft");
   game.press("Space");
   assert.ok(game.nodes.has("gui:help1:page1"));
   game.press("Backspace");

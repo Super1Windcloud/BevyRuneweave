@@ -17,7 +17,7 @@ import { appTitle, isSourceStoryIcon, isSourceWordmark } from "./branding.js";
 import { storyChapters, storyGoal, storyUnlocked } from "./story.js";
 
 export interface MenuButton {
-  id: string; action: () => void; base: number[]; hint?: string;
+  id: string; action: () => void; base: number[];
   bounds?: Rect;
   adjust?: (direction: -1 | 1) => void;
   face?: { id: string; normal: string; focused: string; selected: boolean; slices?: { id: string; normal: string; focused: string }[] };
@@ -74,7 +74,7 @@ function text(id: string, value: string, rect: Rect, size: number, color = ink, 
   ui_set_text(`${id}:text`, value, size, color[0], color[1], color[2], color[3]);
   ui_set_font(`${id}:text`, isChinese() ? "fonts/wqy-microhei.ttf" : "fonts/Cantarell-Regular.otf");
 }
-export function mountWordmark(id: string, parent: string, rect: Rect): void {
+function mountWordmark(id: string, parent: string, rect: Rect): void {
   const size = Math.min(rect.width * 0.17, rect.height * 0.62);
   text(id, appTitle, rect, size, [1, 0.89, 0.62, 1], "center", parent);
   ui_set_style(id, JSON.stringify({ background: [0.055, 0.075, 0.105, 0.94], borderRadius: size * 0.28 }));

@@ -65,13 +65,18 @@ function resourceStatus(): void {
     : session.screen === "menu" && session.menu.page === "story-challenge" ? session.storyChapter?.course : undefined;
   if (session.screen === "track-info" && !scene) return;
   const readyRound = session.screen === "gp-ready";
-  const status = resources.status(scene ? courseModelPaths(scene) : readyRound ? courseModelPaths(session.course) : pendingLoad?.paths);
+  const home = session.screen === "main";
+  const track = scene ?? (readyRound || home ? session.course : undefined);
+  const status = resources.status(track ? courseModelPaths(track) : pendingLoad?.paths);
   session.resourceFailed = !!status.error;
   session.resourceText = status.error === "runtime_update_required" ? tr("Update the game runtime to download resources.", "请更新游戏运行时以下载资源。")
     : status.error ? tr("Download failed. Please retry.", "资源下载失败，请重试。")
     : status.ready ? tr("Resources ready", "资源已就绪")
+    : home && !status.total ? tr("Preparing track resources…", "正在准备赛道资源…")
     : `${tr("Downloading resources", "正在下载资源")} ${(status.received / 1048576).toFixed(1)} / ${(status.total / 1048576).toFixed(1)} MiB`;
-  if (session.screen === "main" || session.screen === "downloading" || readyRound || scene) updateResourceStatus(session.resourceText);
+  const homeState = status.error ? "error" : status.ready ? "" : "loading";
+  if (home || session.screen === "downloading" || readyRound || scene)
+    updateResourceStatus(session.resourceText, home ? homeState : "");
 }
 const zeroPose = (): Pose => ({ x: 0, y: 0, z: 0, heading: 0, pitch: 0 });
 

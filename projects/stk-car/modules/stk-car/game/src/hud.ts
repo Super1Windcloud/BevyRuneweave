@@ -5,18 +5,19 @@ import { trackData } from "./track-data.js";
 import type { FrameMetrics } from "./performance.js";
 import { menuSound } from "./sound.js";
 import { isChinese, sourceText, tr } from "./localization.js";
-import { mountSourceMenu, mountStoryIcon, mountWordmark, textFieldColors, type MenuButton, type MenuHost } from "./menu-view.js";
+import { mountSourceMenu, mountStoryIcon, textFieldColors, type MenuButton, type MenuHost } from "./menu-view.js";
 import { appTitle } from "./branding.js";
-import { storyGoal } from "./story.js";
+import { storyChapters, storyGoal } from "./story.js";
 import { pollMenuBinding, pollMenuText } from "./menu-actions.js";
 import { pressedMenuAction } from "./keyboard.js";
 import type { Rect } from "./gui-layout.js";
 import { raceHudLayout } from "./hud-layout.js";
+import { homeMenuLayout } from "./home-layout.js";
 import { resources } from "./resources.js";
 
 export { tr } from "./localization.js";
 const labels = new Map<string, string>();
-const buttons: (MenuButton & { icon?: string; focusIcon?: string })[] = [];
+const buttons: (MenuButton & { focusColor?: number[] })[] = [];
 const panel = [0.09, 0.055, 0.025, 0.86];
 const cream = [1, 0.93, 0.7, 1];
 let focus = 0;
@@ -55,63 +56,103 @@ function button(id: string, parent: string, value: string, action: () => void, s
   label(`${id}-label`, id, value, 20);
   buttons.push({ id, action, base: panel });
 }
-function mainIcon(id: string, parent: string, value: string, icon: string, action: () => void, size: number, small = false): void {
-  node(id, parent, { width: small ? size : "18%", height: "100%", flexDirection: "column", alignItems: "center", gap: 2, background: [0, 0, 0, 0] }, "button");
-  const story = icon === "menu_story";
-  if (story) {
-    node(`${id}-icon`, id, { width: size, height: size, flexShrink: 0, background: [0.10, 0.12, 0.16, 1], borderRadius: size * 0.08 });
-    mountStoryIcon(`${id}-book`, `${id}-icon`, { x: size * 0.08, y: size * 0.08, width: size * 0.84, height: size * 0.84 });
-  } else image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
-  if (!small) label(`${id}-label`, id, value, dimensions.mobile ? 16 : 21, { height: dimensions.mobile ? 36 : 50 }, [0, 0, 0, 1]);
-  buttons.push({ id, action, base: [0, 0, 0, 0], icon: story ? undefined : `ui/${icon}.png`, focusIcon: small || story ? undefined : `ui/${icon}_focus.png`, hint: small ? value : undefined });
-}
 function setRowBounds(first: number, row: Rect, width: number): void {
   const count = buttons.length - first;
   const gap = (row.width - width * count) / Math.max(1, count - 1);
   for (let i = 0; i < count; i++) buttons[first + i].bounds = { ...row, x: row.x + (width + gap) * i, width };
 }
+const homeInk = [0.96, 0.97, 0.99, 1], homeMuted = [0.72, 0.78, 0.84, 1];
+const homeSurface = [0.09, 0.13, 0.18, 1], homeFocus = [0.18, 0.26, 0.35, 1];
+const gold = [1, 0.72, 0.32, 1];
+function absolute(rect: Rect) {
+  return { position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height };
+}
+function homeButton(id: string, rect: Rect, action: () => void, spec: Record<string, unknown> = {},
+  base = homeSurface, focusColor = homeFocus): void {
+  node(id, "main-surface", { ...absolute(rect), alignItems: "center", justifyContent: "center", borderRadius: 10, background: base, ...spec }, "button");
+  buttons.push({ id, action, base, focusColor, bounds: rect });
+}
+
 function mountMainMenu(session: PcSession, act: (action: () => void) => () => void, layout: Layout): void {
-  const parent = "main-surface";
-  const width = layout.mobile ? layout.width - layout.left - layout.right : layout.width;
-  const height = layout.mobile ? layout.height - layout.top - layout.bottom : layout.height;
-  node(parent, "root", { position: "absolute", left: layout.mobile ? layout.left : 0, top: layout.mobile ? layout.top : 0, width, height });
-  const unit = clamp(layout.height / 720, 0.5, 1.5);
+  const parent = "main-surface", bounds = homeMenuLayout(layout);
+  node(parent, "root", { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", background: [0.035, 0.055, 0.08, 1] });
   const open = (page: string) => act(() => session.openMenu(page));
-  const chooseKarts = (players: number) => act(() => { session.menu.players = players; session.menu.raceMode = "normal"; session.settings.mode = "normal"; session.openMenu("karts", "kart"); if (players > 1) session.menu.popup("splitscreen_player_dialog", tr("Splitscreen Multiplayer", "分屏多人游戏"), "splitscreen"); });
-  const wordmarkWidth = Math.min(width * 0.62, height * 1.55);
-  mountWordmark("logo", parent, { x: (width - wordmarkWidth) / 2, y: height * 0.1, width: wordmarkWidth, height: height * 0.28 });
-  node("resource-status-row", parent, { position: "absolute", left: "8%", top: "44%", width: "84%", flexDirection: "row", justifyContent: "center" });
-  label("resource-status", "resource-status-row", session.resourceText, layout.mobile ? 12 : 15, { maxWidth: "100%", background: [0, 0, 0, 0.6], borderRadius: 5, padding: 3 });
-  node("main-cards", parent, { position: "absolute", top: "51%", left: "5%", width: "90%", height: "31%", justifyContent: "space-between", flexDirection: "row" });
-  const size = layout.mobile ? Math.min(layout.width * 0.127, layout.height * 0.22) : Math.min(layout.width * 0.127, 166 * unit);
-  mainIcon("story", "main-cards", tr("Story Mode", "故事模式"), "menu_story", open("story"), size);
-  mainIcon("singleplayer", "main-cards", tr("Singleplayer", "单人游戏"), "menu_race", chooseKarts(1), size);
-  mainIcon("multiplayer", "main-cards", tr("Splitscreen Multiplayer", "分屏多人游戏"), "menu_multi", chooseKarts(2), size);
-  mainIcon("online", "main-cards", tr("Online", "在线"), "menu_online", open("online"), size);
-  mainIcon("addons", "main-cards", tr("Addons", "附加组件"), "menu_addons", open("addons_screen"), size);
-  if (!layout.mobile) setRowBounds(0, { x: layout.width * 0.05, y: layout.height * 0.51, width: layout.width * 0.90, height: layout.height * 0.31 }, layout.width * 0.90 * 0.18);
-  focus = 1;
-  node("profile", parent, { position: "absolute", top: 2, right: 2, width: "27%", height: layout.mobile ? 32 : 30 * unit, alignItems: "center", justifyContent: "center" }, "button");
-  buttons.push({ id: "profile", action: open("user_screen"), base: [0, 0, 0, 0], bounds: { x: layout.width * 0.73 - 2, y: 2, width: layout.width * 0.27, height: 30 * unit } });
-  image("profile-background", "profile", "ui/profile.png", { position: "absolute", width: "100%", height: "100%", imageMode: "stretch" });
-  label("profile-name", "profile", session.menu.profiles[session.menu.player] === "Player" ? tr("Player", "玩家") : session.menu.profiles[session.menu.player], layout.mobile ? 18 : 21, {}, [0, 0, 0, 1]);
-  image("bottom-bar", parent, "ui/bottom_bar.png", { position: "absolute", bottom: 0, width: "100%", height: "8.5%", imageMode: "stretch" });
-  label("news", parent, layout.mobile ? appTitle : tr(`${appTitle} · PC Singleplayer`, `${appTitle} · PC 单人竞速`), 18, { position: "absolute", bottom: "2%", left: layout.mobile ? "1%" : "20%" }, [0, 0, 0, 1]);
-  node("main-bottom", parent, { position: "absolute", bottom: 0, right: "1%", width: layout.mobile ? "60%" : "42%", height: layout.mobile ? 48 : "8%", flexDirection: "row", justifyContent: "space-between" });
+  const chooseKarts = (players: number) => act(() => {
+    session.menu.players = players;
+    session.menu.raceMode = "normal";
+    session.settings.mode = "normal";
+    session.openMenu("karts", "kart");
+    if (players > 1) session.menu.popup("splitscreen_player_dialog", tr("Splitscreen Multiplayer", "分屏多人游戏"), "splitscreen");
+  });
+  node("logo", parent, { ...absolute(bounds.logo), flexDirection: "column", justifyContent: "center", alignItems: "start" });
+  label("logo:text", "logo", appTitle, Math.min(bounds.logo.width * 0.18, bounds.logo.height * 0.75), {}, gold);
+  ui_set_font("logo:text", "fonts/SigmarOne.otf");
+  node("resource-status-row", parent, { ...absolute(bounds.status), padding: 5, justifyContent: "center", alignItems: "center", display: "none" });
+  label("resource-status", "resource-status-row", "", layout.mobile ? 12 : 15, { maxWidth: "100%" }, homeMuted);
+
+  const primary = (id: string, value: string, subtitle: string, r: Rect, action: () => void, icon?: string) => {
+    const amber = id === "singleplayer", ink = amber ? [0.12, 0.09, 0.05, 1] : homeInk;
+    const size = clamp(r.height * 0.43, 28, 70), padding = clamp(r.width * 0.06, 8, 22);
+    homeButton(id, r, action, { flexDirection: "row", padding, gap: padding * 0.6, justifyContent: "start", borderRadius: 14 },
+      amber ? [0.94, 0.63, 0.24, 1] : [0.11, 0.18, 0.25, 1], amber ? gold : homeFocus);
+    if (icon) image(`${id}-icon`, id, icon, { width: size, height: size, flexShrink: 0 });
+    else {
+      node(`${id}-icon`, id, { width: size, height: size, flexShrink: 0 });
+      mountStoryIcon(`${id}-book`, `${id}-icon`, { x: 0, y: 0, width: size, height: size });
+    }
+    node(`${id}-copy`, id, { width: r.width - size - padding * 2.6, flexDirection: "column", gap: 3 });
+    label(`${id}-label`, `${id}-copy`, value, clamp(r.height * 0.22, 16, 27), { maxWidth: "100%" }, ink);
+    label(`${id}-detail`, `${id}-copy`, subtitle, clamp(r.height * 0.11, 11, 16), { maxWidth: "100%" }, amber ? [0.26, 0.17, 0.08, 1] : homeMuted);
+  };
+  primary("singleplayer", tr("Singleplayer", "单人游戏"), tr("Race or time trial", "正常比赛 · 竞速模式"), bounds.primary[0], chooseKarts(1), "ui/source/gui/icons/karts.png");
+  const trophies = Object.keys(session.storyProgress).length;
+  primary("story", tr("Story Mode", "故事模式"), tr(`${trophies} / ${storyChapters.length} trophies`, `${trophies} / ${storyChapters.length} 座奖杯`), bounds.primary[1], open("story"));
+
+  const secondary: [string, string, string, () => void][] = [
+    ["multiplayer", tr("Split Screen", "分屏多人"), "menu_multi", chooseKarts(2)],
+    ["online", tr("Online", "联机"), "menu_online", open("online")],
+    ["addons", tr("Add-ons", "附加组件"), "menu_addons", open("addons_screen")],
+  ];
+  secondary.forEach(([id, value, icon, action], index) => {
+    const r = bounds.secondary[index], size = clamp(r.height * 0.44, 19, 36);
+    homeButton(id, r, action, { flexDirection: "row", gap: 7, padding: 6 }, [0.075, 0.105, 0.145, 1]);
+    image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
+    node(`${id}-copy`, id, { maxWidth: r.width - size - 19, flexDirection: "column" });
+    label(`${id}-label`, `${id}-copy`, value, clamp(r.height * 0.21, 12, 18), {}, homeInk);
+    label(`${id}-availability`, `${id}-copy`, tr("Preview", "预览"), 11, {}, homeMuted);
+  });
+
+  if (bounds.feature) {
+    const r = bounds.feature, caption = Math.min(40, r.height * 0.17);
+    image("home-track-image", parent, "branding/lighthouse.jpg", { ...absolute(r), borderRadius: 14, imageMode: "stretch" });
+    node("home-track-caption", parent, { ...absolute({ x: r.x, y: r.y + r.height - caption, width: r.width, height: caption }),
+      justifyContent: "center", padding: 9, borderRadius: 8, background: [0.035, 0.055, 0.08, 0.87] });
+    label("home-track-name", "home-track-caption", sourceText("Around the Lighthouse"), 14, {}, homeInk);
+  }
+
+  homeButton("profile", bounds.profile, open("user_screen"), { flexDirection: "row", gap: 7, padding: 5 });
+  const profileName = session.menu.profiles[session.menu.player], kart = trackData.karts.find((entry) => entry.id === session.settings.kartId)!;
+  const avatar = Math.min(32, bounds.profile.height * 0.6);
+  image("profile-icon", "profile", kart.icon, { width: avatar, height: avatar, flexShrink: 0 });
+  label("profile-name", "profile", profileName === "Player" ? tr("Player", "玩家") : profileName,
+    clamp(bounds.profile.height * 0.31, 13, 19), { maxWidth: bounds.profile.width - avatar - 17 }, homeInk);
+
   const tools: [string, string, string, () => void][] = [
     ["options", tr("Options", "选项"), "main_options", act(() => session.open("options"))],
     ["help", tr("Help", "帮助"), "main_help", act(() => session.open("help"))],
     ["tutorial", tr("Tutorial", "教程"), "tutorial", act(() => session.open("help"))],
-    ["highscores", tr("High Scores", "最高成绩"), "crown", open("high_score_selection")],
-    ["achievements", tr("Achievements", "成就"), "gp_copy", open("profile_achievements")],
-    ["gpeditor", tr("Grand Prix Editor", "大奖赛编辑器"), "gpeditor", open("grand_prix_editor")],
+    ["highscores", tr("Scores", "最高成绩"), "crown", open("high_score_selection")],
+    ["achievements", tr("Awards", "成就"), "gp_copy", open("profile_achievements")],
+    ["gpeditor", tr("GP Editor", "编辑赛程"), "gpeditor", open("grand_prix_editor")],
     ["about", tr("About", "关于"), "main_about", open("credits")],
     ["quit", tr("Quit", "退出"), "main_quit", act(() => session.menu.popup("confirm_dialog", tr(`Quit ${appTitle}?`, `退出 ${appTitle}？`), "quit"))],
   ];
-  const toolSize = layout.mobile ? 44 : Math.min(layout.width * 0.047, 54 * unit), firstTool = buttons.length;
-  for (const [id, name, icon, action] of tools) mainIcon(id, "main-bottom", name, icon, action, toolSize, true);
-  if (!layout.mobile) setRowBounds(firstTool, { x: layout.width * 0.57, y: layout.height * 0.92, width: layout.width * 0.42, height: layout.height * 0.08 }, toolSize);
-  label("tool-tip", parent, "", 18, { position: "absolute", bottom: "9%", right: "1%", background: [1, 0.93, 0.7, 0.95], padding: 6, display: "none" }, [0, 0, 0, 1]);
+  tools.forEach(([id, name, icon, action], index) => {
+    const r = bounds.tools[index], size = clamp(r.height * 0.39, 18, 26);
+    homeButton(id, r, action, { flexDirection: "column", gap: 2, padding: 2 }, [0.065, 0.095, 0.13, 1]);
+    image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
+    label(`${id}-label`, id, name, r.width < 65 ? 11 : 13, { maxWidth: "100%" }, homeInk);
+  });
 }
 function heading(title: string, subtitle: string): void {
   label("title", "root", title, dimensions.mobile ? 26 : 38, { position: "absolute", top: dimensions.top, left: "16%" });
@@ -255,13 +296,7 @@ function highlight(): void {
         const c = button.caption, channel = active && !dimensions.mobile ? 1 : 0;
         ui_set_text(c.id, c.text, c.size, channel, channel, channel, 1);
       }
-    } else if (button.icon) ui_set_image(`${button.id}-icon`, i === focus ? button.focusIcon ?? button.icon : button.icon);
-    else style(button.id, { background: i === focus ? [0.52, 0.3, 0.045, 0.95] : button.base });
-  }
-  if (labels.has("tool-tip")) {
-    const hint = buttons[focus]?.hint;
-    style("tool-tip", { display: hint ? "flex" : "none" });
-    if (hint) { ui_set_text("tool-tip", hint, 18, 0, 0, 0, 1); labels.set("tool-tip", hint); }
+    } else style(button.id, { background: i === focus ? button.focusColor ?? [0.52, 0.3, 0.045, 0.95] : button.base });
   }
 }
 function moveFocus(next: number): void {
@@ -375,7 +410,7 @@ export function mountHud(session: PcSession, layout: Layout, changed: () => void
     finish(); return;
   }
   const racing = screen === "race" || screen === "paused" || screen === "finished" || (screen === "options" || screen === "help") && session.returnScreen === "paused";
-  if (!racing && screen !== "kart") {
+  if (!racing && screen !== "kart" && screen !== "main") {
     if (screen === "track-info") node("track-detail-cover", "root", { position: "absolute", width: "100%", height: "100%", background: [0.05, 0.09, 0.14, 1] });
     image("menu-background", "root", "ui/background.jpg", { position: "absolute", width: "100%", height: "100%", imageMode: "stretch" });
   } else if (racing && (!mobile || screen === "race")) mountRaceHud(session, layout, mobile, changed);
@@ -384,6 +419,7 @@ export function mountHud(session: PcSession, layout: Layout, changed: () => void
   if (screen !== "main" && mountSourceMenu(session, layout, host, changed, start)) { finish(); return; }
   if (screen === "main") {
     mountMainMenu(session, act, layout);
+    preferredFocus = "singleplayer";
     if (session.menu.dialog) mountSourceMenu(session, layout, host, changed, start);
   } else if (screen === "paused") {
     heading(tr("Paused", "已暂停"), tr("Race clock is stopped", "比赛计时已暂停"));
@@ -428,7 +464,16 @@ function performanceLabel(): void {
   const placement = menuSession.screen === "kart" ? { left: "55%", top: "14%" } : { left: "40%", bottom: 6 };
   label("performance", "root", "", 14, { position: "absolute", ...placement, display: "none", background: [0, 0, 0, 0.65] });
 }
-export function updateResourceStatus(value: string): void { setLabel("resource-status", value, menuSession.screen === "downloading" ? 20 : dimensions.mobile ? 12 : 15); }
+export function updateResourceStatus(value: string, homeStatus: "" | "loading" | "error" = ""): void {
+  if (menuSession.screen === "main") {
+    const state = homeStatus || "ready";
+    if (labels.get("resource-status-row") !== state) {
+      style("resource-status-row", { display: homeStatus ? "flex" : "none", background: homeStatus === "error" ? [0.30, 0.13, 0.10, 1] : homeSurface, borderRadius: 8 });
+      labels.set("resource-status-row", state);
+    }
+  }
+  setLabel("resource-status", value, menuSession.screen === "downloading" ? 20 : dimensions.mobile ? 12 : 15);
+}
 export function updatePerformance(metrics: FrameMetrics | null, visible: boolean): void {
   style("performance", { display: visible && metrics ? "flex" : "none" });
   if (metrics) setLabel("performance", `FPS ${metrics.fps.toFixed(1)}  |  ${tr("Script", "脚本")} ${metrics.scriptMeanMs.toFixed(1)} ms  |  P95 ${metrics.frameP95Ms.toFixed(0)} ms  [F3]`, 14);

@@ -2038,7 +2038,7 @@
       const local = (x, y, width, height) => ({ x: r.x + x, y: r.y + y, width, height });
       const title = chapter ? tr(...chapter.title) : tr("Story Mode", "\u6545\u4E8B\u6A21\u5F0F");
       const header = Math.max(44, Math.min(72, r.height * 0.18));
-      const caption = Math.max(13, 17 * scale), gold = [1, 0.84, 0.48, 1];
+      const caption = Math.max(13, 17 * scale), gold2 = [1, 0.84, 0.48, 1];
       spawn("story-panel", "node", "root", { ...position(r), background: mobileSurface, borderRadius: 14 });
       button2("story-back", local(4, 4, 52, 44), "", action("back"), { image: "gui/icons/back.png", normal: "", background: mobileCard });
       text("story-title", title, local(60, 0, r.width - 120, header), Math.max(21, 34 * scale), mobileText);
@@ -2050,7 +2050,7 @@
         const x = photoWidth + 16, infoWidth = r.width - x - 16, body = footer2 - header;
         text("story-course", sourceText(chapter.course.name), local(x, header, infoWidth, body * 0.19), Math.max(17, 23 * scale), mobileText, "left");
         text("story-briefing", tr(...chapter.briefing), local(x, header + body * 0.2, infoWidth, body * 0.39), caption, mobileText, "left");
-        text("story-goal", storyGoal(chapter), local(x, header + body * 0.6, infoWidth, body * 0.2), Math.max(17, 22 * scale), gold, "left");
+        text("story-goal", storyGoal(chapter), local(x, header + body * 0.6, infoWidth, body * 0.2), Math.max(17, 22 * scale), gold2, "left");
         const settings = chapter.reverse ? tr("1 lap \xB7 Reverse course", "1 \u5708 \xB7 \u53CD\u5411\u8D5B\u9053") : tr("1 lap \xB7 Forward course", "1 \u5708 \xB7 \u6B63\u5411\u8D5B\u9053");
         text("story-rules", settings, local(x, header + body * 0.8, infoWidth, body * 0.16), caption, mobileText, "left");
         host.resourceStatus(local(14, footer2, r.width - actionWidth - 28, 44));
@@ -2070,7 +2070,7 @@
         tr(`${trophies} / ${storyChapters.length} trophies`, `${trophies} / ${storyChapters.length} \u5EA7\u5956\u676F`),
         local(56, header - 1, r.width - 112, 30),
         caption,
-        gold
+        gold2
       );
       const columns = r.width < 500 ? 2 : 3, rows2 = Math.ceil(storyChapters.length / columns);
       const gap = 10, top = header + 34, footer = session2.storySaveFailed ? 51 : 10;
@@ -2090,11 +2090,11 @@
           state,
           local(left + 2, y + cardHeight * 0.52, cardWidth - 4, cardHeight * 0.4),
           Math.max(11, 14 * scale),
-          best !== void 0 ? gold : [0.68, 0.76, 0.83, 1]
+          best !== void 0 ? gold2 : [0.68, 0.76, 0.83, 1]
         );
       });
       if (session2.storySaveFailed) {
-        text("story-save-warning", tr("Could not save story progress.", "\u672A\u80FD\u4FDD\u5B58\u6545\u4E8B\u8FDB\u5EA6\u3002"), local(12, r.height - 46, r.width * 0.58, 42), caption, gold, "left");
+        text("story-save-warning", tr("Could not save story progress.", "\u672A\u80FD\u4FDD\u5B58\u6545\u4E8B\u8FDB\u5EA6\u3002"), local(12, r.height - 46, r.width * 0.58, 42), caption, gold2, "left");
         button2("story-save", local(r.width * 0.62, r.height - 46, r.width * 0.36, 42), tr("Retry Save", "\u91CD\u8BD5\u4FDD\u5B58"), action("story-save"), { normal: "", background: mobileCard, textColor: mobileText });
       }
       host.focus(`story-chapter:${next.id}`);
@@ -2213,9 +2213,9 @@
       spawn("touch-keyboard", "node", "root", { position: "absolute", left: r.x, top, width: r.width, height, background: [0.08, 0.1, 0.13, 0.98] });
       const value = m.text(field), masked = field.includes("password") ? "\u25CF".repeat(value.length) : value;
       text("touch-keyboard-value", `${masked}|`, { x: r.x + 8, y: top, width: r.width - 16, height: 28 }, 17, [1, 1, 1, 1]);
-      rows2.forEach((row, index) => {
-        const width = r.width / row.length;
-        [...row].forEach((key, column) => {
+      rows2.forEach((row2, index) => {
+        const width = r.width / row2.length;
+        [...row2].forEach((key, column) => {
           button2(`touch-key:${key}`, { x: r.x + column * width + 2, y: top + 28 + index * 44, width: width - 4, height: 42 }, key, () => {
             m.setText(field, m.text(field) + key);
             changed();
@@ -2270,6 +2270,35 @@
     return { mapSize, mapBottom, speedUnit, speedBottom };
   }
 
+  // modules/stk-car/game/src/home-layout.ts
+  function row(x, y, width, height, count, gap) {
+    const tile = (width - (count - 1) * gap) / count;
+    return Array.from({ length: count }, (_, index) => ({ x: x + (tile + gap) * index, y, width: tile, height }));
+  }
+  function homeMenuLayout(layout2) {
+    const { left, top } = layout2;
+    const width = layout2.width - left - layout2.right, height = layout2.height - top - layout2.bottom;
+    const gap = clamp(width * 0.012, 6, 16), toolGap = Math.min(10, gap);
+    const header = clamp(height * 0.14, 44, 72);
+    const toolColumns = width < 570 && height >= 290 ? 4 : 8;
+    const toolRows = 8 / toolColumns, toolHeight = clamp(height * 0.14, 46, 62);
+    const footer = top + height - toolRows * toolHeight - (toolRows - 1) * toolGap;
+    const bodyTop = top + header + gap, bodyHeight = footer - gap - bodyTop;
+    const featureSize = width >= 700 && bodyHeight >= 172 ? Math.min(Math.round(width * 0.4), bodyHeight) : 0;
+    const actionWidth = width - (featureSize ? featureSize + gap : 0);
+    const previewHeight = clamp(bodyHeight * 0.31, 44, 88);
+    const brandWidth = clamp(width * 0.3, 120, 300), profileWidth = clamp(width * 0.21, 90, 190);
+    return {
+      logo: { x: left, y: top, width: brandWidth, height: header },
+      status: { x: left + brandWidth + gap, y: top, width: Math.max(1, width - brandWidth - profileWidth - gap * 2), height: header },
+      profile: { x: left + width - profileWidth, y: top, width: profileWidth, height: header },
+      primary: row(left, bodyTop, actionWidth, bodyHeight - previewHeight - gap, 2, gap),
+      secondary: row(left, footer - gap - previewHeight, actionWidth, previewHeight, 3, gap),
+      tools: Array.from({ length: toolRows }, (_, i) => row(left, footer + i * (toolHeight + toolGap), width, toolHeight, toolColumns, toolGap)).flat(),
+      feature: featureSize ? { x: left + width - featureSize, y: bodyTop + (bodyHeight - featureSize) / 2, width: featureSize, height: featureSize } : void 0
+    };
+  }
+
   // modules/stk-car/game/src/hud.ts
   var labels = /* @__PURE__ */ new Map();
   var buttons = [];
@@ -2319,27 +2348,26 @@
     label(`${id}-label`, id, value, 20);
     buttons.push({ id, action, base: panel });
   }
-  function mainIcon(id, parent, value, icon, action, size, small = false) {
-    node(id, parent, { width: small ? size : "18%", height: "100%", flexDirection: "column", alignItems: "center", gap: 2, background: [0, 0, 0, 0] }, "button");
-    const story = icon === "menu_story";
-    if (story) {
-      node(`${id}-icon`, id, { width: size, height: size, flexShrink: 0, background: [0.1, 0.12, 0.16, 1], borderRadius: size * 0.08 });
-      mountStoryIcon(`${id}-book`, `${id}-icon`, { x: size * 0.08, y: size * 0.08, width: size * 0.84, height: size * 0.84 });
-    } else image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
-    if (!small) label(`${id}-label`, id, value, dimensions.mobile ? 16 : 21, { height: dimensions.mobile ? 36 : 50 }, [0, 0, 0, 1]);
-    buttons.push({ id, action, base: [0, 0, 0, 0], icon: story ? void 0 : `ui/${icon}.png`, focusIcon: small || story ? void 0 : `ui/${icon}_focus.png`, hint: small ? value : void 0 });
-  }
-  function setRowBounds(first, row, width) {
+  function setRowBounds(first, row2, width) {
     const count = buttons.length - first;
-    const gap = (row.width - width * count) / Math.max(1, count - 1);
-    for (let i = 0; i < count; i++) buttons[first + i].bounds = { ...row, x: row.x + (width + gap) * i, width };
+    const gap = (row2.width - width * count) / Math.max(1, count - 1);
+    for (let i = 0; i < count; i++) buttons[first + i].bounds = { ...row2, x: row2.x + (width + gap) * i, width };
+  }
+  var homeInk = [0.96, 0.97, 0.99, 1];
+  var homeMuted = [0.72, 0.78, 0.84, 1];
+  var homeSurface = [0.09, 0.13, 0.18, 1];
+  var homeFocus = [0.18, 0.26, 0.35, 1];
+  var gold = [1, 0.72, 0.32, 1];
+  function absolute(rect) {
+    return { position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height };
+  }
+  function homeButton(id, rect, action, spec = {}, base = homeSurface, focusColor = homeFocus) {
+    node(id, "main-surface", { ...absolute(rect), alignItems: "center", justifyContent: "center", borderRadius: 10, background: base, ...spec }, "button");
+    buttons.push({ id, action, base, focusColor, bounds: rect });
   }
   function mountMainMenu(session2, act, layout2) {
-    const parent = "main-surface";
-    const width = layout2.mobile ? layout2.width - layout2.left - layout2.right : layout2.width;
-    const height = layout2.mobile ? layout2.height - layout2.top - layout2.bottom : layout2.height;
-    node(parent, "root", { position: "absolute", left: layout2.mobile ? layout2.left : 0, top: layout2.mobile ? layout2.top : 0, width, height });
-    const unit = clamp(layout2.height / 720, 0.5, 1.5);
+    const parent = "main-surface", bounds2 = homeMenuLayout(layout2);
+    node(parent, "root", { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", background: [0.035, 0.055, 0.08, 1] });
     const open = (page) => act(() => session2.openMenu(page));
     const chooseKarts = (players) => act(() => {
       session2.menu.players = players;
@@ -2348,40 +2376,87 @@
       session2.openMenu("karts", "kart");
       if (players > 1) session2.menu.popup("splitscreen_player_dialog", tr("Splitscreen Multiplayer", "\u5206\u5C4F\u591A\u4EBA\u6E38\u620F"), "splitscreen");
     });
-    const wordmarkWidth = Math.min(width * 0.62, height * 1.55);
-    mountWordmark("logo", parent, { x: (width - wordmarkWidth) / 2, y: height * 0.1, width: wordmarkWidth, height: height * 0.28 });
-    node("resource-status-row", parent, { position: "absolute", left: "8%", top: "44%", width: "84%", flexDirection: "row", justifyContent: "center" });
-    label("resource-status", "resource-status-row", session2.resourceText, layout2.mobile ? 12 : 15, { maxWidth: "100%", background: [0, 0, 0, 0.6], borderRadius: 5, padding: 3 });
-    node("main-cards", parent, { position: "absolute", top: "51%", left: "5%", width: "90%", height: "31%", justifyContent: "space-between", flexDirection: "row" });
-    const size = layout2.mobile ? Math.min(layout2.width * 0.127, layout2.height * 0.22) : Math.min(layout2.width * 0.127, 166 * unit);
-    mainIcon("story", "main-cards", tr("Story Mode", "\u6545\u4E8B\u6A21\u5F0F"), "menu_story", open("story"), size);
-    mainIcon("singleplayer", "main-cards", tr("Singleplayer", "\u5355\u4EBA\u6E38\u620F"), "menu_race", chooseKarts(1), size);
-    mainIcon("multiplayer", "main-cards", tr("Splitscreen Multiplayer", "\u5206\u5C4F\u591A\u4EBA\u6E38\u620F"), "menu_multi", chooseKarts(2), size);
-    mainIcon("online", "main-cards", tr("Online", "\u5728\u7EBF"), "menu_online", open("online"), size);
-    mainIcon("addons", "main-cards", tr("Addons", "\u9644\u52A0\u7EC4\u4EF6"), "menu_addons", open("addons_screen"), size);
-    if (!layout2.mobile) setRowBounds(0, { x: layout2.width * 0.05, y: layout2.height * 0.51, width: layout2.width * 0.9, height: layout2.height * 0.31 }, layout2.width * 0.9 * 0.18);
-    focus = 1;
-    node("profile", parent, { position: "absolute", top: 2, right: 2, width: "27%", height: layout2.mobile ? 32 : 30 * unit, alignItems: "center", justifyContent: "center" }, "button");
-    buttons.push({ id: "profile", action: open("user_screen"), base: [0, 0, 0, 0], bounds: { x: layout2.width * 0.73 - 2, y: 2, width: layout2.width * 0.27, height: 30 * unit } });
-    image("profile-background", "profile", "ui/profile.png", { position: "absolute", width: "100%", height: "100%", imageMode: "stretch" });
-    label("profile-name", "profile", session2.menu.profiles[session2.menu.player] === "Player" ? tr("Player", "\u73A9\u5BB6") : session2.menu.profiles[session2.menu.player], layout2.mobile ? 18 : 21, {}, [0, 0, 0, 1]);
-    image("bottom-bar", parent, "ui/bottom_bar.png", { position: "absolute", bottom: 0, width: "100%", height: "8.5%", imageMode: "stretch" });
-    label("news", parent, layout2.mobile ? appTitle : tr(`${appTitle} \xB7 PC Singleplayer`, `${appTitle} \xB7 PC \u5355\u4EBA\u7ADE\u901F`), 18, { position: "absolute", bottom: "2%", left: layout2.mobile ? "1%" : "20%" }, [0, 0, 0, 1]);
-    node("main-bottom", parent, { position: "absolute", bottom: 0, right: "1%", width: layout2.mobile ? "60%" : "42%", height: layout2.mobile ? 48 : "8%", flexDirection: "row", justifyContent: "space-between" });
+    node("logo", parent, { ...absolute(bounds2.logo), flexDirection: "column", justifyContent: "center", alignItems: "start" });
+    label("logo:text", "logo", appTitle, Math.min(bounds2.logo.width * 0.18, bounds2.logo.height * 0.75), {}, gold);
+    ui_set_font("logo:text", "fonts/SigmarOne.otf");
+    node("resource-status-row", parent, { ...absolute(bounds2.status), padding: 5, justifyContent: "center", alignItems: "center", display: "none" });
+    label("resource-status", "resource-status-row", "", layout2.mobile ? 12 : 15, { maxWidth: "100%" }, homeMuted);
+    const primary = (id, value, subtitle, r, action, icon) => {
+      const amber = id === "singleplayer", ink2 = amber ? [0.12, 0.09, 0.05, 1] : homeInk;
+      const size = clamp(r.height * 0.43, 28, 70), padding = clamp(r.width * 0.06, 8, 22);
+      homeButton(
+        id,
+        r,
+        action,
+        { flexDirection: "row", padding, gap: padding * 0.6, justifyContent: "start", borderRadius: 14 },
+        amber ? [0.94, 0.63, 0.24, 1] : [0.11, 0.18, 0.25, 1],
+        amber ? gold : homeFocus
+      );
+      if (icon) image(`${id}-icon`, id, icon, { width: size, height: size, flexShrink: 0 });
+      else {
+        node(`${id}-icon`, id, { width: size, height: size, flexShrink: 0 });
+        mountStoryIcon(`${id}-book`, `${id}-icon`, { x: 0, y: 0, width: size, height: size });
+      }
+      node(`${id}-copy`, id, { width: r.width - size - padding * 2.6, flexDirection: "column", gap: 3 });
+      label(`${id}-label`, `${id}-copy`, value, clamp(r.height * 0.22, 16, 27), { maxWidth: "100%" }, ink2);
+      label(`${id}-detail`, `${id}-copy`, subtitle, clamp(r.height * 0.11, 11, 16), { maxWidth: "100%" }, amber ? [0.26, 0.17, 0.08, 1] : homeMuted);
+    };
+    primary("singleplayer", tr("Singleplayer", "\u5355\u4EBA\u6E38\u620F"), tr("Race or time trial", "\u6B63\u5E38\u6BD4\u8D5B \xB7 \u7ADE\u901F\u6A21\u5F0F"), bounds2.primary[0], chooseKarts(1), "ui/source/gui/icons/karts.png");
+    const trophies = Object.keys(session2.storyProgress).length;
+    primary("story", tr("Story Mode", "\u6545\u4E8B\u6A21\u5F0F"), tr(`${trophies} / ${storyChapters.length} trophies`, `${trophies} / ${storyChapters.length} \u5EA7\u5956\u676F`), bounds2.primary[1], open("story"));
+    const secondary = [
+      ["multiplayer", tr("Split Screen", "\u5206\u5C4F\u591A\u4EBA"), "menu_multi", chooseKarts(2)],
+      ["online", tr("Online", "\u8054\u673A"), "menu_online", open("online")],
+      ["addons", tr("Add-ons", "\u9644\u52A0\u7EC4\u4EF6"), "menu_addons", open("addons_screen")]
+    ];
+    secondary.forEach(([id, value, icon, action], index) => {
+      const r = bounds2.secondary[index], size = clamp(r.height * 0.44, 19, 36);
+      homeButton(id, r, action, { flexDirection: "row", gap: 7, padding: 6 }, [0.075, 0.105, 0.145, 1]);
+      image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
+      node(`${id}-copy`, id, { maxWidth: r.width - size - 19, flexDirection: "column" });
+      label(`${id}-label`, `${id}-copy`, value, clamp(r.height * 0.21, 12, 18), {}, homeInk);
+      label(`${id}-availability`, `${id}-copy`, tr("Preview", "\u9884\u89C8"), 11, {}, homeMuted);
+    });
+    if (bounds2.feature) {
+      const r = bounds2.feature, caption = Math.min(40, r.height * 0.17);
+      image("home-track-image", parent, "branding/lighthouse.jpg", { ...absolute(r), borderRadius: 14, imageMode: "stretch" });
+      node("home-track-caption", parent, {
+        ...absolute({ x: r.x, y: r.y + r.height - caption, width: r.width, height: caption }),
+        justifyContent: "center",
+        padding: 9,
+        borderRadius: 8,
+        background: [0.035, 0.055, 0.08, 0.87]
+      });
+      label("home-track-name", "home-track-caption", sourceText("Around the Lighthouse"), 14, {}, homeInk);
+    }
+    homeButton("profile", bounds2.profile, open("user_screen"), { flexDirection: "row", gap: 7, padding: 5 });
+    const profileName = session2.menu.profiles[session2.menu.player], kart = trackData.karts.find((entry) => entry.id === session2.settings.kartId);
+    const avatar = Math.min(32, bounds2.profile.height * 0.6);
+    image("profile-icon", "profile", kart.icon, { width: avatar, height: avatar, flexShrink: 0 });
+    label(
+      "profile-name",
+      "profile",
+      profileName === "Player" ? tr("Player", "\u73A9\u5BB6") : profileName,
+      clamp(bounds2.profile.height * 0.31, 13, 19),
+      { maxWidth: bounds2.profile.width - avatar - 17 },
+      homeInk
+    );
     const tools = [
       ["options", tr("Options", "\u9009\u9879"), "main_options", act(() => session2.open("options"))],
       ["help", tr("Help", "\u5E2E\u52A9"), "main_help", act(() => session2.open("help"))],
       ["tutorial", tr("Tutorial", "\u6559\u7A0B"), "tutorial", act(() => session2.open("help"))],
-      ["highscores", tr("High Scores", "\u6700\u9AD8\u6210\u7EE9"), "crown", open("high_score_selection")],
-      ["achievements", tr("Achievements", "\u6210\u5C31"), "gp_copy", open("profile_achievements")],
-      ["gpeditor", tr("Grand Prix Editor", "\u5927\u5956\u8D5B\u7F16\u8F91\u5668"), "gpeditor", open("grand_prix_editor")],
+      ["highscores", tr("Scores", "\u6700\u9AD8\u6210\u7EE9"), "crown", open("high_score_selection")],
+      ["achievements", tr("Awards", "\u6210\u5C31"), "gp_copy", open("profile_achievements")],
+      ["gpeditor", tr("GP Editor", "\u7F16\u8F91\u8D5B\u7A0B"), "gpeditor", open("grand_prix_editor")],
       ["about", tr("About", "\u5173\u4E8E"), "main_about", open("credits")],
       ["quit", tr("Quit", "\u9000\u51FA"), "main_quit", act(() => session2.menu.popup("confirm_dialog", tr(`Quit ${appTitle}?`, `\u9000\u51FA ${appTitle}\uFF1F`), "quit"))]
     ];
-    const toolSize = layout2.mobile ? 44 : Math.min(layout2.width * 0.047, 54 * unit), firstTool = buttons.length;
-    for (const [id, name, icon, action] of tools) mainIcon(id, "main-bottom", name, icon, action, toolSize, true);
-    if (!layout2.mobile) setRowBounds(firstTool, { x: layout2.width * 0.57, y: layout2.height * 0.92, width: layout2.width * 0.42, height: layout2.height * 0.08 }, toolSize);
-    label("tool-tip", parent, "", 18, { position: "absolute", bottom: "9%", right: "1%", background: [1, 0.93, 0.7, 0.95], padding: 6, display: "none" }, [0, 0, 0, 1]);
+    tools.forEach(([id, name, icon, action], index) => {
+      const r = bounds2.tools[index], size = clamp(r.height * 0.39, 18, 26);
+      homeButton(id, r, action, { flexDirection: "column", gap: 2, padding: 2 }, [0.065, 0.095, 0.13, 1]);
+      image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
+      label(`${id}-label`, id, name, r.width < 65 ? 11 : 13, { maxWidth: "100%" }, homeInk);
+    });
   }
   function heading(title, subtitle) {
     label("title", "root", title, dimensions.mobile ? 26 : 38, { position: "absolute", top: dimensions.top, left: "16%" });
@@ -2426,8 +2501,8 @@
     const pages = Math.max(1, Math.ceil(race.lapTimes.length / pageSize));
     const page = Math.min(session2.resultLapPage, pages - 1);
     session2.resultLapPage = page;
-    race.lapTimes.slice(page * pageSize, (page + 1) * pageSize).forEach((time, row) => {
-      const index = page * pageSize + row, id = `result-lap-${index}`;
+    race.lapTimes.slice(page * pageSize, (page + 1) * pageSize).forEach((time, row2) => {
+      const index = page * pageSize + row2, id = `result-lap-${index}`;
       node(id, "result-laps", { width: "100%", height: 23, flexDirection: "row", alignItems: "center", justifyContent: "space-between" });
       label(`${id}-name`, id, tr(`Lap ${index + 1}`, `\u7B2C ${index + 1} \u5708`), 16);
       label(`${id}-time`, id, formatTime(time), 16, {}, time === fastest ? [1, 0.76, 0.26, 1] : cream);
@@ -2473,21 +2548,21 @@
     node("gp-table", "gp-panel", { position: "absolute", left: 12, top: 70, width: tableWidth, height: tableHeight, flexDirection: "column" });
     const rowHeight = Math.min(36, Math.floor(tableHeight / 5));
     const standings = gp.standings;
-    const row = (id, kart, round, total, player = false) => {
+    const row2 = (id, kart, round, total, player = false) => {
       node(id, "gp-table", { width: tableWidth, height: rowHeight, flexDirection: "row", alignItems: "center", padding: 2, borderRadius: 5, background: player ? [0.46, 0.28, 0.06, 0.9] : surface });
       label(`${id}-kart`, id, kart, 16, { width: "50%" });
       label(`${id}-round`, id, round, 16, { width: "25%" });
       label(`${id}-points`, id, total, 16, { width: "25%" });
     };
     if (standings.length) {
-      row("gp-columns", completed ? tr("Final Standings", "\u6700\u7EC8\u6392\u540D") : tr("Standings", "\u603B\u6392\u540D"), tr("Last Round", "\u4E0A\u4E00\u7AD9"), tr("Total Points", "\u603B\u79EF\u5206"));
+      row2("gp-columns", completed ? tr("Final Standings", "\u6700\u7EC8\u6392\u540D") : tr("Standings", "\u603B\u6392\u540D"), tr("Last Round", "\u4E0A\u4E00\u7AD9"), tr("Total Points", "\u603B\u79EF\u5206"));
       let rank = 1;
       standings.forEach((standing, index) => {
         const prior = standings[index - 1];
         if (prior && (prior.points !== standing.points || prior.wins !== standing.wins)) rank = index + 1;
         const kart = trackData.karts.find((entry) => entry.id === standing.kartId);
         const player = standing.id === session2.race.player.id;
-        row(`gp-standing-${index}`, `${rank}. ${kart.name}${player ? tr(" (You)", "\uFF08\u4F60\uFF09") : ""}`, `+${standing.lastPoints}`, `${standing.points}`, player);
+        row2(`gp-standing-${index}`, `${rank}. ${kart.name}${player ? tr(" (You)", "\uFF08\u4F60\uFF09") : ""}`, `+${standing.lastPoints}`, `${standing.points}`, player);
       });
     }
     if (ready) label("resource-status", "gp-panel", session2.resourceText, 14, { position: "absolute", left: 12, bottom: 58 });
@@ -2571,16 +2646,7 @@
           const c = button2.caption, channel = active && !dimensions.mobile ? 1 : 0;
           ui_set_text(c.id, c.text, c.size, channel, channel, channel, 1);
         }
-      } else if (button2.icon) ui_set_image(`${button2.id}-icon`, i === focus ? button2.focusIcon ?? button2.icon : button2.icon);
-      else style(button2.id, { background: i === focus ? [0.52, 0.3, 0.045, 0.95] : button2.base });
-    }
-    if (labels.has("tool-tip")) {
-      const hint = buttons[focus]?.hint;
-      style("tool-tip", { display: hint ? "flex" : "none" });
-      if (hint) {
-        ui_set_text("tool-tip", hint, 18, 0, 0, 0, 1);
-        labels.set("tool-tip", hint);
-      }
+      } else style(button2.id, { background: i === focus ? button2.focusColor ?? [0.52, 0.3, 0.045, 0.95] : button2.base });
     }
   }
   function moveFocus(next) {
@@ -2753,7 +2819,7 @@
       return;
     }
     const racing = screen === "race" || screen === "paused" || screen === "finished" || (screen === "options" || screen === "help") && session2.returnScreen === "paused";
-    if (!racing && screen !== "kart") {
+    if (!racing && screen !== "kart" && screen !== "main") {
       if (screen === "track-info") node("track-detail-cover", "root", { position: "absolute", width: "100%", height: "100%", background: [0.05, 0.09, 0.14, 1] });
       image("menu-background", "root", "ui/background.jpg", { position: "absolute", width: "100%", height: "100%", imageMode: "stretch" });
     } else if (racing && (!mobile2 || screen === "race")) mountRaceHud(session2, layout2, mobile2, changed);
@@ -2769,6 +2835,7 @@
     }
     if (screen === "main") {
       mountMainMenu(session2, act, layout2);
+      preferredFocus = "singleplayer";
       if (session2.menu.dialog) mountSourceMenu(session2, layout2, host, changed, start);
     } else if (screen === "paused") {
       heading(tr("Paused", "\u5DF2\u6682\u505C"), tr("Race clock is stopped", "\u6BD4\u8D5B\u8BA1\u65F6\u5DF2\u6682\u505C"));
@@ -2828,7 +2895,14 @@
     const placement = menuSession.screen === "kart" ? { left: "55%", top: "14%" } : { left: "40%", bottom: 6 };
     label("performance", "root", "", 14, { position: "absolute", ...placement, display: "none", background: [0, 0, 0, 0.65] });
   }
-  function updateResourceStatus(value) {
+  function updateResourceStatus(value, homeStatus = "") {
+    if (menuSession.screen === "main") {
+      const state = homeStatus || "ready";
+      if (labels.get("resource-status-row") !== state) {
+        style("resource-status-row", { display: homeStatus ? "flex" : "none", background: homeStatus === "error" ? [0.3, 0.13, 0.1, 1] : homeSurface, borderRadius: 8 });
+        labels.set("resource-status-row", state);
+      }
+    }
     setLabel("resource-status", value, menuSession.screen === "downloading" ? 20 : dimensions.mobile ? 12 : 15);
   }
   function updatePerformance(metrics, visible) {
@@ -3654,8 +3728,8 @@
     const m = frame.basis, p = frame.mountBasis, [x, y, z] = mount, cy = Math.cos(steering), sy = Math.sin(steering), cx = Math.cos(spin), sx = Math.sin(spin);
     const local = [cy, sy * sx, sy * cx, 0, cx, -sx, -sy, cy * sx, cy * cx];
     const rotation = [0, 0, 0, 0, 0, 0, 0, 0, 0];
-    for (let row = 0; row < 3; row++) for (let column = 0; column < 3; column++) {
-      rotation[row * 3 + column] = m[row * 3] * local[column] + m[row * 3 + 1] * local[3 + column] + m[row * 3 + 2] * local[6 + column];
+    for (let row2 = 0; row2 < 3; row2++) for (let column = 0; column < 3; column++) {
+      rotation[row2 * 3 + column] = m[row2 * 3] * local[column] + m[row2 * 3 + 1] * local[3 + column] + m[row2 * 3 + 2] * local[6 + column];
     }
     return {
       position: {
@@ -3751,10 +3825,14 @@
     const scene = session.screen === "track-info" ? sceneFor(session.menu.track) : session.screen === "menu" && session.menu.page === "story-challenge" ? session.storyChapter?.course : void 0;
     if (session.screen === "track-info" && !scene) return;
     const readyRound = session.screen === "gp-ready";
-    const status = resources.status(scene ? courseModelPaths(scene) : readyRound ? courseModelPaths(session.course) : pendingLoad?.paths);
+    const home = session.screen === "main";
+    const track = scene ?? (readyRound || home ? session.course : void 0);
+    const status = resources.status(track ? courseModelPaths(track) : pendingLoad?.paths);
     session.resourceFailed = !!status.error;
-    session.resourceText = status.error === "runtime_update_required" ? tr("Update the game runtime to download resources.", "\u8BF7\u66F4\u65B0\u6E38\u620F\u8FD0\u884C\u65F6\u4EE5\u4E0B\u8F7D\u8D44\u6E90\u3002") : status.error ? tr("Download failed. Please retry.", "\u8D44\u6E90\u4E0B\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002") : status.ready ? tr("Resources ready", "\u8D44\u6E90\u5DF2\u5C31\u7EEA") : `${tr("Downloading resources", "\u6B63\u5728\u4E0B\u8F7D\u8D44\u6E90")} ${(status.received / 1048576).toFixed(1)} / ${(status.total / 1048576).toFixed(1)} MiB`;
-    if (session.screen === "main" || session.screen === "downloading" || readyRound || scene) updateResourceStatus(session.resourceText);
+    session.resourceText = status.error === "runtime_update_required" ? tr("Update the game runtime to download resources.", "\u8BF7\u66F4\u65B0\u6E38\u620F\u8FD0\u884C\u65F6\u4EE5\u4E0B\u8F7D\u8D44\u6E90\u3002") : status.error ? tr("Download failed. Please retry.", "\u8D44\u6E90\u4E0B\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002") : status.ready ? tr("Resources ready", "\u8D44\u6E90\u5DF2\u5C31\u7EEA") : home && !status.total ? tr("Preparing track resources\u2026", "\u6B63\u5728\u51C6\u5907\u8D5B\u9053\u8D44\u6E90\u2026") : `${tr("Downloading resources", "\u6B63\u5728\u4E0B\u8F7D\u8D44\u6E90")} ${(status.received / 1048576).toFixed(1)} / ${(status.total / 1048576).toFixed(1)} MiB`;
+    const homeState = status.error ? "error" : status.ready ? "" : "loading";
+    if (home || session.screen === "downloading" || readyRound || scene)
+      updateResourceStatus(session.resourceText, home ? homeState : "");
   }
   var zeroPose = () => ({ x: 0, y: 0, z: 0, heading: 0, pitch: 0 });
   function spawn2(id, path, pose, scale = 1) {

@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { load } from "./game-fixture.ts";
 
-test("PC menus use original assets, follow system language and exclude touch HUD", () => {
+test("PC menus follow system language and exclude touch HUD", () => {
   for (const locale of ["en-US", "zh-CN", "zh-TW", "fr-FR"]) {
     const game = load(locale);
     assert.equal(game.texts.get("singleplayer-label"), locale.startsWith("zh") ? "单人游戏" : "Singleplayer");
     assert.equal(game.texts.get("logo:text"), "SuperCar");
-    assert.equal(game.images.get("menu-background"), "ui/background.jpg");
+    assert.equal(game.images.get("home-track-image"), "branding/lighthouse.jpg");
     assert.equal(game.transforms.size, 0);
     game.resize(); game.frame(); game.start();
     assert.equal(game.nodes.has("stick"), false);
@@ -51,8 +51,8 @@ test("keyboard navigation traverses source menus and preserves the race configur
 test("reference home entries navigate to source pages and audio volume remains functional", () => {
   const game = load("en-US");
   for (const name of ["story", "singleplayer", "multiplayer", "online", "addons", "options", "help", "tutorial", "highscores", "achievements", "gpeditor", "about", "quit"]) assert.ok(game.nodes.has(name));
-  assert.equal(game.images.get("singleplayer-icon"), "ui/menu_race_focus.png");
-  assert.equal(game.images.get("bottom-bar"), "ui/bottom_bar.png");
+  assert.equal(game.images.get("singleplayer-icon"), "ui/source/gui/icons/karts.png");
+  assert.equal(game.texts.get("options-label"), "Options");
   assert.ok(game.voices.get("music")?.path.endsWith("menutheme.ogg"));
   game.click("story"); assert.equal(game.texts.get("story-title:text"), "Story Mode");
   game.press("Escape"); game.click("options");
