@@ -1,11 +1,14 @@
 import { kartFootprint, kartVelocity, type KartContact } from "./kart-collision.js";
 import { sceneWallData } from "./scene-wall-data.js";
 import type { Racer } from "./race.js";
-import { horizontalWallSection, type WallPoint, type WallTriangle } from "./wall-geometry.js";
+import { clipWall, type WallPoint, type WallTriangle } from "./wall-geometry.js";
 
-type Wall = { vertices: WallTriangle; lower: number; upper: number; minX: number; maxX: number; minZ: number; maxZ: number };
+type Bounds = { minX: number; maxX: number; minZ: number; maxZ: number };
+type Wall = Bounds & { vertices: WallTriangle; lower: number; upper: number };
+type Ground = Bounds & { vertices: WallTriangle; inverseArea: number; slopeX: number; slopeZ: number };
+type Footprint = ReturnType<typeof kartFootprint>;
+type WallHit = KartContact & { time: number };
 const cellSize = 6;
-type Position = WallPoint;
 
 function unpack(origin: readonly number[], encoded: string): WallTriangle[] {
   const bytes = new Uint8Array(Math.floor(encoded.replace(/=+$/, "").length * 0.75));
@@ -46,75 +49,143 @@ function unpack(origin: readonly number[], encoded: string): WallTriangle[] {
   return triangles;
 }
 
-function wallContact(center: Position, oldCenter: Position, radius: number, a: Position, b: Position): KartContact | undefined {
-  const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
-  if (length < 1e-7) return;
-  const sx = dx / length, sz = dz / length, nx = -sz, nz = sx;
-  const x = center.x - a.x, z = center.z - a.z;
-  const projected = x * sx + z * sz;
-  const side = x * nx + z * nz;
-  const previousSide = (oldCenter.x - a.x) * nx + (oldCenter.z - a.z) * nz;
-  if (projected >= 0 && projected <= length) {
-    const sign = (Math.abs(previousSide) > 1e-7 ? previousSide : side) < 0 ? -1 : 1;
-    if (Math.abs(side) >= radius) return;
-    return { x: nx * sign, z: nz * sign, depth: radius - side * sign };
+function bounds([a, b, c]: WallTriangle): Bounds {
+  return { minX: Math.min(a[0], b[0], c[0]), maxX: Math.max(a[0], b[0], c[0]),
+    minZ: Math.min(a[2], b[2], c[2]), maxZ: Math.max(a[2], b[2], c[2]) };
+}
+
+function insert<T extends Bounds>(cells: Map<string, T[]>, item: T): void {
+  for (let x = Math.floor(item.minX / cellSize); x <= Math.floor(item.maxX / cellSize); x++) {
+    for (let z = Math.floor(item.minZ / cellSize); z <= Math.floor(item.maxZ / cellSize); z++) {
+      const key = `${x},${z}`, cell = cells.get(key);
+      if (cell) cell.push(item);
+      else cells.set(key, [item]);
+    }
   }
-  const endpoint = projected < 0 ? a : b;
-  const ex = center.x - endpoint.x, ez = center.z - endpoint.z, distance = Math.hypot(ex, ez);
-  if (distance >= radius || distance < 1e-7) return;
-  return { x: ex / distance, z: ez / distance, depth: radius - distance };
+}
+
+function sweptContact(body: Footprint, dx: number, dz: number, polygon: readonly (readonly number[])[]): WallHit | undefined {
+  const axes = [body.right, body.back];
+  for (const [index, a] of polygon.entries()) {
+    const b = polygon[(index + 1) % polygon.length], x = a[2] - b[2], z = b[0] - a[0];
+    const length = Math.hypot(x, z);
+    if (length > 1e-7) axes.push({ x: x / length, z: z / length });
+  }
+  let entry = -Infinity, exit = Infinity, crossing: KartContact | undefined, overlap: KartContact | undefined;
+  let endsInside = true;
+  for (const { x, z } of axes) {
+    let low = Infinity, high = -Infinity;
+    for (const vertex of polygon) {
+      const projection = vertex[0] * x + vertex[2] * z;
+      low = Math.min(low, projection);
+      high = Math.max(high, projection);
+    }
+    const extent = Math.abs(body.right.x * x + body.right.z * z) * body.width +
+      Math.abs(body.back.x * x + body.back.z * z) * body.length;
+    const end = body.x * x + body.z * z, motion = dx * x + dz * z, start = end - motion;
+    low -= extent; high += extent;
+    const fromLow = end - low, fromHigh = high - end;
+    const depth = Math.min(fromLow, fromHigh);
+    if (depth <= 0) endsInside = false;
+    else if (!overlap || depth < overlap.depth) {
+      const sign = fromLow < fromHigh ? -1 : 1;
+      overlap = { x: x * sign, z: z * sign, depth };
+    }
+    if (Math.abs(motion) < 1e-7) {
+      if (start <= low || start >= high) return;
+      continue;
+    }
+    const tLow = (low - start) / motion, tHigh = (high - start) / motion;
+    const enter = Math.min(tLow, tHigh);
+    if (enter > entry) {
+      const sign = motion > 0 ? -1 : 1;
+      entry = enter;
+      crossing = { x: x * sign, z: z * sign, depth: motion > 0 ? fromLow : fromHigh };
+    }
+    exit = Math.min(exit, Math.max(tLow, tHigh));
+    if (entry > exit) return;
+  }
+  if (crossing && entry >= -1e-7 && entry < 1 && crossing.depth > 0) return { ...crossing, time: Math.max(0, entry) };
+  if (endsInside && overlap) return { ...overlap, time: 1 };
 }
 
 export class SceneWalls {
   private readonly cells = new Map<string, Wall[]>();
+  private readonly floor = new Map<string, Ground[]>();
 
-  constructor(triangles: readonly WallTriangle[]) {
+  constructor(triangles: readonly WallTriangle[], ground: readonly WallTriangle[] = []) {
     for (const vertices of triangles) {
       const [a, b, c] = vertices;
       const wall = {
         vertices, lower: Math.min(a[1], b[1], c[1]), upper: Math.max(a[1], b[1], c[1]),
-        minX: Math.min(a[0], b[0], c[0]), maxX: Math.max(a[0], b[0], c[0]),
-        minZ: Math.min(a[2], b[2], c[2]), maxZ: Math.max(a[2], b[2], c[2]),
+        ...bounds(vertices),
       };
       if (wall.upper <= wall.lower) continue;
-      for (let x = Math.floor(wall.minX / cellSize); x <= Math.floor(wall.maxX / cellSize); x++) {
-        for (let z = Math.floor(wall.minZ / cellSize); z <= Math.floor(wall.maxZ / cellSize); z++) {
-          const key = `${x},${z}`, cell = this.cells.get(key);
-          if (cell) cell.push(wall);
-          else this.cells.set(key, [wall]);
-        }
-      }
+      insert(this.cells, wall);
+    }
+    for (const vertices of ground) {
+      const [a, b, c] = vertices;
+      const ux = b[0] - a[0], uz = b[2] - a[2], vx = c[0] - a[0], vz = c[2] - a[2];
+      const area = ux * vz - uz * vx;
+      if (Math.abs(area) < 1e-7) continue;
+      const uy = b[1] - a[1], vy = c[1] - a[1];
+      insert(this.floor, { vertices, ...bounds(vertices), inverseArea: 1 / area,
+        slopeX: (uy * vz - vy * uz) / area, slopeZ: (ux * vy - vx * uy) / area });
     }
   }
 
-  private contact(racer: Racer, previous: Position): KartContact | undefined {
+  groundAt(x: number, z: number, height: number): { y: number; slopeX: number; slopeZ: number } | undefined {
+    const cell = this.floor.get(`${Math.floor(x / cellSize)},${Math.floor(z / cellSize)}`);
+    if (!cell) return;
+    let best: Ground | undefined, level = height, distance = Infinity;
+    for (const candidate of cell) {
+      if (x < candidate.minX || x > candidate.maxX || z < candidate.minZ || z > candidate.maxZ) continue;
+      const [a, b, c] = candidate.vertices, dx = x - a[0], dz = z - a[2];
+      const u = (dx * (c[2] - a[2]) - dz * (c[0] - a[0])) * candidate.inverseArea;
+      const v = ((b[0] - a[0]) * dz - (b[2] - a[2]) * dx) * candidate.inverseArea;
+      if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
+      const y = a[1] + candidate.slopeX * dx + candidate.slopeZ * dz;
+      // Keep bridge decks and roads below them separate using the active driveline height.
+      const difference = y - height, gap = Math.abs(difference);
+      if (difference > 1 || difference < -2.25 || gap >= distance) continue;
+      best = candidate; level = y; distance = gap;
+    }
+    if (best) return { y: level, slopeX: best.slopeX, slopeZ: best.slopeZ };
+  }
+
+  private contact(racer: Racer, previous: WallPoint): WallHit | undefined {
     const body = kartFootprint(racer);
-    const span = Math.max(0, body.length - body.width), radius = body.width;
-    const minX = body.x - Math.abs(body.back.x) * span - radius, maxX = body.x + Math.abs(body.back.x) * span + radius;
-    const minZ = body.z - Math.abs(body.back.z) * span - radius, maxZ = body.z + Math.abs(body.back.z) * span + radius;
-    const dx = previous.x - racer.x, dz = previous.z - racer.z;
-    const centers = [-span, span].map((offset) => ({ x: body.x + body.back.x * offset, z: body.z + body.back.z * offset }));
-    let best: KartContact | undefined;
+    const width = Math.abs(body.right.x) * body.width + Math.abs(body.back.x) * body.length;
+    const length = Math.abs(body.right.z) * body.width + Math.abs(body.back.z) * body.length;
+    const dx = racer.x - previous.x, dz = racer.z - previous.z;
+    const minX = Math.min(body.x, body.x - dx) - width, maxX = Math.max(body.x, body.x - dx) + width;
+    const minZ = Math.min(body.z, body.z - dz) - length, maxZ = Math.max(body.z, body.z - dz) + length;
+    const forward = Math.tan(racer.pitch), cross = Math.tan(racer.roll ?? 0) * Math.hypot(1, forward);
+    const slopeX = -body.back.x * forward + body.right.x * cross, slopeZ = -body.back.z * forward + body.right.z * cross;
+    const verticalSpan = Math.abs(slopeX) * (width + Math.abs(dx)) + Math.abs(slopeZ) * (length + Math.abs(dz));
+    const low = body.bottom + 0.15, originHeight = racer.x * slopeX + racer.z * slopeZ;
+    let best: WallHit | undefined;
+    const seen = new Set<Wall>();
     for (let x = Math.floor(minX / cellSize); x <= Math.floor(maxX / cellSize); x++) {
       for (let z = Math.floor(minZ / cellSize); z <= Math.floor(maxZ / cellSize); z++) {
         const cell = this.cells.get(`${x},${z}`);
         if (!cell) continue;
         for (const wall of cell) {
-          const lower = Math.max(wall.lower, body.bottom + 0.12), upper = Math.min(wall.upper, body.top);
-          if (lower >= upper || wall.minX > maxX || wall.maxX < minX || wall.minZ > maxZ || wall.maxZ < minZ) continue;
-          const [a, b] = horizontalWallSection(wall.vertices, (lower + upper) / 2);
-          if (!a || !b) continue;
-          for (const center of centers) {
-            const hit = wallContact(center, { x: center.x + dx, z: center.z + dz }, radius, a, b);
-            if (hit && (!best || hit.depth > best.depth)) best = hit;
-          }
+          if (wall.upper <= low - verticalSpan || wall.lower >= body.top + verticalSpan ||
+              wall.minX > maxX || wall.maxX < minX || wall.minZ > maxZ || wall.maxZ < minZ) continue;
+          if (seen.has(wall)) continue;
+          seen.add(wall);
+          const polygon = clipWall(wall.vertices, low - originHeight, body.top - originHeight, slopeX, slopeZ);
+          if (polygon.length < 2) continue;
+          const hit = sweptContact(body, dx, dz, polygon);
+          if (hit && (!best || hit.time < best.time || hit.time === best.time && hit.depth > best.depth)) best = hit;
         }
       }
     }
     return best;
   }
 
-  resolve(racer: Racer, previous: Position): number {
+  resolve(racer: Racer, previous: WallPoint): number {
     let impact = 0;
     for (let contactCount = 0; contactCount < 4; contactCount++) {
       const contact = this.contact(racer, previous);
@@ -132,10 +203,18 @@ export class SceneWalls {
   }
 }
 
-let cached: { id: string; walls: SceneWalls } | undefined;
-export function wallsForCourse(id: string): SceneWalls | undefined {
+let cached: { id: string; reverse: boolean; walls: SceneWalls } | undefined;
+export function wallsForCourse(id: string, reverse = false): SceneWalls | undefined {
   const data = sceneWallData[id];
   if (!data) return;
-  if (cached?.id !== id) cached = { id, walls: new SceneWalls(unpack(data.origin, data.triangles)) };
+  if (cached?.id !== id || cached.reverse !== reverse) {
+    const directional = reverse ? data.reverse : data.forward;
+    const walls = unpack(data.origin, data.triangles), ground = unpack(data.origin, data.ground);
+    if (directional) {
+      walls.push(...unpack(data.origin, directional.triangles));
+      ground.push(...unpack(data.origin, directional.ground));
+    }
+    cached = { id, reverse, walls: new SceneWalls(walls, ground) };
+  }
   return cached.walls;
 }

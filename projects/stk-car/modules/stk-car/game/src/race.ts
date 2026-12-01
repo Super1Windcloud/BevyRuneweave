@@ -6,7 +6,7 @@ export interface RouteNode { center: readonly number[]; width: number; }
 export interface Controls { throttle: number; steer: number; brake: boolean; drift: boolean; nitro: boolean; rescue: boolean; useItem: boolean; lookBack?: boolean; allowReverse?: boolean; driftDirection?: -1 | 0 | 1; }
 export interface RaceOptions { difficulty: number; aiCount: number; mode: "normal" | "time-trial"; kartId: string; }
 export const nitroCapacity = 20;
-export interface Pose extends Vec3 { heading: number; pitch: number; }
+export interface Pose extends Vec3 { heading: number; pitch: number; roll?: number; }
 export interface Racer extends Pose {
   previous: Pose;
   id: string;
@@ -57,6 +57,7 @@ export function interpolate(racer: Racer, alpha: number): Pose {
     z: racer.previous.z + (racer.z - racer.previous.z) * alpha,
     heading: racer.previous.heading + angleDelta(racer.heading - racer.previous.heading) * alpha,
     pitch: racer.previous.pitch + (racer.pitch - racer.previous.pitch) * alpha,
+    roll: (racer.previous.roll ?? 0) * (1 - alpha) + (racer.roll ?? 0) * alpha,
   };
 }
 
@@ -138,7 +139,7 @@ export class Race {
     this.racers = ["tux", "comet", "pepper", "ocean"].slice(0, count).map((id, index) => {
       const progress = -1.5 - Math.floor(index / 2) * 2;
       const lane = index % 2 ? 1.5 : -1.5;
-      const pose = circuit.sample(progress, lane);
+      const pose = this.startingPose(progress, lane);
       return { ...pose, previous: { ...pose }, id, kartId: kartIds[index], progress, routeDistance: circuit.wrap(progress), lane,
         speed: 0, sideSpeed: 0, nitro: 0, boost: 0, driftCharge: 0, steering: 0, offRoad: 0, stun: 0, wallImpact: 0, falseStart: false, startBoostApplied: false, item: false, zipperCount: options.mode === "time-trial" ? laps : 0, finishedAt: null };
     });
@@ -150,13 +151,25 @@ export class Race {
       : a.finishedAt !== null ? -1 : b.finishedAt !== null ? 1 : b.progress - a.progress);
   }
   start(): void { if (this.phase === "ready") this.phase = "countdown"; }
+  private startingPose(distance: number, lane: number) {
+    const pose = this.circuit.sample(distance, lane);
+    return { ...pose, roll: 0, ...this.surfacePose(pose, pose.y) };
+  }
+  private surfacePose(pose: Pose, roadY: number): Pick<Pose, "y" | "pitch" | "roll"> | undefined {
+    const floor = this.sceneWalls?.groundAt(pose.x, pose.z, roadY);
+    if (!floor) return;
+    const sin = Math.sin(pose.heading), cos = Math.cos(pose.heading);
+    const forward = floor.slopeX * sin - floor.slopeZ * cos;
+    return { y: floor.y, pitch: Math.atan(forward),
+      roll: Math.atan((floor.slopeX * cos + floor.slopeZ * sin) / Math.hypot(1, forward)) };
+  }
   rescue(racer = this.player): void {
-    const pose = this.circuit.sample(racer.routeDistance, racer.lane);
+    const pose = this.startingPose(racer.routeDistance, racer.lane);
     Object.assign(racer, pose, { previous: { ...pose }, speed: 0, sideSpeed: 0, offRoad: 0, boost: 0, driftCharge: 0 });
   }
   step(dt: number, controls: Controls): void {
     if (!Number.isFinite(dt) || dt <= 0 || dt > 0.05) return;
-    for (const racer of this.racers) racer.previous = { x: racer.x, y: racer.y, z: racer.z, heading: racer.heading, pitch: racer.pitch };
+    for (const racer of this.racers) racer.previous = { x: racer.x, y: racer.y, z: racer.z, heading: racer.heading, pitch: racer.pitch, roll: racer.roll };
     // Bound relative travel even for head-on impacts during boost or a long accepted tick.
     const speed = Math.max(1, ...this.racers.map((racer) => Math.hypot(racer.speed, racer.sideSpeed))) + 20 * dt + (controls.useItem ? 4.5 : 0);
     const steps = Math.ceil(dt / Math.min(fixedStep, 0.2 / speed));
@@ -175,17 +188,19 @@ export class Race {
     const player = this.player;
     const previousLap = Math.floor(player.progress / this.circuit.length);
     if (controls.rescue) this.rescue(player);
-    const origins = this.sceneWalls && this.racers.map(({ x, z }) => ({ x, z }));
+    const origins: { x: number; z: number }[] | undefined = this.sceneWalls ? [] : undefined;
     for (let i = 0; i < this.racers.length; i++) {
       const racer = this.racers[i];
       if (racer.finishedAt !== null) { racer.speed = 0; racer.sideSpeed = 0; continue; }
       racer.stun = Math.max(0, racer.stun - dt);
       racer.wallImpact = Math.max(0, racer.wallImpact - dt);
       racer.boost = Math.max(0, racer.boost - dt);
+      const origin = this.sceneWalls && { x: racer.x, z: racer.z };
       if (i === 0) this.drive(racer, dt, controls);
       else this.driveAi(racer, i, dt);
-      if (origins) this.hitSceneWall(racer, origins[i]);
+      if (origin) this.hitSceneWall(racer, origin);
       this.updateRoad(racer, dt);
+      if (origins) origins[i] = { x: racer.x, z: racer.z };
     }
     for (const racer of resolveKartContacts(this.racers)) {
       // Rebase route coordinates after separation without awarding collision-correction distance.
@@ -279,8 +294,16 @@ export class Race {
       racer.routeDistance = this.circuit.wrap(road.distance);
     }
     racer.segment = road.segment;
-    racer.y += (road.y - racer.y) * (1 - Math.exp(-dt * 25));
-    racer.pitch = this.circuit.sample(road.distance).pitch;
+    const surface = this.surfacePose(racer, road.y);
+    // A small hole in the road mesh can reveal terrain beneath a bridge.
+    // Keep the current surface when the vertical change exceeds what this tick can traverse.
+    const reachable = 0.2 + 2 * Math.hypot(racer.speed, racer.sideSpeed) * dt;
+    if (surface && Math.abs(surface.y - racer.y) <= reachable) Object.assign(racer, surface);
+    else {
+      racer.y += (road.y - racer.y) * (1 - Math.exp(-dt * 25));
+      racer.pitch = this.circuit.sample(road.distance).pitch;
+      racer.roll = 0;
+    }
     if (!advance) return;
     if (road.lateral > road.width * 0.48) {
       racer.speed *= Math.exp(-dt * 1.5);

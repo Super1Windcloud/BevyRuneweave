@@ -54,7 +54,7 @@ export class PcSession {
     return new Race(new Circuit(route), course.pickups, laps, options, walls);
   }
   start(): void {
-    this.race = this.createRace(this.course, wallsForCourse(this.course.id));
+    this.race = this.createRace(this.course, wallsForCourse(this.course.id, !this.grandPrix && this.settings.reverse));
     this.resultLapPage = 0;
     this.race.start(); this.screen = "race";
   }

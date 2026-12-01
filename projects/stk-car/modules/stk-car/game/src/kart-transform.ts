@@ -16,11 +16,14 @@ function eulerXyz(m: Matrix3): Euler {
 /** Heading is about world Y; slope and lean are about the kart's local axes. */
 export function kartFrame(pose: Pose, lean = 0, lift = 0): KartFrame {
   const cy = Math.cos(-pose.heading), sy = Math.sin(-pose.heading);
-  const cx = Math.cos(pose.pitch), sx = Math.sin(pose.pitch), cz = Math.cos(lean), sz = Math.sin(lean);
-  const basis: Matrix3 = [cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx,
-    cx * sz, cx * cz, -sx, -sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx];
+  const cx = Math.cos(pose.pitch), sx = Math.sin(pose.pitch);
+  const rotated = (roll: number): Matrix3 => {
+    const cz = Math.cos(roll), sz = Math.sin(roll);
+    return [cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx, cx * sz, cx * cz, -sx,
+      -sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx];
+  };
+  const roll = pose.roll ?? 0, mountBasis = rotated(roll), basis = lean ? rotated(roll + lean) : mountBasis;
   // STK compensates wheel positions for visual body lean, keeping their mounting plane on the road.
-  const mountBasis: Matrix3 = [cy, sy * sx, sy * cx, 0, cx, -sx, -sy, cy * sx, cy * cx];
   return { position: { x: pose.x, y: pose.y + lift, z: pose.z }, basis, mountBasis, rotation: eulerXyz(basis) };
 }
 

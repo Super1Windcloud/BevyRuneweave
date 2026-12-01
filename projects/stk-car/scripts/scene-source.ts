@@ -43,16 +43,21 @@ export function sourceTransform(attributes: Record<string, string>): number[] {
 
 export function visitSceneModels(
   source: string, track: string, scene: XmlNode, readXml: (path: string) => XmlNode,
-  mode: "render" | "collision", append: (path: string, matrix: number[], category: string) => void,
+  mode: "render" | "collision", append: (path: string, matrix: number[], category: string, reverse?: boolean) => void,
   library: (name: string) => void = () => {},
   light?: (attributes: Record<string, string>, matrix: number[]) => void,
 ): void {
-  function visit(node: XmlNode, directory: string, parent: number[], groups: Map<string, XmlNode>, stack: string[], category: string): void {
+  function visit(node: XmlNode, directory: string, parent: number[], groups: Map<string, XmlNode>, stack: string[], category: string, reverse?: boolean): void {
     if (node.tag === "lod") return;
     const attrs = node.attributes;
     const interaction = attrs.interaction ?? "";
     if (attrs.if === "isEasterEgg" || attrs.scale && xyz(attrs.scale).includes(0)) return;
     if (mode === "render" ? interaction === "physics-only" : attrs.type === "movable" || ["none", "ghost", "movable"].includes(interaction)) return;
+    if (attrs.if === "isTrackReverse" || attrs.if === "isTrackNotReverse") {
+      const condition = attrs.if === "isTrackReverse";
+      if (reverse !== undefined && reverse !== condition) return;
+      reverse = condition;
+    }
     const matrix = multiply(parent, sourceTransform(attrs));
     if (node.tag === "light") light?.(attrs, matrix);
     if (node.tag === "library") {
@@ -60,7 +65,7 @@ export function visitSceneModels(
       if (!/^[\w-]+$/.test(name) || stack.includes(name)) throw new Error(`Invalid or recursive library ${name}`);
       library(name);
       const directory = join(source, "library", name);
-      visit(readXml(join(directory, "node.xml")), directory, matrix, new Map(), [...stack, name], "library");
+      visit(readXml(join(directory, "node.xml")), directory, matrix, new Map(), [...stack, name], "library", reverse);
       return;
     }
     if (node.tag === "scene") {
@@ -71,8 +76,8 @@ export function visitSceneModels(
       }
     }
     const model = attrs.model ?? (attrs.lod_instance === "true" ? groups.get(attrs.lod_group)?.attributes.model : undefined);
-    if (model) append(join(directory, model), matrix, attrs.lod_instance === "true" ? `${category}-lod` : category);
-    for (const child of node.children) visit(child, directory, matrix, groups, stack, category);
+    if (model) append(join(directory, model), matrix, attrs.lod_instance === "true" ? `${category}-lod` : category, reverse);
+    for (const child of node.children) visit(child, directory, matrix, groups, stack, category, reverse);
   }
   visit(scene, track, identity(), new Map(), [], "track");
 }

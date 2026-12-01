@@ -140,7 +140,7 @@ test("the mobile steering assist completes all courses in both directions at eac
   const layout = makeLayout(914, 411, { left: 0, right: 0, top: 0, bottom: 0 }, true);
   for (const course of courses) for (const reverse of [false, true]) for (const difficulty of [0, 1, 2, 3]) {
     const race = new Race(new Circuit(reverse ? [...course.route].reverse() : course.route), course.pickups, 1,
-      { difficulty, aiCount: 0, mode: "time-trial", kartId: "tux" }, wallsForCourse(course.id));
+      { difficulty, aiCount: 0, mode: "time-trial", kartId: "tux" }, wallsForCourse(course.id, reverse));
     const touch = new TouchControls();
     race.start();
     for (let frame = 0; frame < 60 * 300 && race.phase !== "finished"; frame++) {

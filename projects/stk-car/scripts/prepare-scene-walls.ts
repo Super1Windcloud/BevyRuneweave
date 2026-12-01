@@ -20,7 +20,7 @@ function readXml(path: string) {
 function materialSpecs(file: string) {
   let specs = materials.get(file);
   if (!specs) {
-    specs = new Map((existsSync(file) ? readXml(file).children : []).filter((node) => node.tag === "material").map((node) => [node.attributes.name, node.attributes]));
+    specs = new Map((existsSync(file) ? readXml(file).children : []).filter((node) => node.tag === "material").map((node) => [node.attributes.name.toLowerCase(), node.attributes]));
     materials.set(file, specs);
   }
   return specs;
@@ -39,6 +39,33 @@ function blocksDriveline(triangle: WallTriangle, sample: number[]): boolean {
     if ((sample[0] - a.x - dx * t) ** 2 + (sample[2] - a.z - dz * t) ** 2 < drivelineClearance ** 2) return true;
   }
   return false;
+}
+
+function encode(faces: number[][][], verticesByKey: Map<string, number[]>): string {
+  const vertices = [...verticesByKey.values()].sort((a, b) => a[0] - b[0] || a[2] - b[2] || a[1] - b[1]);
+  const indexByPoint = new Map(vertices.map((point, index) => [point, index]));
+  const triangles = faces.map((face) => face.map((point) => indexByPoint.get(point)!).sort((a, b) => a - b))
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  const bytes: number[] = [];
+  function writeUnsigned(value: number) {
+    while (value >= 128) { bytes.push((value & 127) | 128); value >>>= 7; }
+    bytes.push(value);
+  }
+  writeUnsigned(vertices.length);
+  const previous = [0, 0, 0];
+  for (const vertex of vertices) {
+    vertex.forEach((value, axis) => {
+      const delta = value - previous[axis];
+      writeUnsigned(delta >= 0 ? delta * 2 : -delta * 2 - 1);
+      previous[axis] = value;
+    });
+  }
+  let first = 0;
+  for (const [a, b, c] of triangles) {
+    writeUnsigned(a - first); writeUnsigned(b - a); writeUnsigned(c - b);
+    first = a;
+  }
+  return Buffer.from(bytes).toString("base64");
 }
 
 function prepare(course: Course) {
@@ -68,16 +95,20 @@ function prepare(course: Course) {
   const globalSpecs = materialSpecs(join(source, "textures", "materials.xml"));
   const trackSpecs = materialSpecs(join(track, "materials.xml"));
   const unique = new Set<string>();
-  const verticesByKey = new Map<string, number[]>();
-  const faces: number[][][] = [];
-  visitSceneModels(source, track, readXml(join(track, "scene.xml")), readXml, "collision", (path, matrix) => {
+  const geometrySet = () => ({
+    wall: { vertices: new Map<string, number[]>(), faces: [] as number[][][] },
+    ground: { vertices: new Map<string, number[]>(), faces: [] as number[][][] },
+  });
+  const shared = geometrySet(), forward = geometrySet(), reverse = geometrySet();
+  visitSceneModels(source, track, readXml(join(track, "scene.xml")), readXml, "collision", (path, matrix, _category, reverseOnly) => {
+    const output = reverseOnly === undefined ? shared : reverseOnly ? reverse : forward;
     let mesh = meshes.get(path);
     if (!mesh) { mesh = readSpm(readFileSync(path)); meshes.set(path, mesh); }
     const localSpecs = materialSpecs(join(dirname(path), "materials.xml"));
     for (const primitive of mesh.primitives) {
-      const name = mesh.materials[primitive.material].texture;
+      const name = mesh.materials[primitive.material].texture.toLowerCase();
       const material = localSpecs.get(name) ?? trackSpecs.get(name) ?? globalSpecs.get(name);
-      if (material?.ignore === "Y" || material?.surface === "Y") continue;
+      if (/^(y|true|1)$/i.test(material?.ignore ?? "") || /^(y|true|1)$/i.test(material?.surface ?? "")) continue;
       const vertices: number[][] = [];
       for (let index = 0; index < primitive.positions.length; index += 3) {
         const [x, y, z] = transformPoint(matrix, [primitive.positions[index], primitive.positions[index + 1], -primitive.positions[index + 2]]);
@@ -88,8 +119,9 @@ function prepare(course: Course) {
         const u = b.map((value, axis) => value - a[axis]), v = c.map((value, axis) => value - a[axis]);
         const nx = u[1] * v[2] - u[2] * v[1], ny = u[2] * v[0] - u[0] * v[2], nz = u[0] * v[1] - u[1] * v[0];
         const height = [Math.min(a[1], b[1], c[1]), Math.max(a[1], b[1], c[1])];
-        // Preserve steep faces such as walls and rails. Drivable slopes keep their existing driveline behavior.
-        if (height[1] - height[0] < 0.12 || Math.abs(ny) > Math.hypot(nx, nz) * 0.42 || Math.hypot(nx, nz) < 0.015) continue;
+        const horizontal = Math.hypot(nx, nz);
+        const ground = ny > Math.max(0.0025, horizontal * 0.6);
+        if (!ground && (height[1] - height[0] < 0.08 || Math.abs(ny) > horizontal * 0.42 || horizontal < 0.01)) continue;
         const minX = Math.min(a[0], b[0], c[0]), maxX = Math.max(a[0], b[0], c[0]);
         const minZ = Math.min(a[2], b[2], c[2]), maxZ = Math.max(a[2], b[2], c[2]);
         const near = cellRange(minX, maxX).some((x) =>
@@ -97,7 +129,7 @@ function prepare(course: Course) {
             grid.get(`${x},${z}`)?.some(([bottom, top]) => bottom < height[1] && top > height[0])));
         if (!near) continue;
         // The arcade floor follows the driveline. Steps and ramp seams along it must remain traversable.
-        const seam = cellRange(minX - drivelineClearance, maxX + drivelineClearance).some((x) =>
+        const seam = !ground && cellRange(minX - drivelineClearance, maxX + drivelineClearance).some((x) =>
           cellRange(minZ - drivelineClearance, maxZ + drivelineClearance).some((z) =>
             center.get(`${x},${z}`)?.some((sample) =>
               sample[0] >= minX - drivelineClearance && sample[0] <= maxX + drivelineClearance &&
@@ -107,45 +139,28 @@ function prepare(course: Course) {
         const points = [a, b, c].map((vertex) => vertex.map((value, axis) => Math.round((value - origin[axis]) / precision)));
         const keys = points.map((point) => point.join(","));
         if (new Set(keys).size !== 3) continue;
-        const key = [...keys].sort().join("|");
+        const key = `${reverseOnly}:${ground}:${[...keys].sort().join("|")}`;
         if (unique.has(key)) continue;
         unique.add(key);
-        faces.push(points.map((point, index) => {
-          const shared = verticesByKey.get(keys[index]);
+        const geometry = ground ? output.ground : output.wall;
+        geometry.faces.push(points.map((point, index) => {
+          const shared = geometry.vertices.get(keys[index]);
           if (shared) return shared;
-          verticesByKey.set(keys[index], point);
+          geometry.vertices.set(keys[index], point);
           return point;
         }));
       }
     }
   });
-  const vertices = [...verticesByKey.values()].sort((a, b) => a[0] - b[0] || a[2] - b[2] || a[1] - b[1]);
-  const indexByPoint = new Map(vertices.map((point, index) => [point, index]));
-  const triangles = faces.map((face) => face.map((point) => indexByPoint.get(point)!).sort((a, b) => a - b))
-    .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
-  const bytes: number[] = [];
-  function writeUnsigned(value: number) {
-    while (value >= 128) { bytes.push((value & 127) | 128); value >>>= 7; }
-    bytes.push(value);
-  }
-  writeUnsigned(vertices.length);
-  let previous = [0, 0, 0];
-  for (const vertex of vertices) {
-    vertex.forEach((value, axis) => {
-      const delta = value - previous[axis];
-      writeUnsigned(delta >= 0 ? delta * 2 : -delta * 2 - 1);
-    });
-    previous = vertex;
-  }
-  let first = 0;
-  for (const [a, b, c] of triangles) {
-    writeUnsigned(a - first); writeUnsigned(b - a); writeUnsigned(c - b);
-    first = a;
-  }
-  console.log(`${course.id}: ${triangles.length} wall triangles, ${(bytes.length / 1024).toFixed(1)} KiB`);
-  return { origin, triangles: Buffer.from(bytes).toString("base64") };
+  const pack = (geometry: ReturnType<typeof geometrySet>) => ({
+    triangles: encode(geometry.wall.faces, geometry.wall.vertices),
+    ground: encode(geometry.ground.faces, geometry.ground.vertices),
+  });
+  console.log(`${course.id}: ${[shared, forward, reverse].map((part) => `${part.wall.faces.length} walls/${part.ground.faces.length} ground`).join(", ")}`);
+  return { origin, ...pack(shared), ...forward.wall.faces.length || forward.ground.faces.length ? { forward: pack(forward) } : {},
+    ...reverse.wall.faces.length || reverse.ground.faces.length ? { reverse: pack(reverse) } : {} };
 }
 
 const data = Object.fromEntries(courses.map((course) => [course.id, prepare(course)]));
 const output = resolve(import.meta.dirname, "../modules/stk-car/game/src/scene-wall-data.ts");
-writeFileSync(output, `// Generated by npm run prepare:scene-walls. Vertex positions use delta-coded 5 cm units relative to each course origin.\nexport const sceneWallData: Record<string, { origin: readonly number[]; triangles: string }> = ${JSON.stringify(data, null, 2)};\n`);
+writeFileSync(output, `// Generated by npm run prepare:scene-walls. Vertex positions use delta-coded 5 cm units relative to each course origin.\ninterface Mesh { triangles: string; ground: string; }\nexport const sceneWallData: Record<string, Mesh & { origin: readonly number[]; forward?: Mesh; reverse?: Mesh }> = ${JSON.stringify(data, null, 2)};\n`);

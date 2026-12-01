@@ -19,7 +19,7 @@ export function kartFootprint(racer: Racer) {
   return { x: racer.x + cos * x - sin * z, z: racer.z + sin * x + cos * z,
     right: { x: cos, z: sin }, back: { x: -sin, z: cos },
     width: (max[0] - min[0]) / 2, length: (max[2] - min[2]) / 2,
-    bottom: racer.y + min[1], top: racer.y + max[1] };
+    bottom: racer.y, top: racer.y + max[1] - min[1] };
 }
 
 /** Oriented chassis footprints, using the packaged body/wheel bounds rather than center distance. */

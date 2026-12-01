@@ -43,6 +43,54 @@ test("static scene walls stop and deflect the chassis without blocking a differe
   assert.equal(racer.speed, 24);
 });
 
+test("the swept chassis stops at a thin barrier that clips a front corner", () => {
+  const walls = new SceneWalls([
+    [[0.44, 0, -60], [0.55, 0, -60], [0.55, 1, -60]],
+    [[0.44, 0, -60], [0.55, 1, -60], [0.44, 1, -60]],
+  ]);
+  const racer = race(1).player;
+  place(racer, 62, 0, 28);
+  assert.ok(walls.resolve(racer, { x: 0, z: -58 }) > 27);
+  assert.ok(racer.z > -59.3);
+  place(racer, 62, -0.15, 28);
+  assert.equal(walls.resolve(racer, { x: -0.15, z: -58 }), 0);
+  assert.equal(racer.z, -62);
+});
+
+test("a kart follows the banked deck and stays above lower terrain in a short mesh gap", () => {
+  const ground = new SceneWalls([], [
+    [[-4, 0, 10], [4, 0.8, 10], [4, 0.8, -50.1]],
+    [[-4, 0, 10], [4, 0.8, -50.1], [-4, 0, -50.1]],
+    [[-4, -1.6, 10], [4, -1.6, -80], [4, -1.6, 10]],
+    [[-4, -1.6, 10], [-4, -1.6, -80], [4, -1.6, -80]],
+  ]);
+  assert.equal(ground.groundAt(0, -50, -1.6)?.y, -1.6);
+  const game = new Race(circuit, [], 3, { difficulty: 1, aiCount: 0, mode: "time-trial", kartId: "tux" }, ground);
+  game.phase = "racing";
+  game.elapsed = 2;
+  const kart = game.player;
+  place(kart, 49.7, 0, 20);
+  kart.y = 0.4;
+  game.step(fixedStep, emptyControls());
+  assert.ok(Math.abs(kart.y - 0.4) < 1e-8);
+  assert.ok(Math.abs((kart.roll ?? 0) - Math.atan(0.1)) < 1e-8);
+  for (let step = 0; step < 3; step++) game.step(fixedStep, emptyControls());
+  assert.ok(kart.z < -50.1 && kart.y > 0.2);
+});
+
+test("Fort Magma positions the chassis on the mesh above its navigation line", () => {
+  const course = courseFor("fortmagma")!;
+  const route = new Circuit(course.route);
+  const road = route.sample(456);
+  const walls = wallsForCourse(course.id)!;
+  const game = new Race(route, course.pickups, 1, { difficulty: 1, aiCount: 0, mode: "time-trial", kartId: "tux" }, walls);
+  game.player.routeDistance = 456;
+  game.player.lane = 0;
+  game.rescue(game.player);
+  assert.ok(game.player.y - road.y > 0.6);
+  assert.equal(game.player.y, walls.groundAt(road.x, road.z, road.y)?.y);
+});
+
 test("the Lighthouse scenery stops a kart driven into the start-area fence", () => {
   const course = courseFor("lighthouse")!;
   const make = (walls?: SceneWalls) => {
@@ -55,8 +103,8 @@ test("the Lighthouse scenery stops a kart driven into the start-area fence", () 
   for (let step = 0; step < 6 * 120; step++) {
     wall.step(fixedStep, controls);
     unbound.step(fixedStep, controls);
-    if (wall.player.wallImpact > 0) {
-      assert.ok(wall.player.speed < 2 && unbound.player.speed > 5);
+    if (wall.player.wallImpact > 0 && wall.player.speed < 2) {
+      assert.ok(unbound.player.speed > 5 && wall.player.x < unbound.player.x);
       return;
     }
   }
