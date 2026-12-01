@@ -13,6 +13,7 @@ import { resources } from "./resources.js";
 import { kartBackdropTransform, kartPreviewCamera } from "./kart-layout.js";
 import { type Course, type MapScene, courseFor, courseModelPaths, sceneFor } from "./courses.js";
 import { Weather, weatherModel } from "./weather.js";
+import { parseStoryProgress, storyStorageKey } from "./story.js";
 
 const callbacks = globalThis as unknown as RuneweaveCallbacks;
 const session = new PcSession();
@@ -60,7 +61,8 @@ function raceResources(course: Course, race = session.createRace(course)): strin
   })];
 }
 function resourceStatus(): void {
-  const scene = session.screen === "track-info" ? sceneFor(session.menu.track) : undefined;
+  const scene = session.screen === "track-info" ? sceneFor(session.menu.track)
+    : session.screen === "menu" && session.menu.page === "story-challenge" ? session.storyChapter?.course : undefined;
   if (session.screen === "track-info" && !scene) return;
   const readyRound = session.screen === "gp-ready";
   const status = resources.status(scene ? courseModelPaths(scene) : readyRound ? courseModelPaths(session.course) : pendingLoad?.paths);
@@ -121,6 +123,8 @@ function refreshUi(): void {
     }
   }
   const gp = session.grandPrix;
+  const storyDetail = session.screen === "menu" && session.menu.page === "story-challenge" && session.storyChapter;
+  if (storyDetail) resources.ensure(courseModelPaths(storyDetail.course), 90);
   if (gp && session.screen === "finished" && !gp.finished) resources.ensure(courseModelPaths(gp.rounds[gp.roundIndex + 1]), 70);
   scene_set_3d_enabled(!!detailWarmup || ["kart", "scene-preview", "scene-loading"].includes(session.screen) || worldReady && (["race", "paused", "finished"].includes(session.screen) || ["options", "help"].includes(session.screen) && session.returnScreen === "paused"));
   storage_write("pc-race-settings-v1", JSON.stringify(session.settings));
@@ -130,7 +134,7 @@ function refreshUi(): void {
       if (kart && session.settings.kartId !== kart.id) { session.settings.kartId = kart.id; refreshUi(); }
     }
   });
-  if (session.screen === "track-info") resourceStatus();
+  if (session.screen === "track-info" || storyDetail) resourceStatus();
   viewport = JSON.stringify(layout); mountedScreen = session.screen;
   updatePerformance(lastMetrics, showPerformance && session.screen !== "main");
 }
@@ -190,7 +194,7 @@ function applyEnvironment(scene: MapScene, flash = 0): void {
 }
 function prepareRace(course: Course, race: Race): NonNullable<typeof preparedRace> {
   const track = prepareTrack(course);
-  const key = JSON.stringify([course.id, session.settings.reverse, race.options.mode, race.racers.map((racer) => racer.kartId)]);
+  const key = JSON.stringify([course.id, session.raceReverse, race.options.mode, race.racers.map((racer) => racer.kartId)]);
   if (preparedRace?.key === key) return preparedRace;
   for (const id of preparedRace?.actors ?? []) scene_despawn(id);
   applyEnvironment(course);
@@ -222,7 +226,7 @@ function renderScenePreview(dt: number): void {
 function loadScene(load: SceneLoad): void {
   pendingLoad = load;
   if (!resources.ensure(load.paths, 100, true)) {
-    if (session.screen !== "downloading") session.returnScreen = session.screen;
+    if (session.screen !== "downloading") session.returnScreen = session.storyChapter ? "menu" : session.screen;
     session.screen = "downloading"; resourceStatus(); refreshUi(); return;
   }
   const origin = session.screen === "downloading" ? session.returnScreen : session.screen;
@@ -235,7 +239,7 @@ function loadScene(load: SceneLoad): void {
     return;
   }
   const { course } = load;
-  if (!session.grandPrix) session.settings.trackId = course.id;
+  if (!session.grandPrix && !session.storyChapter) session.settings.trackId = course.id;
   session.start(); accumulator = 0; uiClock = 0; lookBack = false;
   keyboard = new DesktopKeyboard();
   wheelAngles.clear(); pickupVisible.clear(); trapIds.clear();
@@ -247,7 +251,7 @@ function loadScene(load: SceneLoad): void {
 function presentScene(target: "race" | "scene-preview", models: string[], origin: PcSession["screen"]): void {
   if (canWaitForScene) {
     warmup = { target, models, elapsed: 0, firstReadyFrame: 0 };
-    session.returnScreen = session.grandPrix ? "gp-ready" : origin === "paused" || origin === "finished" ? "track-info" : origin;
+    session.returnScreen = session.storyChapter ? "menu" : session.grandPrix ? "gp-ready" : origin === "paused" || origin === "finished" ? "track-info" : origin;
     session.screen = "scene-loading";
   } else session.screen = target;
   refreshUi();
@@ -266,7 +270,9 @@ function tickSceneWarmup(dt: number): void {
   const status = sceneWarmupStatus(warmup, dt);
   if (status === "failed") {
     session.back();
-    session.notice(tr("Could not load the map", "无法加载地图"), tr("Return to the map details and retry.", "返回地图详情后重试。"));
+    session.notice(tr("Could not load the map", "无法加载地图"), session.storyChapter
+      ? tr("Return to the chapter and retry.", "返回章节后重试。")
+      : tr("Return to the map details and retry.", "返回地图详情后重试。"));
     refreshUi();
   } else if (status === "ready") {
     session.screen = warmup.target;
@@ -336,6 +342,9 @@ function load(): void {
   sound.reset();
   const stored = storage_read("pc-race-settings-v1");
   session.settings = parseSettings(stored.state === "ok" ? stored.value : "{}"); session.screen = "main";
+  const story = storage_read(storyStorageKey);
+  session.storyProgress = parseStoryProgress(story.state === "ok" ? story.value : "{}");
+  session.storyChapter = undefined; session.storyResult = undefined; session.storySaveFailed = false;
   keyboard = new DesktopKeyboard();
   session.grandPrix = undefined;
   session.menu.track = session.settings.trackId;
@@ -397,7 +406,8 @@ function updateGame(frameDt: number): void {
     controls.useItem = pendingItem; controls.rescue = pendingRescue;
     session.race.step(fixedStep, controls); pendingItem = false; pendingRescue = false; accumulator -= fixedStep;
     if (session.race.phase === "finished") {
-      if (session.grandPrix) session.grandPrix.scoreRound(session.race);
+      if (session.storyChapter) session.finishStoryRace();
+      else if (session.grandPrix) session.grandPrix.scoreRound(session.race);
       else {
         const stored = storage_read(session.bestKey), best = stored.state === "ok" ? Number(stored.value) : 0;
         if (!Number.isFinite(best) || best <= 0 || session.race.elapsed < best) {

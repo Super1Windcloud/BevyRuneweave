@@ -32,7 +32,11 @@ export class GameAudio {
     const inRace = screen === "race" || screen === "paused" || ["options", "help"].includes(screen) && session.returnScreen === "paused";
     const paused = inRace && screen !== "race";
     const pauseChanged = this.paused !== paused;
-    const source = screen === "finished" ? race.ranking[0] === player ? trackData.audio.result : trackData.audio.lose : inRace ? session.course.music : trackData.audio.menu;
+    let source: string = inRace ? session.course.music : trackData.audio.menu;
+    if (screen === "finished") {
+      const won = session.storyResult?.passed ?? race.rank === 1;
+      source = won ? trackData.audio.result : trackData.audio.lose;
+    }
     resources.ensure([source], -10);
     const music = resources.path(source);
     if (music !== this.music) {

@@ -14,6 +14,7 @@ import { kartMenuSource, menuGeometry, playerKartRects } from "./kart-layout.js"
 import { grandPrixCourses } from "./grand-prix.js";
 import { bindingRows } from "./keyboard.js";
 import { appTitle, isSourceStoryIcon, isSourceWordmark } from "./branding.js";
+import { storyChapters, storyGoal, storyUnlocked } from "./story.js";
 
 export interface MenuButton {
   id: string; action: () => void; base: number[]; hint?: string;
@@ -169,7 +170,6 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     if (id === "target-type-text") return sourceText("Race target");
     if (id === "option-text") return sourceText("Reverse");
     if (id === "gpname") return m.draftName || sourceText(menuData.grandPrix.find((gp) => gp.id === m.grandPrix)?.name ?? "Grand Prix");
-    if (id === "challenge_info") return `${sourceText(m.selectedTrack.name)}\n${tr("Win the race to earn a trophy.", "赢得比赛以获得奖杯。")}\n${tr("Challenge progress is not connected in this preview.", "此预览尚未接入挑战进度。")}`;
     const achievement = menuData.achievements[m.achievement];
     if (currentPage === "achievement_progress_dialog") {
       if (id === "description" || id === "main-goal-description") return sourceText(achievement?.description ?? "");
@@ -181,7 +181,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
   }
   function drawPage(currentPage: string, rect: Rect): void {
     const source = menuData.pages[currentPage];
-    if (!source) { drawStory(rect); return; }
+    if (!source) return;
     const draw = (box: GuiBox) => {
       const { node, path } = box, a = node.attributes, logical = a.id ?? `node-${path}`, r = box.rect;
       if (r.width < 1 || r.height < 1 || node.tag === "spacer" || logical.startsWith("test_")) return;
@@ -330,12 +330,56 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     pagination(id, r, Math.ceil(credits.length / lines));
   }
   function drawStory(r: Rect): void {
-    const map = menuData.tracks.find((track) => track.id === "overworld");
-    if (map) picture("story-map", map.image, { x: r.width * 0.1, y: r.height * 0.12, width: r.width * 0.8, height: r.height * 0.72 }, true);
-    text("story-title", sourceText("Story Mode"), { x: 0, y: 0, width: r.width, height: r.height * 0.1 }, 32 * scale, blue);
-    button("story-back", { x: 15, y: 10, width: 64 * scale, height: 54 * scale }, "", action("back"), { image: "gui/icons/back.png", normal: "", focused: "" });
-    text("story-progress", tr("0 trophies · Challenge map preview", "0 奖杯 · 挑战地图预览"), { x: r.width * 0.3, y: r.height * 0.86, width: r.width * 0.5, height: r.height * 0.08 }, 22 * scale);
-    ["lighthouse", "olivermath", "hacienda"].forEach((track, index) => { button(`challenge-${track}`, { x: r.width * (0.25 + index * 0.2), y: r.height * (0.4 + (index % 2) * 0.2), width: 80 * scale, height: 75 * scale }, "", action(`challenge:${track}`), { image: "gui/icons/story_mode_book.png" }); });
+    const { storyChapter: chapter, storyProgress: progress } = session;
+    const local = (x: number, y: number, width: number, height: number): Rect => ({ x: r.x + x, y: r.y + y, width, height });
+    const title = chapter ? tr(...chapter.title) : tr("Story Mode", "故事模式");
+    const header = Math.max(44, Math.min(72, r.height * 0.18));
+    const caption = Math.max(13, 17 * scale), gold = [1, 0.84, 0.48, 1];
+    spawn("story-panel", "node", "root", { ...position(r), background: mobileSurface, borderRadius: 14 });
+    button("story-back", local(4, 4, 52, 44), "", action("back"), { image: "gui/icons/back.png", normal: "", background: mobileCard });
+    text("story-title", title, local(60, 0, r.width - 120, header), Math.max(21, 34 * scale), mobileText);
+    if (chapter) {
+      const actionWidth = Math.min(256, r.width * 0.47), footer = r.height - 52;
+      const photo = menuData.tracks.find((track) => track.id === chapter.course.id)?.image;
+      const photoWidth = photo && r.width >= 540 ? r.width * 0.42 : 0;
+      if (photo && photoWidth) picture("story-track-photo", photo, local(16, header + 6, photoWidth - 16, footer - header - 14));
+      const x = photoWidth + 16, infoWidth = r.width - x - 16, body = footer - header;
+      text("story-course", sourceText(chapter.course.name), local(x, header, infoWidth, body * 0.19), Math.max(17, 23 * scale), mobileText, "left");
+      text("story-briefing", tr(...chapter.briefing), local(x, header + body * 0.20, infoWidth, body * 0.39), caption, mobileText, "left");
+      text("story-goal", storyGoal(chapter), local(x, header + body * 0.60, infoWidth, body * 0.20), Math.max(17, 22 * scale), gold, "left");
+      const settings = chapter.reverse ? tr("1 lap · Reverse course", "1 圈 · 反向赛道") : tr("1 lap · Forward course", "1 圈 · 正向赛道");
+      text("story-rules", settings, local(x, header + body * 0.80, infoWidth, body * 0.16), caption, mobileText, "left");
+      host.resourceStatus(local(14, footer, r.width - actionWidth - 28, 44));
+      button("story-start", local(r.width - actionWidth - 12, footer, actionWidth, 44), tr("Start Challenge", "开始挑战"), action("story-start"),
+        { normal: "", background: [0.43, 0.24, 0.04, 1], textColor: mobileText });
+      host.focus("story-start");
+      return;
+    }
+    const trophies = Object.keys(progress).length;
+    text("story-progress", tr(`${trophies} / ${storyChapters.length} trophies`, `${trophies} / ${storyChapters.length} 座奖杯`),
+      local(56, header - 1, r.width - 112, 30), caption, gold);
+    const columns = r.width < 500 ? 2 : 3, rows = Math.ceil(storyChapters.length / columns);
+    const gap = 10, top = header + 34, footer = session.storySaveFailed ? 51 : 10;
+    const cardWidth = (r.width - gap * (columns + 1)) / columns, cardHeight = (r.height - top - footer - gap * (rows - 1)) / rows;
+    const next = storyChapters.find((entry) => progress[entry.id] === undefined) ?? storyChapters[0];
+    storyChapters.forEach((entry, index) => {
+      const id = `story-chapter:${entry.id}`, best = progress[entry.id];
+      const left = gap + index % columns * (cardWidth + gap), y = top + Math.floor(index / columns) * (cardHeight + gap);
+      const unlocked = storyUnlocked(entry, progress), rect = local(left, y, cardWidth, cardHeight);
+      const name = `${index + 1}. ${tr(...entry.title)}`;
+      const state = best !== undefined ? tr(`Completed · ${formatTime(best)}`, `已通关 · ${formatTime(best)}`)
+        : unlocked ? tr("Ready", "可挑战") : tr("Complete previous chapter", "须完成上一章");
+      if (unlocked) button(id, rect, "", action(`challenge:${entry.id}`), { normal: "", background: best !== undefined ? mobileSelection : mobileCard });
+      else spawn(`${id}:locked`, "node", "root", { ...position(rect), background: [0.11, 0.13, 0.16, 1], borderRadius: 6 });
+      text(`${id}:name`, name, local(left + 2, y + cardHeight * 0.06, cardWidth - 4, cardHeight * 0.49), caption, unlocked ? mobileText : [0.68, 0.72, 0.77, 1]);
+      text(`${id}:state`, state, local(left + 2, y + cardHeight * 0.52, cardWidth - 4, cardHeight * 0.40),
+        Math.max(11, 14 * scale), best !== undefined ? gold : [0.68, 0.76, 0.83, 1]);
+    });
+    if (session.storySaveFailed) {
+      text("story-save-warning", tr("Could not save story progress.", "未能保存故事进度。"), local(12, r.height - 46, r.width * 0.58, 42), caption, gold, "left");
+      button("story-save", local(r.width * 0.62, r.height - 46, r.width * 0.36, 42), tr("Retry Save", "重试保存"), action("story-save"), { normal: "", background: mobileCard, textColor: mobileText });
+    }
+    host.focus(`story-chapter:${next.id}`);
   }
 
   function drawMobilePage(r: Rect): boolean {
@@ -450,7 +494,8 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     }); });
   }
 
-  if (session.screen !== "main" && !((mobile || page === "gp_info") && drawMobilePage(safeRect))) drawPage(page, safeRect);
+  if (page === "story" || page === "story-challenge") drawStory(safeRect);
+  else if (session.screen !== "main" && !((mobile || page === "gp_info") && drawMobilePage(safeRect))) drawPage(page, safeRect);
   if (playableTrack) host.focus(menuWidgetId(page, "start"));
   else if (viewableScene) host.focus(menuWidgetId(page, "view-scene"));
   if (m.dialog) {

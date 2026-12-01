@@ -7,6 +7,7 @@ import { GrandPrix, grandPrixCourses } from "./grand-prix.js";
 import { menuData } from "./menu-data.js";
 import { wallsForCourse, type SceneWalls } from "./scene-walls.js";
 import { defaultBindings, parseBindings, type KeyBindings } from "./keyboard.js";
+import { evaluateStoryRace, storyChapters, storyStorageKey, storyUnlocked, type StoryChapter, type StoryProgress, type StoryResult } from "./story.js";
 
 export type Screen = "main" | "kart" | "setup" | "tracks" | "track-info" | "scene-preview" | "options" | "help" | "notice" | "menu" | "race" | "paused" | "finished" | "downloading" | "scene-loading" | "gp-ready";
 export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; keyboard: KeyBindings; }
@@ -42,24 +43,38 @@ export class PcSession {
   resourceFailed = false;
   resultLapPage = 0;
   grandPrix: GrandPrix | undefined;
+  storyProgress: StoryProgress = {};
+  storyChapter: StoryChapter | undefined;
+  storyResult: StoryResult | undefined;
+  storySaveFailed = false;
   menu = new MenuState();
   menuHistory: { screen: Screen; page: string }[] = [];
-  get course() { return this.grandPrix?.course ?? courseFor(this.settings.trackId) ?? defaultCourse; }
+  get course() { return this.storyChapter?.course ?? this.grandPrix?.course ?? courseFor(this.settings.trackId) ?? defaultCourse; }
+  get raceReverse(): boolean { return this.storyChapter ? !!this.storyChapter.reverse : !this.grandPrix && this.settings.reverse; }
   get bestKey(): string { return `pc-${this.course.id}-${this.settings.mode}-${this.settings.laps}-${this.settings.reverse ? "reverse" : "forward"}-${this.settings.difficulty}`; }
   createRace(course: Course, walls?: SceneWalls): Race {
     const gp = this.grandPrix;
-    const route = !gp && this.settings.reverse ? [...course.route].reverse() : course.route;
+    const route = this.raceReverse ? [...course.route].reverse() : course.route;
+    const chapter = this.storyChapter;
+    if (chapter) {
+      const { goal, difficulty } = chapter;
+      return new Race(new Circuit(route), course.pickups, 1, { kartId: this.settings.kartId, difficulty, mode: goal.mode,
+        aiCount: goal.mode === "normal" ? goal.aiCount : 0 }, walls);
+    }
     const laps = gp ? (gp.sprint ? 1 : course.defaultLaps) : this.settings.laps;
     const options = gp ? { ...this.settings, mode: "normal" as const, aiCount: Math.max(1, this.settings.aiCount) } : this.settings;
     return new Race(new Circuit(route), course.pickups, laps, options, walls);
   }
   start(): void {
-    this.race = this.createRace(this.course, wallsForCourse(this.course.id, !this.grandPrix && this.settings.reverse));
+    this.race = this.createRace(this.course, wallsForCourse(this.course.id, this.raceReverse));
+    this.storyResult = undefined;
     this.resultLapPage = 0;
     this.race.start(); this.screen = "race";
   }
   back(): void {
     if (this.menu.dialog) { this.menu.close(); return; }
+    if (this.storyChapter && this.screen === "finished") { this.returnToStory(); return; }
+    if (this.screen === "menu" && this.menu.page === "story-challenge") { this.returnToStory(); return; }
     if (this.grandPrix && (this.screen === "finished" || this.screen === "gp-ready")) {
       this.leaveGrandPrix(); return;
     }
@@ -70,6 +85,43 @@ export class PcSession {
     this.screen = ["options", "help", "notice", "downloading", "scene-loading"].includes(this.screen) ? this.returnScreen : previous[this.screen] ?? "main";
   }
   open(screen: "options" | "help"): void { this.returnScreen = this.screen; this.openMenu(screen === "options" ? "options_audio" : "help1", screen); }
+  selectStoryChapter(id: string): boolean {
+    const chapter = storyChapters.find((entry) => entry.id === id);
+    if (!chapter || !storyUnlocked(chapter, this.storyProgress)) return false;
+    this.grandPrix = undefined;
+    this.storyChapter = chapter;
+    this.storyResult = undefined;
+    this.menu.close();
+    this.menu.show("story-challenge");
+    this.screen = "menu";
+    return true;
+  }
+  get nextStoryChapter(): StoryChapter | undefined {
+    if (!this.storyChapter || !this.storyResult?.passed) return undefined;
+    return storyChapters[storyChapters.indexOf(this.storyChapter) + 1];
+  }
+  returnToStory(): void {
+    this.storyChapter = undefined;
+    this.storyResult = undefined;
+    this.screen = "menu";
+    this.menuHistory = [{ screen: "main", page: "" }];
+    this.menu.close();
+    this.menu.show("story");
+  }
+  finishStoryRace(): void {
+    const chapter = this.storyChapter;
+    if (!chapter) return;
+    this.storyResult = evaluateStoryRace(chapter, this.race);
+    if (!this.storyResult?.passed) return;
+    const previous = this.storyProgress[chapter.id], seconds = this.storyResult.seconds;
+    if (previous === undefined || seconds < previous) {
+      this.storyProgress[chapter.id] = seconds;
+      this.saveStoryProgress();
+    } else if (this.storySaveFailed) this.saveStoryProgress();
+  }
+  saveStoryProgress(): void {
+    this.storySaveFailed = storage_write(storyStorageKey, JSON.stringify(this.storyProgress)).state !== "ok";
+  }
   beginGrandPrix(): boolean {
     const event = menuData.grandPrix.find((entry) => entry.id === this.menu.grandPrix);
     const rounds = event ? grandPrixCourses(event.id) : [];
@@ -85,6 +137,8 @@ export class PcSession {
   }
   chooseNewRace(): void {
     this.grandPrix = undefined;
+    this.storyChapter = undefined;
+    this.storyResult = undefined;
     this.screen = "main"; this.menu.show("");
     this.openMenu("karts", "kart");
   }

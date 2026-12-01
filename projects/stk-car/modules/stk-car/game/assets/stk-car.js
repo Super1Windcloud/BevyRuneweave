@@ -906,7 +906,11 @@
       const inRace = screen === "race" || screen === "paused" || ["options", "help"].includes(screen) && session2.returnScreen === "paused";
       const paused = inRace && screen !== "race";
       const pauseChanged = this.paused !== paused;
-      const source = screen === "finished" ? race.ranking[0] === player ? trackData.audio.result : trackData.audio.lose : inRace ? session2.course.music : trackData.audio.menu;
+      let source = inRace ? session2.course.music : trackData.audio.menu;
+      if (screen === "finished") {
+        const won = session2.storyResult?.passed ?? race.rank === 1;
+        source = won ? trackData.audio.result : trackData.audio.lose;
+      }
       resources.ensure([source], -10);
       const music = resources.path(source);
       if (music !== this.music) {
@@ -1257,6 +1261,13 @@
     if (id === "back" || id === "cancel" || id === "backbtn" || id === "back_to_device_list") {
       if (id === "back_to_device_list") m.show("options_input");
       else session2.back();
+    } else if (page === "story" && id.startsWith("challenge:")) {
+      session2.selectStoryChapter(id.slice("challenge:".length));
+    } else if (page === "story" && id === "story-save") {
+      session2.saveStoryProgress();
+    } else if (page === "story-challenge" && id === "story-start" && session2.storyChapter) {
+      start();
+      return;
     } else if (id.startsWith("page") && /^page[1-7]$/.test(id)) m.show(`help${id.slice(4)}`);
     else if (optionTabs.includes(id)) m.show(optionPages[optionTabs.indexOf(id)]);
     else if (id === "tab_achievements") m.show("profile_achievements");
@@ -1386,9 +1397,6 @@
     else if (id === "exit") {
       session2.screen = "main";
       m.close();
-    } else if (id.startsWith("challenge:")) {
-      m.track = id.slice(10);
-      popup("select_challenge", sourceText(m.selectedTrack.name));
     } else if (id === "new" && page === "grand_prix_editor" || id === "rename" && page === "grand_prix_editor") {
       popup("general_text_field_dialog", sourceText(id === "new" ? "New Grand Prix" : "Rename"), "gp-name");
       m.setText("textfield", m.draftName || sourceText("New Grand Prix"));
@@ -1572,6 +1580,86 @@
     }
   };
 
+  // modules/stk-car/game/src/story.ts
+  var storyStorageKey = "supercar-story-v1";
+  var chapters = [
+    {
+      id: "first-lap",
+      track: "hacienda",
+      title: ["The First Lap", "\u521D\u767B\u8D5B\u9053"],
+      briefing: ["Your crew has rebuilt an old kart. Bring it back to the garage with a full lap on the clock.", "\u8F66\u961F\u521A\u4FEE\u597D\u4E00\u8F86\u65E7\u5361\u4E01\u8F66\u3002\u8DD1\u5B8C\u5E84\u56ED\u7684\u4E00\u5708\uFF0C\u628A\u7B2C\u4E00\u4EFD\u6210\u7EE9\u5E26\u56DE\u8F66\u5E93\u3002"],
+      goal: { mode: "time-trial", seconds: 120 },
+      difficulty: 0
+    },
+    {
+      id: "coast-rivals",
+      track: "lighthouse",
+      title: ["Rivals on the Coast", "\u6D77\u5CB8\u5BF9\u624B"],
+      briefing: ["Two local drivers meet you at the lighthouse. Hold your line in the rain and finish ahead of at least one of them.", "\u4E24\u540D\u5F53\u5730\u8F66\u624B\u5728\u706F\u5854\u7B49\u4F60\u3002\u96E8\u4E2D\u5B88\u4F4F\u8DEF\u7EBF\uFF0C\u81F3\u5C11\u9886\u5148\u5176\u4E2D\u4E00\u4EBA\u51B2\u7EBF\u3002"],
+      goal: { mode: "normal", position: 2, aiCount: 2 },
+      difficulty: 0
+    },
+    {
+      id: "mountain-clock",
+      track: "olivermath",
+      title: ["Against the Clock", "\u5C71\u8DEF\u4E89\u5206"],
+      briefing: ["The road gets narrow above the valley. Keep your speed through the bends and reach the finish before the clock runs out.", "\u5C71\u8C37\u4E0A\u65B9\u7684\u9053\u8DEF\u8D8A\u6765\u8D8A\u7A84\u3002\u8FC7\u5F2F\u65F6\u4FDD\u6301\u901F\u5EA6\uFF0C\u5728\u9650\u65F6\u5185\u62B5\u8FBE\u7EC8\u70B9\u3002"],
+      goal: { mode: "time-trial", seconds: 105 },
+      difficulty: 1
+    },
+    {
+      id: "reverse-route",
+      track: "cornfield_crossing",
+      title: ["The Way Back", "\u9006\u5411\u5F52\u9014"],
+      briefing: ["The crew has marked a return route through the fields. Follow the course in reverse and make it back in time.", "\u8F66\u961F\u6807\u51FA\u4E86\u7A7F\u8FC7\u7530\u91CE\u7684\u56DE\u7A0B\u8DEF\u7EBF\u3002\u6CBF\u53CD\u5411\u8D5B\u9053\u51FA\u53D1\uFF0C\u6309\u65F6\u8FD4\u56DE\u3002"],
+      goal: { mode: "time-trial", seconds: 130 },
+      difficulty: 1,
+      reverse: true
+    },
+    {
+      id: "fort-final",
+      track: "fortmagma",
+      title: ["The Fort Final", "\u5821\u5792\u51B3\u8D5B"],
+      briefing: ["The season ends at the fort. Keep clear of the lava and cross the line first to win the final trophy.", "\u8D5B\u5B63\u6700\u540E\u4E00\u573A\u5728\u5821\u5792\u4E3E\u884C\u3002\u907F\u5F00\u7194\u5CA9\uFF0C\u7387\u5148\u51B2\u7EBF\u8D62\u4E0B\u6700\u540E\u4E00\u5EA7\u5956\u676F\u3002"],
+      goal: { mode: "normal", position: 1, aiCount: 2 },
+      difficulty: 0
+    }
+  ];
+  var storyChapters = chapters.map(({ track, ...chapter }) => {
+    const course = courseFor(track);
+    if (!course) throw new Error(`Unknown story course ${track}`);
+    return { ...chapter, course };
+  });
+  function parseStoryProgress(value) {
+    const progress = {};
+    try {
+      const data = JSON.parse(value);
+      if (!data || typeof data !== "object" || Array.isArray(data)) return progress;
+      for (const chapter of storyChapters) {
+        const seconds = data[chapter.id];
+        if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0 || chapter.goal.mode === "time-trial" && seconds > chapter.goal.seconds) break;
+        progress[chapter.id] = seconds;
+      }
+    } catch {
+    }
+    return progress;
+  }
+  function storyUnlocked(chapter, progress) {
+    const index = storyChapters.indexOf(chapter);
+    return index === 0 || index > 0 && progress[storyChapters[index - 1].id] !== void 0;
+  }
+  function storyGoal(chapter) {
+    const goal = chapter.goal;
+    if (goal.mode === "time-trial") return tr(`Finish within ${goal.seconds}s`, `${goal.seconds} \u79D2\u5185\u5B8C\u8D5B`);
+    return goal.position === 1 ? tr("Finish in first place", "\u7B2C 1 \u540D\u5B8C\u8D5B") : tr(`Finish in the top ${goal.position}`, `\u8FDB\u5165\u524D ${goal.position} \u540D`);
+  }
+  function evaluateStoryRace(chapter, race) {
+    const seconds = race.player.finishedAt;
+    if (race.phase !== "finished" || seconds === null || !Number.isFinite(seconds) || seconds <= 0) return;
+    const position2 = race.rank, goal = chapter.goal;
+    return { passed: goal.mode === "time-trial" ? seconds <= goal.seconds : position2 <= goal.position, seconds, position: position2 };
+  }
+
   // modules/stk-car/game/src/menu-view.ts
   var menuWidgetId = (page, id) => `gui:${page}:${id}`;
   var transparent = [0, 0, 0, 0];
@@ -1745,9 +1833,6 @@
       if (id === "target-type-text") return sourceText("Race target");
       if (id === "option-text") return sourceText("Reverse");
       if (id === "gpname") return m.draftName || sourceText(menuData.grandPrix.find((gp) => gp.id === m.grandPrix)?.name ?? "Grand Prix");
-      if (id === "challenge_info") return `${sourceText(m.selectedTrack.name)}
-${tr("Win the race to earn a trophy.", "\u8D62\u5F97\u6BD4\u8D5B\u4EE5\u83B7\u5F97\u5956\u676F\u3002")}
-${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8\u5C1A\u672A\u63A5\u5165\u6311\u6218\u8FDB\u5EA6\u3002")}`;
       const achievement = menuData.achievements[m.achievement];
       if (currentPage === "achievement_progress_dialog") {
         if (id === "description" || id === "main-goal-description") return sourceText(achievement?.description ?? "");
@@ -1759,10 +1844,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     }
     function drawPage(currentPage, rect) {
       const source = menuData.pages[currentPage];
-      if (!source) {
-        drawStory(rect);
-        return;
-      }
+      if (!source) return;
       const draw = (box) => {
         const { node: node2, path } = box, a = node2.attributes, logical = a.id ?? `node-${path}`, r = box.rect;
         if (r.width < 1 || r.height < 1 || node2.tag === "spacer" || logical.startsWith("test_")) return;
@@ -1952,14 +2034,70 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
       pagination(id, r, Math.ceil(credits.length / lines));
     }
     function drawStory(r) {
-      const map = menuData.tracks.find((track) => track.id === "overworld");
-      if (map) picture("story-map", map.image, { x: r.width * 0.1, y: r.height * 0.12, width: r.width * 0.8, height: r.height * 0.72 }, true);
-      text("story-title", sourceText("Story Mode"), { x: 0, y: 0, width: r.width, height: r.height * 0.1 }, 32 * scale, blue);
-      button2("story-back", { x: 15, y: 10, width: 64 * scale, height: 54 * scale }, "", action("back"), { image: "gui/icons/back.png", normal: "", focused: "" });
-      text("story-progress", tr("0 trophies \xB7 Challenge map preview", "0 \u5956\u676F \xB7 \u6311\u6218\u5730\u56FE\u9884\u89C8"), { x: r.width * 0.3, y: r.height * 0.86, width: r.width * 0.5, height: r.height * 0.08 }, 22 * scale);
-      ["lighthouse", "olivermath", "hacienda"].forEach((track, index) => {
-        button2(`challenge-${track}`, { x: r.width * (0.25 + index * 0.2), y: r.height * (0.4 + index % 2 * 0.2), width: 80 * scale, height: 75 * scale }, "", action(`challenge:${track}`), { image: "gui/icons/story_mode_book.png" });
+      const { storyChapter: chapter, storyProgress: progress } = session2;
+      const local = (x, y, width, height) => ({ x: r.x + x, y: r.y + y, width, height });
+      const title = chapter ? tr(...chapter.title) : tr("Story Mode", "\u6545\u4E8B\u6A21\u5F0F");
+      const header = Math.max(44, Math.min(72, r.height * 0.18));
+      const caption = Math.max(13, 17 * scale), gold = [1, 0.84, 0.48, 1];
+      spawn("story-panel", "node", "root", { ...position(r), background: mobileSurface, borderRadius: 14 });
+      button2("story-back", local(4, 4, 52, 44), "", action("back"), { image: "gui/icons/back.png", normal: "", background: mobileCard });
+      text("story-title", title, local(60, 0, r.width - 120, header), Math.max(21, 34 * scale), mobileText);
+      if (chapter) {
+        const actionWidth = Math.min(256, r.width * 0.47), footer2 = r.height - 52;
+        const photo = menuData.tracks.find((track) => track.id === chapter.course.id)?.image;
+        const photoWidth = photo && r.width >= 540 ? r.width * 0.42 : 0;
+        if (photo && photoWidth) picture("story-track-photo", photo, local(16, header + 6, photoWidth - 16, footer2 - header - 14));
+        const x = photoWidth + 16, infoWidth = r.width - x - 16, body = footer2 - header;
+        text("story-course", sourceText(chapter.course.name), local(x, header, infoWidth, body * 0.19), Math.max(17, 23 * scale), mobileText, "left");
+        text("story-briefing", tr(...chapter.briefing), local(x, header + body * 0.2, infoWidth, body * 0.39), caption, mobileText, "left");
+        text("story-goal", storyGoal(chapter), local(x, header + body * 0.6, infoWidth, body * 0.2), Math.max(17, 22 * scale), gold, "left");
+        const settings = chapter.reverse ? tr("1 lap \xB7 Reverse course", "1 \u5708 \xB7 \u53CD\u5411\u8D5B\u9053") : tr("1 lap \xB7 Forward course", "1 \u5708 \xB7 \u6B63\u5411\u8D5B\u9053");
+        text("story-rules", settings, local(x, header + body * 0.8, infoWidth, body * 0.16), caption, mobileText, "left");
+        host.resourceStatus(local(14, footer2, r.width - actionWidth - 28, 44));
+        button2(
+          "story-start",
+          local(r.width - actionWidth - 12, footer2, actionWidth, 44),
+          tr("Start Challenge", "\u5F00\u59CB\u6311\u6218"),
+          action("story-start"),
+          { normal: "", background: [0.43, 0.24, 0.04, 1], textColor: mobileText }
+        );
+        host.focus("story-start");
+        return;
+      }
+      const trophies = Object.keys(progress).length;
+      text(
+        "story-progress",
+        tr(`${trophies} / ${storyChapters.length} trophies`, `${trophies} / ${storyChapters.length} \u5EA7\u5956\u676F`),
+        local(56, header - 1, r.width - 112, 30),
+        caption,
+        gold
+      );
+      const columns = r.width < 500 ? 2 : 3, rows2 = Math.ceil(storyChapters.length / columns);
+      const gap = 10, top = header + 34, footer = session2.storySaveFailed ? 51 : 10;
+      const cardWidth = (r.width - gap * (columns + 1)) / columns, cardHeight = (r.height - top - footer - gap * (rows2 - 1)) / rows2;
+      const next = storyChapters.find((entry) => progress[entry.id] === void 0) ?? storyChapters[0];
+      storyChapters.forEach((entry, index) => {
+        const id = `story-chapter:${entry.id}`, best = progress[entry.id];
+        const left = gap + index % columns * (cardWidth + gap), y = top + Math.floor(index / columns) * (cardHeight + gap);
+        const unlocked = storyUnlocked(entry, progress), rect = local(left, y, cardWidth, cardHeight);
+        const name = `${index + 1}. ${tr(...entry.title)}`;
+        const state = best !== void 0 ? tr(`Completed \xB7 ${formatTime(best)}`, `\u5DF2\u901A\u5173 \xB7 ${formatTime(best)}`) : unlocked ? tr("Ready", "\u53EF\u6311\u6218") : tr("Complete previous chapter", "\u987B\u5B8C\u6210\u4E0A\u4E00\u7AE0");
+        if (unlocked) button2(id, rect, "", action(`challenge:${entry.id}`), { normal: "", background: best !== void 0 ? mobileSelection : mobileCard });
+        else spawn(`${id}:locked`, "node", "root", { ...position(rect), background: [0.11, 0.13, 0.16, 1], borderRadius: 6 });
+        text(`${id}:name`, name, local(left + 2, y + cardHeight * 0.06, cardWidth - 4, cardHeight * 0.49), caption, unlocked ? mobileText : [0.68, 0.72, 0.77, 1]);
+        text(
+          `${id}:state`,
+          state,
+          local(left + 2, y + cardHeight * 0.52, cardWidth - 4, cardHeight * 0.4),
+          Math.max(11, 14 * scale),
+          best !== void 0 ? gold : [0.68, 0.76, 0.83, 1]
+        );
       });
+      if (session2.storySaveFailed) {
+        text("story-save-warning", tr("Could not save story progress.", "\u672A\u80FD\u4FDD\u5B58\u6545\u4E8B\u8FDB\u5EA6\u3002"), local(12, r.height - 46, r.width * 0.58, 42), caption, gold, "left");
+        button2("story-save", local(r.width * 0.62, r.height - 46, r.width * 0.36, 42), tr("Retry Save", "\u91CD\u8BD5\u4FDD\u5B58"), action("story-save"), { normal: "", background: mobileCard, textColor: mobileText });
+      }
+      host.focus(`story-chapter:${next.id}`);
     }
     function drawMobilePage(r) {
       if (!["karts", "race_setup", "tracks_and_gp", "track_info", "gp_info", "touch_controls"].includes(page)) return false;
@@ -2094,7 +2232,8 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
         });
       });
     }
-    if (session2.screen !== "main" && !((mobile2 || page === "gp_info") && drawMobilePage(safeRect))) drawPage(page, safeRect);
+    if (page === "story" || page === "story-challenge") drawStory(safeRect);
+    else if (session2.screen !== "main" && !((mobile2 || page === "gp_info") && drawMobilePage(safeRect))) drawPage(page, safeRect);
     if (playableTrack) host.focus(menuWidgetId(page, "start"));
     else if (viewableScene) host.focus(menuWidgetId(page, "view-scene"));
     if (m.dialog) {
@@ -2366,6 +2505,57 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     }, { ...footer, right: 12 });
     return "gp-continue";
   }
+  function mountStoryResult(session2, layout2, changed, start) {
+    const chapter = session2.storyChapter, result = session2.storyResult, next = session2.nextStoryChapter;
+    const width = layout2.width - layout2.left - layout2.right, height = layout2.height - layout2.top - layout2.bottom;
+    const complete = result?.passed && !next;
+    const title = complete ? tr("Season complete", "\u8D5B\u5B63\u5B8C\u6210") : result?.passed ? tr("Challenge complete", "\u6311\u6218\u6210\u529F") : tr("Challenge not completed", "\u6311\u6218\u672A\u5B8C\u6210");
+    node("story-result", "root", {
+      position: "absolute",
+      left: layout2.left,
+      top: layout2.top,
+      width,
+      height,
+      padding: 12,
+      background: [0.06, 0.09, 0.14, 0.96],
+      borderRadius: 14,
+      flexDirection: "column",
+      alignItems: "center",
+      justifyContent: "space-between"
+    });
+    label("story-result-title", "story-result", title, layout2.mobile ? 25 : 36);
+    label("story-result-chapter", "story-result", tr(...chapter.title), 21);
+    label("story-result-goal", "story-result", storyGoal(chapter), 18);
+    if (result) {
+      const time = formatTime(result.seconds);
+      const outcome = chapter.goal.mode === "time-trial" ? time : tr(`Place ${result.position} \xB7 ${time}`, `\u7B2C ${result.position} \u540D \xB7 ${time}`);
+      label("story-result-outcome", "story-result", outcome, 23);
+    }
+    if (session2.storySaveFailed) label(
+      "story-result-save-warning",
+      "story-result",
+      tr("Story progress could not be saved.", "\u672A\u80FD\u4FDD\u5B58\u6545\u4E8B\u8FDB\u5EA6\u3002"),
+      14
+    );
+    node("story-result-actions", "story-result", { width: "100%", height: 50, flexDirection: "row", gap: 8 });
+    const count = 2 + Number(!!next) + Number(session2.storySaveFailed);
+    const spec = { width: (width - 24 - (count - 1) * 8) / count, height: 48, padding: 4 };
+    button("story-result-retry", "story-result-actions", tr("Retry Challenge", "\u91CD\u8BD5\u6311\u6218"), start, spec);
+    button("story-result-back", "story-result-actions", tr("Chapters", "\u8FD4\u56DE\u7AE0\u8282"), () => {
+      session2.returnToStory();
+      changed();
+    }, spec);
+    if (next) button("story-result-next", "story-result-actions", tr("Next Chapter", "\u4E0B\u4E00\u7AE0"), () => {
+      session2.selectStoryChapter(next.id);
+      changed();
+    }, spec);
+    if (session2.storySaveFailed) button("story-result-save", "story-result-actions", tr("Retry Save", "\u91CD\u8BD5\u4FDD\u5B58"), () => {
+      session2.saveStoryProgress();
+      changed();
+    }, spec);
+    if (!layout2.mobile) setRowBounds(0, { x: layout2.left + 12, y: layout2.top + height - 62, width: width - 24, height: 48 }, spec.width);
+    return session2.storySaveFailed ? "story-result-save" : next ? "story-result-next" : result?.passed ? "story-result-back" : "story-result-retry";
+  }
   function highlight() {
     for (let i = 0; i < buttons.length; i++) {
       const button2 = buttons[i];
@@ -2583,18 +2773,28 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     } else if (screen === "paused") {
       heading(tr("Paused", "\u5DF2\u6682\u505C"), tr("Race clock is stopped", "\u6BD4\u8D5B\u8BA1\u65F6\u5DF2\u6682\u505C"));
       centeredPanel("pause-panel", { flexDirection: "row", alignItems: "center", height: "50%", top: "30%", justifyContent: "space-between" });
-      const gp = session2.grandPrix;
-      const width = gp ? "32%" : "24%";
+      const gp = session2.grandPrix, story = session2.storyChapter;
+      const width = gp || story ? "32%" : "24%";
       button("resume", "pause-panel", tr("Resume Race", "\u7EE7\u7EED\u6BD4\u8D5B"), act(() => {
         session2.screen = "race";
       }), { width }, "ui/back.png");
       button("restart-race", "pause-panel", tr("Restart Race", "\u91CD\u65B0\u6BD4\u8D5B"), start, { width }, "ui/restart.png");
-      if (!gp) button("new-race", "pause-panel", tr("New Race", "\u65B0\u7684\u6BD4\u8D5B"), act(() => session2.chooseNewRace()), { width }, "ui/menu_race.png");
-      button("leave-race", "pause-panel", gp ? tr("Leave Grand Prix", "\u9000\u51FA\u5927\u5956\u8D5B") : tr("Exit to Menu", "\u8FD4\u56DE\u4E3B\u83DC\u5355"), act(() => {
-        if (gp) session2.leaveGrandPrix();
-        else session2.screen = "main";
-      }), { width }, "ui/main_quit.png");
-      if (!mobile2) setRowBounds(0, { x: layout2.width * 0.14, y: layout2.height * 0.42, width: layout2.width * 0.72, height: layout2.height * 0.26 }, layout2.width * 0.72 * (gp ? 0.32 : 0.24));
+      if (!gp && !story) button("new-race", "pause-panel", tr("New Race", "\u65B0\u7684\u6BD4\u8D5B"), act(() => session2.chooseNewRace()), { width }, "ui/menu_race.png");
+      button(
+        "leave-race",
+        "pause-panel",
+        story ? tr("Chapters", "\u8FD4\u56DE\u7AE0\u8282") : gp ? tr("Leave Grand Prix", "\u9000\u51FA\u5927\u5956\u8D5B") : tr("Exit to Menu", "\u8FD4\u56DE\u4E3B\u83DC\u5355"),
+        act(() => {
+          if (story) session2.returnToStory();
+          else if (gp) session2.leaveGrandPrix();
+          else session2.screen = "main";
+        }),
+        { width },
+        "ui/main_quit.png"
+      );
+      if (!mobile2) setRowBounds(0, { x: layout2.width * 0.14, y: layout2.height * 0.42, width: layout2.width * 0.72, height: layout2.height * 0.26 }, layout2.width * 0.72 * (gp || story ? 0.32 : 0.24));
+    } else if (session2.storyChapter && screen === "finished") {
+      preferredFocus = mountStoryResult(session2, layout2, changed, start);
     } else if (session2.grandPrix && (screen === "finished" || screen === "gp-ready")) {
       preferredFocus = mountGrandPrix(session2, layout2, changed, start);
     } else if (screen === "finished" && mobile2) {
@@ -2639,6 +2839,13 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     const { mapSize, mapBottom, speedUnit: unit, speedBottom } = raceHudLayout(layout2);
     label("time", "root", "", 25, { position: "absolute", top: layout2.top, left: "45%" });
     if (session2.grandPrix) label("gp-race-round", "root", `${tr("Round", "\u7AD9\u6B21")} ${session2.grandPrix.roundIndex + 1} / ${session2.grandPrix.rounds.length}`, 14, { position: "absolute", top: layout2.top + 31, left: "45%" });
+    if (session2.storyChapter) label(
+      "story-race-goal",
+      "root",
+      storyGoal(session2.storyChapter),
+      14,
+      { position: "absolute", top: layout2.top + 29, left: "45%", background: [0.03, 0.04, 0.07, 0.8], padding: 3, borderRadius: 4 }
+    );
     image("lap-flag", "root", "ui/lap_flag.png", { position: "absolute", top: layout2.top, right: layout2.right + 115, width: 42, height: 42 });
     label("lap", "root", "", 30, { position: "absolute", top: layout2.top + 3, right: layout2.right });
     label("status", "root", "", 48, { position: "absolute", top: "30%", left: "43%" });
@@ -3252,23 +3459,41 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     resourceFailed = false;
     resultLapPage = 0;
     grandPrix;
+    storyProgress = {};
+    storyChapter;
+    storyResult;
+    storySaveFailed = false;
     menu = new MenuState();
     menuHistory = [];
     get course() {
-      return this.grandPrix?.course ?? courseFor(this.settings.trackId) ?? defaultCourse;
+      return this.storyChapter?.course ?? this.grandPrix?.course ?? courseFor(this.settings.trackId) ?? defaultCourse;
+    }
+    get raceReverse() {
+      return this.storyChapter ? !!this.storyChapter.reverse : !this.grandPrix && this.settings.reverse;
     }
     get bestKey() {
       return `pc-${this.course.id}-${this.settings.mode}-${this.settings.laps}-${this.settings.reverse ? "reverse" : "forward"}-${this.settings.difficulty}`;
     }
     createRace(course, walls) {
       const gp = this.grandPrix;
-      const route = !gp && this.settings.reverse ? [...course.route].reverse() : course.route;
+      const route = this.raceReverse ? [...course.route].reverse() : course.route;
+      const chapter = this.storyChapter;
+      if (chapter) {
+        const { goal, difficulty } = chapter;
+        return new Race(new Circuit(route), course.pickups, 1, {
+          kartId: this.settings.kartId,
+          difficulty,
+          mode: goal.mode,
+          aiCount: goal.mode === "normal" ? goal.aiCount : 0
+        }, walls);
+      }
       const laps = gp ? gp.sprint ? 1 : course.defaultLaps : this.settings.laps;
       const options = gp ? { ...this.settings, mode: "normal", aiCount: Math.max(1, this.settings.aiCount) } : this.settings;
       return new Race(new Circuit(route), course.pickups, laps, options, walls);
     }
     start() {
-      this.race = this.createRace(this.course, wallsForCourse(this.course.id, !this.grandPrix && this.settings.reverse));
+      this.race = this.createRace(this.course, wallsForCourse(this.course.id, this.raceReverse));
+      this.storyResult = void 0;
       this.resultLapPage = 0;
       this.race.start();
       this.screen = "race";
@@ -3276,6 +3501,14 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     back() {
       if (this.menu.dialog) {
         this.menu.close();
+        return;
+      }
+      if (this.storyChapter && this.screen === "finished") {
+        this.returnToStory();
+        return;
+      }
+      if (this.screen === "menu" && this.menu.page === "story-challenge") {
+        this.returnToStory();
         return;
       }
       if (this.grandPrix && (this.screen === "finished" || this.screen === "gp-ready")) {
@@ -3295,6 +3528,43 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
       this.returnScreen = this.screen;
       this.openMenu(screen === "options" ? "options_audio" : "help1", screen);
     }
+    selectStoryChapter(id) {
+      const chapter = storyChapters.find((entry) => entry.id === id);
+      if (!chapter || !storyUnlocked(chapter, this.storyProgress)) return false;
+      this.grandPrix = void 0;
+      this.storyChapter = chapter;
+      this.storyResult = void 0;
+      this.menu.close();
+      this.menu.show("story-challenge");
+      this.screen = "menu";
+      return true;
+    }
+    get nextStoryChapter() {
+      if (!this.storyChapter || !this.storyResult?.passed) return void 0;
+      return storyChapters[storyChapters.indexOf(this.storyChapter) + 1];
+    }
+    returnToStory() {
+      this.storyChapter = void 0;
+      this.storyResult = void 0;
+      this.screen = "menu";
+      this.menuHistory = [{ screen: "main", page: "" }];
+      this.menu.close();
+      this.menu.show("story");
+    }
+    finishStoryRace() {
+      const chapter = this.storyChapter;
+      if (!chapter) return;
+      this.storyResult = evaluateStoryRace(chapter, this.race);
+      if (!this.storyResult?.passed) return;
+      const previous = this.storyProgress[chapter.id], seconds = this.storyResult.seconds;
+      if (previous === void 0 || seconds < previous) {
+        this.storyProgress[chapter.id] = seconds;
+        this.saveStoryProgress();
+      } else if (this.storySaveFailed) this.saveStoryProgress();
+    }
+    saveStoryProgress() {
+      this.storySaveFailed = storage_write(storyStorageKey, JSON.stringify(this.storyProgress)).state !== "ok";
+    }
     beginGrandPrix() {
       const event = menuData.grandPrix.find((entry) => entry.id === this.menu.grandPrix);
       const rounds = event ? grandPrixCourses(event.id) : [];
@@ -3310,6 +3580,8 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     }
     chooseNewRace() {
       this.grandPrix = void 0;
+      this.storyChapter = void 0;
+      this.storyResult = void 0;
       this.screen = "main";
       this.menu.show("");
       this.openMenu("karts", "kart");
@@ -3476,7 +3748,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     })];
   }
   function resourceStatus() {
-    const scene = session.screen === "track-info" ? sceneFor(session.menu.track) : void 0;
+    const scene = session.screen === "track-info" ? sceneFor(session.menu.track) : session.screen === "menu" && session.menu.page === "story-challenge" ? session.storyChapter?.course : void 0;
     if (session.screen === "track-info" && !scene) return;
     const readyRound = session.screen === "gp-ready";
     const status = resources.status(scene ? courseModelPaths(scene) : readyRound ? courseModelPaths(session.course) : pendingLoad?.paths);
@@ -3546,6 +3818,8 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
       }
     }
     const gp = session.grandPrix;
+    const storyDetail = session.screen === "menu" && session.menu.page === "story-challenge" && session.storyChapter;
+    if (storyDetail) resources.ensure(courseModelPaths(storyDetail.course), 90);
     if (gp && session.screen === "finished" && !gp.finished) resources.ensure(courseModelPaths(gp.rounds[gp.roundIndex + 1]), 70);
     scene_set_3d_enabled(!!detailWarmup || ["kart", "scene-preview", "scene-loading"].includes(session.screen) || worldReady && (["race", "paused", "finished"].includes(session.screen) || ["options", "help"].includes(session.screen) && session.returnScreen === "paused"));
     storage_write("pc-race-settings-v1", JSON.stringify(session.settings));
@@ -3558,7 +3832,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
         }
       }
     });
-    if (session.screen === "track-info") resourceStatus();
+    if (session.screen === "track-info" || storyDetail) resourceStatus();
     viewport = JSON.stringify(layout);
     mountedScreen = session.screen;
     updatePerformance(lastMetrics, showPerformance && session.screen !== "main");
@@ -3631,7 +3905,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
   }
   function prepareRace(course, race) {
     const track = prepareTrack(course);
-    const key = JSON.stringify([course.id, session.settings.reverse, race.options.mode, race.racers.map((racer) => racer.kartId)]);
+    const key = JSON.stringify([course.id, session.raceReverse, race.options.mode, race.racers.map((racer) => racer.kartId)]);
     if (preparedRace?.key === key) return preparedRace;
     for (const id of preparedRace?.actors ?? []) scene_despawn(id);
     applyEnvironment(course);
@@ -3666,7 +3940,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
   function loadScene(load2) {
     pendingLoad = load2;
     if (!resources.ensure(load2.paths, 100, true)) {
-      if (session.screen !== "downloading") session.returnScreen = session.screen;
+      if (session.screen !== "downloading") session.returnScreen = session.storyChapter ? "menu" : session.screen;
       session.screen = "downloading";
       resourceStatus();
       refreshUi();
@@ -3682,7 +3956,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
       return;
     }
     const { course } = load2;
-    if (!session.grandPrix) session.settings.trackId = course.id;
+    if (!session.grandPrix && !session.storyChapter) session.settings.trackId = course.id;
     session.start();
     accumulator = 0;
     uiClock = 0;
@@ -3700,7 +3974,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
   function presentScene(target, models, origin) {
     if (canWaitForScene) {
       warmup = { target, models, elapsed: 0, firstReadyFrame: 0 };
-      session.returnScreen = session.grandPrix ? "gp-ready" : origin === "paused" || origin === "finished" ? "track-info" : origin;
+      session.returnScreen = session.storyChapter ? "menu" : session.grandPrix ? "gp-ready" : origin === "paused" || origin === "finished" ? "track-info" : origin;
       session.screen = "scene-loading";
     } else session.screen = target;
     refreshUi();
@@ -3719,7 +3993,7 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     const status = sceneWarmupStatus(warmup, dt);
     if (status === "failed") {
       session.back();
-      session.notice(tr("Could not load the map", "\u65E0\u6CD5\u52A0\u8F7D\u5730\u56FE"), tr("Return to the map details and retry.", "\u8FD4\u56DE\u5730\u56FE\u8BE6\u60C5\u540E\u91CD\u8BD5\u3002"));
+      session.notice(tr("Could not load the map", "\u65E0\u6CD5\u52A0\u8F7D\u5730\u56FE"), session.storyChapter ? tr("Return to the chapter and retry.", "\u8FD4\u56DE\u7AE0\u8282\u540E\u91CD\u8BD5\u3002") : tr("Return to the map details and retry.", "\u8FD4\u56DE\u5730\u56FE\u8BE6\u60C5\u540E\u91CD\u8BD5\u3002"));
       refreshUi();
     } else if (status === "ready") {
       session.screen = warmup.target;
@@ -3806,6 +4080,11 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
     const stored = storage_read("pc-race-settings-v1");
     session.settings = parseSettings(stored.state === "ok" ? stored.value : "{}");
     session.screen = "main";
+    const story = storage_read(storyStorageKey);
+    session.storyProgress = parseStoryProgress(story.state === "ok" ? story.value : "{}");
+    session.storyChapter = void 0;
+    session.storyResult = void 0;
+    session.storySaveFailed = false;
     keyboard = new DesktopKeyboard();
     session.grandPrix = void 0;
     session.menu.track = session.settings.trackId;
@@ -3901,7 +4180,8 @@ ${tr("Challenge progress is not connected in this preview.", "\u6B64\u9884\u89C8
       pendingRescue = false;
       accumulator -= fixedStep;
       if (session.race.phase === "finished") {
-        if (session.grandPrix) session.grandPrix.scoreRound(session.race);
+        if (session.storyChapter) session.finishStoryRace();
+        else if (session.grandPrix) session.grandPrix.scoreRound(session.race);
         else {
           const stored = storage_read(session.bestKey), best = stored.state === "ok" ? Number(stored.value) : 0;
           if (!Number.isFinite(best) || best <= 0 || session.race.elapsed < best) {

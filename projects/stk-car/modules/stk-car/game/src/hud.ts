@@ -7,6 +7,7 @@ import { menuSound } from "./sound.js";
 import { isChinese, sourceText, tr } from "./localization.js";
 import { mountSourceMenu, mountStoryIcon, mountWordmark, textFieldColors, type MenuButton, type MenuHost } from "./menu-view.js";
 import { appTitle } from "./branding.js";
+import { storyGoal } from "./story.js";
 import { pollMenuBinding, pollMenuText } from "./menu-actions.js";
 import { pressedMenuAction } from "./keyboard.js";
 import type { Rect } from "./gui-layout.js";
@@ -211,6 +212,34 @@ function mountGrandPrix(session: PcSession, layout: Layout, changed: () => void,
   }, { ...footer, right: 12 });
   return "gp-continue";
 }
+function mountStoryResult(session: PcSession, layout: Layout, changed: () => void, start: () => void): string {
+  const chapter = session.storyChapter!, result = session.storyResult, next = session.nextStoryChapter;
+  const width = layout.width - layout.left - layout.right, height = layout.height - layout.top - layout.bottom;
+  const complete = result?.passed && !next;
+  const title = complete ? tr("Season complete", "赛季完成")
+    : result?.passed ? tr("Challenge complete", "挑战成功") : tr("Challenge not completed", "挑战未完成");
+  node("story-result", "root", { position: "absolute", left: layout.left, top: layout.top, width, height, padding: 12,
+    background: [0.06, 0.09, 0.14, 0.96], borderRadius: 14, flexDirection: "column", alignItems: "center", justifyContent: "space-between" });
+  label("story-result-title", "story-result", title, layout.mobile ? 25 : 36);
+  label("story-result-chapter", "story-result", tr(...chapter.title), 21);
+  label("story-result-goal", "story-result", storyGoal(chapter), 18);
+  if (result) {
+    const time = formatTime(result.seconds);
+    const outcome = chapter.goal.mode === "time-trial" ? time : tr(`Place ${result.position} · ${time}`, `第 ${result.position} 名 · ${time}`);
+    label("story-result-outcome", "story-result", outcome, 23);
+  }
+  if (session.storySaveFailed) label("story-result-save-warning", "story-result",
+    tr("Story progress could not be saved.", "未能保存故事进度。"), 14);
+  node("story-result-actions", "story-result", { width: "100%", height: 50, flexDirection: "row", gap: 8 });
+  const count = 2 + Number(!!next) + Number(session.storySaveFailed);
+  const spec = { width: (width - 24 - (count - 1) * 8) / count, height: 48, padding: 4 };
+  button("story-result-retry", "story-result-actions", tr("Retry Challenge", "重试挑战"), start, spec);
+  button("story-result-back", "story-result-actions", tr("Chapters", "返回章节"), () => { session.returnToStory(); changed(); }, spec);
+  if (next) button("story-result-next", "story-result-actions", tr("Next Chapter", "下一章"), () => { session.selectStoryChapter(next.id); changed(); }, spec);
+  if (session.storySaveFailed) button("story-result-save", "story-result-actions", tr("Retry Save", "重试保存"), () => { session.saveStoryProgress(); changed(); }, spec);
+  if (!layout.mobile) setRowBounds(0, { x: layout.left + 12, y: layout.top + height - 62, width: width - 24, height: 48 }, spec.width);
+  return session.storySaveFailed ? "story-result-save" : next ? "story-result-next" : result?.passed ? "story-result-back" : "story-result-retry";
+}
 function highlight(): void {
   for (let i = 0; i < buttons.length; i++) {
     const button = buttons[i];
@@ -359,13 +388,16 @@ export function mountHud(session: PcSession, layout: Layout, changed: () => void
   } else if (screen === "paused") {
     heading(tr("Paused", "已暂停"), tr("Race clock is stopped", "比赛计时已暂停"));
     centeredPanel("pause-panel", { flexDirection: "row", alignItems: "center", height: "50%", top: "30%", justifyContent: "space-between" });
-    const gp = session.grandPrix;
-    const width = gp ? "32%" : "24%";
+    const gp = session.grandPrix, story = session.storyChapter;
+    const width = gp || story ? "32%" : "24%";
     button("resume", "pause-panel", tr("Resume Race", "继续比赛"), act(() => { session.screen = "race"; }), { width }, "ui/back.png");
     button("restart-race", "pause-panel", tr("Restart Race", "重新比赛"), start, { width }, "ui/restart.png");
-    if (!gp) button("new-race", "pause-panel", tr("New Race", "新的比赛"), act(() => session.chooseNewRace()), { width }, "ui/menu_race.png");
-    button("leave-race", "pause-panel", gp ? tr("Leave Grand Prix", "退出大奖赛") : tr("Exit to Menu", "返回主菜单"), act(() => { if (gp) session.leaveGrandPrix(); else session.screen = "main"; }), { width }, "ui/main_quit.png");
-    if (!mobile) setRowBounds(0, { x: layout.width * 0.14, y: layout.height * 0.42, width: layout.width * 0.72, height: layout.height * 0.26 }, layout.width * 0.72 * (gp ? 0.32 : 0.24));
+    if (!gp && !story) button("new-race", "pause-panel", tr("New Race", "新的比赛"), act(() => session.chooseNewRace()), { width }, "ui/menu_race.png");
+    button("leave-race", "pause-panel", story ? tr("Chapters", "返回章节") : gp ? tr("Leave Grand Prix", "退出大奖赛") : tr("Exit to Menu", "返回主菜单"),
+      act(() => { if (story) session.returnToStory(); else if (gp) session.leaveGrandPrix(); else session.screen = "main"; }), { width }, "ui/main_quit.png");
+    if (!mobile) setRowBounds(0, { x: layout.width * 0.14, y: layout.height * 0.42, width: layout.width * 0.72, height: layout.height * 0.26 }, layout.width * 0.72 * (gp || story ? 0.32 : 0.24));
+  } else if (session.storyChapter && screen === "finished") {
+    preferredFocus = mountStoryResult(session, layout, changed, start);
   } else if (session.grandPrix && (screen === "finished" || screen === "gp-ready")) {
     preferredFocus = mountGrandPrix(session, layout, changed, start);
   } else if (screen === "finished" && mobile) {
@@ -406,6 +438,8 @@ function mountRaceHud(session: PcSession, layout: Layout, mobile: boolean, chang
   const { mapSize, mapBottom, speedUnit: unit, speedBottom } = raceHudLayout(layout);
   label("time", "root", "", 25, { position: "absolute", top: layout.top, left: "45%" });
   if (session.grandPrix) label("gp-race-round", "root", `${tr("Round", "站次")} ${session.grandPrix.roundIndex + 1} / ${session.grandPrix.rounds.length}`, 14, { position: "absolute", top: layout.top + 31, left: "45%" });
+  if (session.storyChapter) label("story-race-goal", "root", storyGoal(session.storyChapter), 14,
+    { position: "absolute", top: layout.top + 29, left: "45%", background: [0.03, 0.04, 0.07, 0.8], padding: 3, borderRadius: 4 });
   image("lap-flag", "root", "ui/lap_flag.png", { position: "absolute", top: layout.top, right: layout.right + 115, width: 42, height: 42 });
   label("lap", "root", "", 30, { position: "absolute", top: layout.top + 3, right: layout.right });
   label("status", "root", "", 48, { position: "absolute", top: "30%", left: "43%" });

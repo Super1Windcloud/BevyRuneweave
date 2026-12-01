@@ -40,6 +40,12 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   };
   if (id === "back" || id === "cancel" || id === "backbtn" || id === "back_to_device_list") {
     if (id === "back_to_device_list") m.show("options_input"); else session.back();
+  } else if (page === "story" && id.startsWith("challenge:")) {
+    session.selectStoryChapter(id.slice("challenge:".length));
+  } else if (page === "story" && id === "story-save") {
+    session.saveStoryProgress();
+  } else if (page === "story-challenge" && id === "story-start" && session.storyChapter) {
+    start(); return;
   } else if (id.startsWith("page") && /^page[1-7]$/.test(id)) m.show(`help${id.slice(4)}`);
   else if (optionTabs.includes(id)) m.show(optionPages[optionTabs.indexOf(id)]);
   else if (id === "tab_achievements") m.show("profile_achievements");
@@ -133,7 +139,6 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   else if (id === "options") session.open("options");
   else if (id === "help") session.open("help");
   else if (id === "exit") { session.screen = "main"; m.close(); }
-  else if (id.startsWith("challenge:")) { m.track = id.slice(10); popup("select_challenge", sourceText(m.selectedTrack.name)); }
   else if (id === "new" && page === "grand_prix_editor" || id === "rename" && page === "grand_prix_editor") {
     popup("general_text_field_dialog", sourceText(id === "new" ? "New Grand Prix" : "Rename"), "gp-name"); m.setText("textfield", m.draftName || sourceText("New Grand Prix"));
   } else if (id === "edit" && page === "grand_prix_editor" || id === "copy" && page === "grand_prix_editor") {

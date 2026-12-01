@@ -16,6 +16,7 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
   const contacts: { id: string; justPressed: boolean; x: number; y: number }[] = [];
   const styles = new Map<string, Record<string, number | string>>();
   const saved = new Map<string, string>();
+  const storageWriteFailures = new Set<string>();
   let packId = 0;
   const packRequests = new Map<number, { files: { path: string }[]; bytes: number }>();
   const context = createContext({
@@ -42,7 +43,12 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
     scene_render_ready_frame: sceneReadiness && (() => sceneReadiness.frame),
     scene_set_transform_3d: (id: string, ...values: number[]) => { transforms.set(id, values); return true; },
     scene_set_camera_3d: (...values: number[]) => { assert.ok(values.every(Number.isFinite)); cameras.push(values); return true; },
-    storage_read: (key: string) => saved.has(key) ? { state: "ok", value: saved.get(key) } : key === "pc-race-settings-v1" ? { state: "missing" } : { state: "ok", value: "120.4" }, storage_write: (key: string, value: string) => { saved.set(key, value); return { state: "ok" }; },
+    storage_read: (key: string) => saved.has(key) ? { state: "ok", value: saved.get(key) } : key === "pc-race-settings-v1" ? { state: "missing" } : { state: "ok", value: "120.4" },
+    storage_write: (key: string, value: string) => {
+      if (storageWriteFailures.has(key)) return { state: "error", error: "test storage write failed" };
+      saved.set(key, value);
+      return { state: "ok" };
+    },
     window_metrics: () => ({ width, height }),
     window_safe_area: () => ({ leftInset: geometry.leftInset, rightInset: geometry.rightInset, topInset: 0, bottomInset: 0 }),
     input_primary_pointer: () => ({ pressed: false, justPressed: false, x: 0, y: 0, viewportWidth: width * 800 / height, viewportHeight: 800 }),
@@ -74,5 +80,5 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
     assert.ok(images.has("map"));
     for (let i = 0; i < 190; i++) frame();
   }
-  return { callbacks, frame, press, click, start, settle, downloads, packRequests, contacts, styles, saved, models, texts, images, nodes, parents, transforms, cameras, environment, held, voices, resize: (w = 1000, h = height) => { width = w; height = h; } };
+  return { callbacks, frame, press, click, start, settle, downloads, packRequests, contacts, styles, saved, storageWriteFailures, models, texts, images, nodes, parents, transforms, cameras, environment, held, voices, resize: (w = 1000, h = height) => { width = w; height = h; } };
 }
