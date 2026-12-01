@@ -14,6 +14,7 @@ import type { Rect } from "./gui-layout.js";
 import { raceHudLayout } from "./hud-layout.js";
 import { homeMenuLayout } from "./home-layout.js";
 import { resources } from "./resources.js";
+import { courseModelPaths } from "./courses.js";
 
 export { tr } from "./localization.js";
 const labels = new Map<string, string>();
@@ -73,7 +74,7 @@ function homeButton(id: string, rect: Rect, action: () => void, spec: Record<str
   buttons.push({ id, action, base, focusColor, bounds: rect });
 }
 
-function mountMainMenu(session: PcSession, act: (action: () => void) => () => void, layout: Layout): void {
+function mountMainMenu(session: PcSession, act: (action: () => void) => () => void, layout: Layout, retryResources: () => void): void {
   const parent = "main-surface", bounds = homeMenuLayout(layout);
   node(parent, "root", { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", background: [0.035, 0.055, 0.08, 1] });
   const open = (page: string) => act(() => session.openMenu(page));
@@ -87,8 +88,16 @@ function mountMainMenu(session: PcSession, act: (action: () => void) => () => vo
   node("logo", parent, { ...absolute(bounds.logo), flexDirection: "column", justifyContent: "center", alignItems: "start" });
   label("logo:text", "logo", appTitle, Math.min(bounds.logo.width * 0.18, bounds.logo.height * 0.75), {}, gold);
   ui_set_font("logo:text", "fonts/SigmarOne.otf");
-  node("resource-status-row", parent, { ...absolute(bounds.status), padding: 5, justifyContent: "center", alignItems: "center", display: "none" });
+  const failure = resources.status(courseModelPaths(session.course)).error;
+  const retryWidth = failure && failure !== "runtime_update_required" ? clamp(bounds.status.width * 0.30, 44, 116) : 0;
+  const statusWidth = retryWidth ? bounds.status.width - retryWidth - 6 : bounds.status.width;
+  node("resource-status-row", parent, { ...absolute({ ...bounds.status, width: statusWidth }), padding: 5, justifyContent: "center", alignItems: "center", display: "none" });
   label("resource-status", "resource-status-row", "", layout.mobile ? 12 : 15, { maxWidth: "100%" }, homeMuted);
+  if (retryWidth) {
+    const rect = { ...bounds.status, x: bounds.status.x + statusWidth + 6, width: retryWidth };
+    homeButton("retry-home-resources", rect, retryResources, { padding: 4 }, [0.43, 0.25, 0.09, 1], [0.56, 0.35, 0.15, 1]);
+    label("retry-home-resources-label", "retry-home-resources", tr("Retry", "重试"), layout.mobile ? 13 : 17, {}, homeInk);
+  }
 
   const primary = (id: string, value: string, subtitle: string, r: Rect, action: () => void, icon?: string) => {
     const amber = id === "singleplayer", ink = amber ? [0.12, 0.09, 0.05, 1] : homeInk;
@@ -364,7 +373,8 @@ export function readLayout(mobile = false): Layout {
   const factor = size.height / Math.max(1, pointer.viewportHeight);
   return makeLayout(size.width, size.height, { left: safe.leftInset * factor, right: safe.rightInset * factor, top: safe.topInset * factor, bottom: safe.bottomInset * factor }, mobile);
 }
-export function mountHud(session: PcSession, layout: Layout, changed: () => void, start: () => void, viewScene: () => void, mobile = false, focusChanged: (id: string) => void = () => {}): void {
+export function mountHud(session: PcSession, layout: Layout, changed: () => void, start: () => void, viewScene: () => void, mobile = false,
+  focusChanged: (id: string) => void = () => {}, retryResources: () => void = () => {}): void {
   const screenKey = `${session.screen}:${session.menu.page}:${session.menu.dialog?.page ?? ""}`;
   const focusedId = previousScreen === screenKey ? buttons[focus]?.id : undefined;
   ui_clear(); labels.clear(); buttons.length = 0; focus = 0; dimensions = layout; touchState = "";
@@ -418,7 +428,7 @@ export function mountHud(session: PcSession, layout: Layout, changed: () => void
   if (racing) node("shade", "root", { position: "absolute", width: "100%", height: "100%", background: [0, 0.01, 0.02, 0.65] });
   if (screen !== "main" && mountSourceMenu(session, layout, host, changed, start)) { finish(); return; }
   if (screen === "main") {
-    mountMainMenu(session, act, layout);
+    mountMainMenu(session, act, layout, retryResources);
     preferredFocus = "singleplayer";
     if (session.menu.dialog) mountSourceMenu(session, layout, host, changed, start);
   } else if (screen === "paused") {

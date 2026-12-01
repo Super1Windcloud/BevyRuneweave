@@ -1,7 +1,7 @@
 import { resourceCatalog } from "./resource-catalog.js";
 import type { ResourceCatalog, ResourcePack } from "./resource-types.js";
 
-interface Entry { pack: ResourcePack; state: "queued" | "pending" | "ready" | "error"; priority: number; request: number; received: number; root: string; error: string; }
+interface Entry { pack: ResourcePack; state: "queued" | "pending" | "ready" | "error"; priority: number; request: number; received: number; root: string; error: string; retryNonce?: number; }
 /** Scheduling stays in TypeScript. Native workers own downloads, integrity checks and persistence. */
 export class ResourceDownloads {
   private entries = new Map<string, Entry>();
@@ -15,7 +15,7 @@ export class ResourceDownloads {
         entry = { pack, state: "queued", priority, request: 0, received: 0, root: "", error: "" }; this.entries.set(id, entry);
       }
       entry.priority = Math.max(priority, entry.priority);
-      if (retry && entry.state === "error") { entry.state = "queued"; entry.received = 0; entry.error = ""; }
+      if (retry && entry.state === "error") { entry.state = "queued"; entry.received = 0; entry.error = ""; entry.retryNonce = undefined; }
     }
     return paths.every((path) => this.ready(path));
   }
@@ -29,7 +29,11 @@ export class ResourceDownloads {
       else {
         changed = true;
         if (result.state === "ready") { entry.state = "ready"; entry.root = result.root; entry.received = entry.pack.bytes; }
-        else { entry.state = "error"; entry.error = result.state === "error" ? result.error : "unknown_request"; }
+        else if (result.state === "error" && result.error === "http" && entry.retryNonce === undefined &&
+          /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//i.test(entry.pack.url)) {
+          // A previously missing immutable asset can leave a cached 404 after it is published.
+          entry.retryNonce = Date.now(); entry.received = 0; entry.state = "queued";
+        } else { entry.state = "error"; entry.error = result.state === "error" ? result.error : "unknown_request"; }
       }
     }
     let available = 2 - [...this.entries.values()].filter((entry) => entry.state === "pending").length;
@@ -37,6 +41,7 @@ export class ResourceDownloads {
       if (available <= 0) break;
       if (typeof asset_pack_request !== "function" || typeof asset_pack_poll !== "function") { entry.state = "error"; entry.error = "runtime_update_required"; changed = true; continue; }
       const { id: _, ...descriptor } = entry.pack;
+      if (entry.retryNonce !== undefined) descriptor.url += `${descriptor.url.includes("?") ? "&" : "?"}retry=${entry.retryNonce}`;
       entry.request = asset_pack_request(JSON.stringify(descriptor));
       if (!entry.request) { entry.state = "error"; entry.error = "busy"; changed = true; continue; }
       entry.state = "pending"; available--;

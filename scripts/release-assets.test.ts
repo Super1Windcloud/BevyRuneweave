@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { gameCatalog, listReleaseAssets, releaseAssetLabel, startupAssetFiles, syncReleaseAssets, type ReleaseAsset, type ReleaseCandidate } from "./release-assets.js";
+import { gameCatalog, listReleaseAssets, releaseAssetLabel, startupAssetFiles, syncReleaseAssets, verifyReleasePacks, type ReleaseAsset, type ReleaseCandidate } from "./release-assets.js";
 
 function asset(id: number, name: string, label: string | null, state = "uploaded"): ReleaseAsset {
   return { id, name, label, state };
@@ -169,6 +169,23 @@ test("remote comparison includes every page of release assets", async () => {
 
 test("asset lookup failure aborts comparison", async () => {
   await assert.rejects(listReleaseAssets(42, async () => new Response(null, { status: 403 })), /lookup failed: 403/);
+});
+
+test("publishing checks the referenced content release for an uploaded pack with the matching size and digest", async () => {
+  const pack = { url: "https://github.com/Super1Windcloud/BevyRuneweave/releases/download/stk-content-v1/map.zip", bytes: 123, sha256: "a".repeat(64) };
+  let remote: ReleaseAsset[] = [];
+  const request = async (path: string) => path === "/releases/tags/stk-content-v1"
+    ? Response.json({ id: 42 }) : Response.json(remote);
+  await assert.rejects(verifyReleasePacks([pack], request), /1 missing or mismatched.*map\.zip/);
+  const content = { ...asset(1, "map.zip", null), size: 123, digest: `sha256:${pack.sha256}` };
+  remote = [{ ...content, size: 124 }];
+  await assert.rejects(verifyReleasePacks([pack], request), /mismatched/);
+  remote = [{ ...content, digest: `sha256:${"b".repeat(64)}` }];
+  await assert.rejects(verifyReleasePacks([pack], request), /mismatched/);
+  remote = [{ ...content, state: "starter" }];
+  await assert.rejects(verifyReleasePacks([pack], request), /mismatched/);
+  remote = [content];
+  await verifyReleasePacks([pack], request);
 });
 
 test("the real publisher skips identical bundles and replaces only changed or missing remote projects", { timeout: 120_000 }, (t) => {

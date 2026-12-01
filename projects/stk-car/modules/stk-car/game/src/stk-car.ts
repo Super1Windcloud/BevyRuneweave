@@ -70,7 +70,7 @@ function resourceStatus(): void {
   const status = resources.status(track ? courseModelPaths(track) : pendingLoad?.paths);
   session.resourceFailed = !!status.error;
   session.resourceText = status.error === "runtime_update_required" ? tr("Update the game runtime to download resources.", "请更新游戏运行时以下载资源。")
-    : status.error ? tr("Download failed. Please retry.", "资源下载失败，请重试。")
+    : status.error ? home ? tr("Track download failed.", "赛道下载失败。") : tr("Download failed. Please retry.", "资源下载失败，请重试。")
     : status.ready ? tr("Resources ready", "资源已就绪")
     : home && !status.total ? tr("Preparing track resources…", "正在准备赛道资源…")
     : `${tr("Downloading resources", "正在下载资源")} ${(status.received / 1048576).toFixed(1)} / ${(status.total / 1048576).toFixed(1)} MiB`;
@@ -138,10 +138,15 @@ function refreshUi(): void {
       const kart = trackData.karts.find((kart) => `gui:karts:choose-${kart.id}` === id);
       if (kart && session.settings.kartId !== kart.id) { session.settings.kartId = kart.id; refreshUi(); }
     }
-  });
-  if (session.screen === "track-info" || storyDetail) resourceStatus();
+  }, retryHomeResources);
+  if (session.screen === "track-info" || storyDetail || session.screen === "main") resourceStatus();
   viewport = JSON.stringify(layout); mountedScreen = session.screen;
   updatePerformance(lastMetrics, showPerformance && session.screen !== "main");
+}
+function retryHomeResources(): void {
+  resources.ensure(raceResources(session.course), 100, true);
+  resources.tick();
+  refreshUi();
 }
 function clearScene(): void {
   scene_clear(); worldReady = false; preparedTrack = undefined; preparedRace = undefined; previewId = ""; weather = undefined;

@@ -5,7 +5,8 @@ import { createRequire } from "node:module";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { build, transform } from "esbuild";
-import { gameCatalog, gameCatalogName, listReleaseAssets, releaseAssetLabel, startupAssetFiles, syncReleaseAssets, type ReleaseCandidate } from "./release-assets.js";
+import { gameCatalog, gameCatalogName, listReleaseAssets, releaseAssetLabel, startupAssetFiles, syncReleaseAssets, verifyReleasePacks, type ReleaseCandidate } from "./release-assets.js";
+import { resourceCatalog } from "../projects/stk-car/modules/stk-car/game/src/resource-catalog.js";
 
 const require = createRequire(import.meta.url);
 const luamin = require("luamin") as { minify(source: string): string };
@@ -305,6 +306,8 @@ async function main() {
     (language === "typescript" && project.language === "ts"),
   );
   if (!catalogOnly && selectedProjects.length === 0) throw new Error(`No projects match language: ${language}`);
+  if (upload && selectedProjects.some((project) => project.packageName === "stk-car"))
+    await verifyReleasePacks(resourceCatalog.packs, api);
   const candidates: ReleaseCandidate[] = [];
   for (const project of selectedProjects) {
     const bundled = await prepareScript(project);

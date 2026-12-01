@@ -35,6 +35,25 @@ test("failed packs stay unavailable until explicit retry and missing APIs fail w
   const game = load("zh-CN", "ios", undefined, ["asset_pack_request", "asset_pack_poll"]);
   assert.match(game.texts.get("resource-status")!, /更新游戏运行时/); assert.ok(game.nodes.has("singleplayer"));
 });
+test("an immutable GitHub pack retries a cached HTTP error once with the same integrity descriptor", () => {
+  const original = { ...catalog.packs[0], url: "https://github.com/owner/repo/releases/download/tag/a.zip" };
+  const requests: { url: string; sha256: string; bytes: number; files: unknown[] }[] = [];
+  globalThis.asset_pack_request = (json) => { requests.push(JSON.parse(json)); return requests.length; };
+  globalThis.asset_pack_poll = () => ({ state: "error", error: "http" });
+  const downloads = new ResourceDownloads({ ...catalog, packs: [original] });
+  downloads.ensure(["a.glb"]);
+  downloads.tick();
+  downloads.tick();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].url, original.url);
+  assert.match(requests[1].url.slice(original.url.length), /^\?retry=\d+$/);
+  assert.deepEqual({ ...requests[1], url: original.url }, requests[0]);
+  assert.equal(downloads.status().error, "");
+  downloads.tick();
+  downloads.tick();
+  assert.equal(requests.length, 2);
+  assert.equal(downloads.status().error, "http");
+});
 test("selecting a playable course prefetches its models and shows progress before starting on mobile and desktop", () => {
   const course = courseFor("lighthouse")!;
   for (const platform of ["android", "windows"]) {

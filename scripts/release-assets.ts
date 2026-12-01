@@ -7,6 +7,8 @@ export interface ReleaseAsset {
   name: string;
   label: string | null;
   state: string;
+  size?: number;
+  digest?: string | null;
 }
 
 export interface ReleaseCandidate {
@@ -83,6 +85,35 @@ export async function listReleaseAssets(
     const batch = await response.json() as ReleaseAsset[];
     assets.push(...batch);
     if (batch.length < 100) return assets;
+  }
+}
+
+/** The launcher ZIP can be published only after its immutable dependencies are in place. */
+export async function verifyReleasePacks(
+  packs: readonly { url: string; bytes: number; sha256: string }[],
+  request: (path: string) => Promise<Response>,
+): Promise<void> {
+  const releases = new Map<string, { name: string; bytes: number; sha256: string }[]>();
+  for (const { url, bytes, sha256 } of packs) {
+    const source = new URL(url);
+    const match = /^\/Super1Windcloud\/BevyRuneweave\/releases\/download\/([^/]+)\/([^/]+)$/i.exec(source.pathname);
+    if (source.origin !== "https://github.com" || source.search || source.hash || !match) throw new Error(`Invalid content release URL: ${url}`);
+    const tag = decodeURIComponent(match[1]), name = decodeURIComponent(match[2]);
+    const files = releases.get(tag) ?? [];
+    files.push({ name, bytes, sha256 });
+    releases.set(tag, files);
+  }
+  for (const [tag, packs] of releases) {
+    const response = await request(`/releases/tags/${encodeURIComponent(tag)}`);
+    if (!response.ok) throw new Error(`Content release ${tag} lookup failed: HTTP ${response.status}`);
+    const release = await response.json() as { id: number; draft?: boolean };
+    if (!Number.isSafeInteger(release.id) || release.draft) throw new Error(`Content release ${tag} is unavailable`);
+    const assets = new Map((await listReleaseAssets(release.id, request)).map((asset) => [asset.name, asset]));
+    const missing = packs.filter(({ name, bytes, sha256 }) => {
+      const asset = assets.get(name);
+      return asset?.state !== "uploaded" || asset.size !== bytes || (asset.digest ?? asset.label) !== `sha256:${sha256}`;
+    });
+    if (missing.length) throw new Error(`Publish and verify the ${missing.length} missing or mismatched content packs in ${tag} before publishing SuperCar. First missing pack: ${missing[0].name}`);
   }
 }
 

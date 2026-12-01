@@ -44,8 +44,16 @@ test("home status appears for pending or failed track assets and disappears when
   waiting.settle();
   assert.equal(waiting.styles.get("resource-status-row")?.display, "none");
 
-  const failed = load("en-US", "android", undefined, [], { hold: false, error: "offline", root: "" });
+  const unavailable = { hold: false, error: "offline", root: "cache://retry/" };
+  const failed = load("en-US", "android", undefined, [], unavailable);
   assert.equal(failed.styles.get("resource-status-row")?.display, "flex");
-  assert.match(failed.texts.get("resource-status") ?? "", /Download failed/);
+  assert.match(failed.texts.get("resource-status") ?? "", /download failed/);
   assert.ok(failed.nodes.has("story") && failed.nodes.has("singleplayer"));
+  const requested = failed.packRequests.size;
+  unavailable.error = "";
+  failed.click("retry-home-resources");
+  assert.ok(failed.packRequests.size > requested);
+  assert.equal(failed.styles.get("resource-status-row")?.display, "none");
+  assert.ok(!failed.nodes.has("retry-home-resources"));
+  assert.ok(!failed.models.has("track"));
 });

@@ -802,6 +802,7 @@
           entry.state = "queued";
           entry.received = 0;
           entry.error = "";
+          entry.retryNonce = void 0;
         }
       }
       return paths.every((path) => this.ready(path));
@@ -827,6 +828,10 @@
             entry.state = "ready";
             entry.root = result.root;
             entry.received = entry.pack.bytes;
+          } else if (result.state === "error" && result.error === "http" && entry.retryNonce === void 0 && /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//i.test(entry.pack.url)) {
+            entry.retryNonce = Date.now();
+            entry.received = 0;
+            entry.state = "queued";
           } else {
             entry.state = "error";
             entry.error = result.state === "error" ? result.error : "unknown_request";
@@ -843,6 +848,7 @@
           continue;
         }
         const { id: _, ...descriptor } = entry.pack;
+        if (entry.retryNonce !== void 0) descriptor.url += `${descriptor.url.includes("?") ? "&" : "?"}retry=${entry.retryNonce}`;
         entry.request = asset_pack_request(JSON.stringify(descriptor));
         if (!entry.request) {
           entry.state = "error";
@@ -2365,7 +2371,7 @@
     node(id, "main-surface", { ...absolute(rect), alignItems: "center", justifyContent: "center", borderRadius: 10, background: base, ...spec }, "button");
     buttons.push({ id, action, base, focusColor, bounds: rect });
   }
-  function mountMainMenu(session2, act, layout2) {
+  function mountMainMenu(session2, act, layout2, retryResources) {
     const parent = "main-surface", bounds2 = homeMenuLayout(layout2);
     node(parent, "root", { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", background: [0.035, 0.055, 0.08, 1] });
     const open = (page) => act(() => session2.openMenu(page));
@@ -2379,8 +2385,16 @@
     node("logo", parent, { ...absolute(bounds2.logo), flexDirection: "column", justifyContent: "center", alignItems: "start" });
     label("logo:text", "logo", appTitle, Math.min(bounds2.logo.width * 0.18, bounds2.logo.height * 0.75), {}, gold);
     ui_set_font("logo:text", "fonts/SigmarOne.otf");
-    node("resource-status-row", parent, { ...absolute(bounds2.status), padding: 5, justifyContent: "center", alignItems: "center", display: "none" });
+    const failure = resources.status(courseModelPaths(session2.course)).error;
+    const retryWidth = failure && failure !== "runtime_update_required" ? clamp(bounds2.status.width * 0.3, 44, 116) : 0;
+    const statusWidth = retryWidth ? bounds2.status.width - retryWidth - 6 : bounds2.status.width;
+    node("resource-status-row", parent, { ...absolute({ ...bounds2.status, width: statusWidth }), padding: 5, justifyContent: "center", alignItems: "center", display: "none" });
     label("resource-status", "resource-status-row", "", layout2.mobile ? 12 : 15, { maxWidth: "100%" }, homeMuted);
+    if (retryWidth) {
+      const rect = { ...bounds2.status, x: bounds2.status.x + statusWidth + 6, width: retryWidth };
+      homeButton("retry-home-resources", rect, retryResources, { padding: 4 }, [0.43, 0.25, 0.09, 1], [0.56, 0.35, 0.15, 1]);
+      label("retry-home-resources-label", "retry-home-resources", tr("Retry", "\u91CD\u8BD5"), layout2.mobile ? 13 : 17, {}, homeInk);
+    }
     const primary = (id, value, subtitle, r, action, icon) => {
       const amber = id === "singleplayer", ink2 = amber ? [0.12, 0.09, 0.05, 1] : homeInk;
       const size = clamp(r.height * 0.43, 28, 70), padding = clamp(r.width * 0.06, 8, 22);
@@ -2752,6 +2766,7 @@
     return makeLayout(size.width, size.height, { left: safe.leftInset * factor, right: safe.rightInset * factor, top: safe.topInset * factor, bottom: safe.bottomInset * factor }, mobile2);
   }
   function mountHud(session2, layout2, changed, start, viewScene2, mobile2 = false, focusChanged = () => {
+  }, retryResources = () => {
   }) {
     const screenKey = `${session2.screen}:${session2.menu.page}:${session2.menu.dialog?.page ?? ""}`;
     const focusedId = previousScreen === screenKey ? buttons[focus]?.id : void 0;
@@ -2834,7 +2849,7 @@
       return;
     }
     if (screen === "main") {
-      mountMainMenu(session2, act, layout2);
+      mountMainMenu(session2, act, layout2, retryResources);
       preferredFocus = "singleplayer";
       if (session2.menu.dialog) mountSourceMenu(session2, layout2, host, changed, start);
     } else if (screen === "paused") {
@@ -3829,7 +3844,7 @@
     const track = scene ?? (readyRound || home ? session.course : void 0);
     const status = resources.status(track ? courseModelPaths(track) : pendingLoad?.paths);
     session.resourceFailed = !!status.error;
-    session.resourceText = status.error === "runtime_update_required" ? tr("Update the game runtime to download resources.", "\u8BF7\u66F4\u65B0\u6E38\u620F\u8FD0\u884C\u65F6\u4EE5\u4E0B\u8F7D\u8D44\u6E90\u3002") : status.error ? tr("Download failed. Please retry.", "\u8D44\u6E90\u4E0B\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002") : status.ready ? tr("Resources ready", "\u8D44\u6E90\u5DF2\u5C31\u7EEA") : home && !status.total ? tr("Preparing track resources\u2026", "\u6B63\u5728\u51C6\u5907\u8D5B\u9053\u8D44\u6E90\u2026") : `${tr("Downloading resources", "\u6B63\u5728\u4E0B\u8F7D\u8D44\u6E90")} ${(status.received / 1048576).toFixed(1)} / ${(status.total / 1048576).toFixed(1)} MiB`;
+    session.resourceText = status.error === "runtime_update_required" ? tr("Update the game runtime to download resources.", "\u8BF7\u66F4\u65B0\u6E38\u620F\u8FD0\u884C\u65F6\u4EE5\u4E0B\u8F7D\u8D44\u6E90\u3002") : status.error ? home ? tr("Track download failed.", "\u8D5B\u9053\u4E0B\u8F7D\u5931\u8D25\u3002") : tr("Download failed. Please retry.", "\u8D44\u6E90\u4E0B\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002") : status.ready ? tr("Resources ready", "\u8D44\u6E90\u5DF2\u5C31\u7EEA") : home && !status.total ? tr("Preparing track resources\u2026", "\u6B63\u5728\u51C6\u5907\u8D5B\u9053\u8D44\u6E90\u2026") : `${tr("Downloading resources", "\u6B63\u5728\u4E0B\u8F7D\u8D44\u6E90")} ${(status.received / 1048576).toFixed(1)} / ${(status.total / 1048576).toFixed(1)} MiB`;
     const homeState = status.error ? "error" : status.ready ? "" : "loading";
     if (home || session.screen === "downloading" || readyRound || scene)
       updateResourceStatus(session.resourceText, home ? homeState : "");
@@ -3909,11 +3924,16 @@
           refreshUi();
         }
       }
-    });
-    if (session.screen === "track-info" || storyDetail) resourceStatus();
+    }, retryHomeResources);
+    if (session.screen === "track-info" || storyDetail || session.screen === "main") resourceStatus();
     viewport = JSON.stringify(layout);
     mountedScreen = session.screen;
     updatePerformance(lastMetrics, showPerformance && session.screen !== "main");
+  }
+  function retryHomeResources() {
+    resources.ensure(raceResources(session.course), 100, true);
+    resources.tick();
+    refreshUi();
   }
   function clearScene() {
     scene_clear();
