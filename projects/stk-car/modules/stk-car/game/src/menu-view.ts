@@ -528,8 +528,13 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       image: item.image, normal: "", background: item.selected ? mobileSelection : mobileCard, textColor: mobileText,
     });
     if (page === "touch_controls") {
-      button(menuWidgetId(page, "steering-assist"), rect(18, 60, Math.min(360, r.width - 36), 44), session.settings.steeringAssist ? tr("Steering assist: On", "辅助转向：开启") : tr("Steering assist: Off", "辅助转向：关闭"), action("steering-assist"), { selected: session.settings.steeringAssist });
-      const rules = [tr("Automatic acceleration. Hold an arrow to steer, or slide between arrows.", "自动加速；按住左右键转向，可在两键间滑动。"), tr("Hold Drift while turning; press it on a straight to brake without reversing.", "转弯时按住漂移；直线时按下刹车，停车后不会倒车。"), tr("Release a charged drift for a boost. Hold Nitro to accelerate further.", "松开已蓄力的漂移可加速；按住氮气持续加速。"), tr("Tap Fire or Rescue once; hold Rear. Manual steering overrides assist.", "点击道具或救援触发一次，按住回看；手动转向优先于辅助。"), tr("Pause stops the race. Release your fingers before resuming.", "暂停会停止比赛，恢复前请先松开手指。")];
+      const controlsWidth = Math.min(340, (r.width - 44) / 2);
+      button(menuWidgetId(page, "steering-assist"), rect(18, 60, controlsWidth, 44), session.settings.steeringAssist ? tr("Steering assist: On", "辅助转向：开启") : tr("Steering assist: Off", "辅助转向：关闭"), action("steering-assist"), { selected: session.settings.steeringAssist });
+      const x = 26 + controlsWidth;
+      button(menuWidgetId(page, "sensitivity-down"), rect(x, 60, 44, 44), "−", action("sensitivity-down"));
+      text("touch-steering-sensitivity", tr(`Sensitivity ${session.settings.steeringSensitivity}%`, `转向灵敏度 ${session.settings.steeringSensitivity}%`), rect(x + 48, 60, controlsWidth - 96, 44), 16, mobileText);
+      button(menuWidgetId(page, "sensitivity-up"), rect(x + controlsWidth - 44, 60, 44, 44), "+", action("sensitivity-up"));
+      const rules = [tr("Automatic acceleration. Hold either arrow to steer.", "自动加速，按住左键或右键转向。"), tr("Hold Brake to slow down. Tap Brake while turning to start a drift.", "按住刹车减速，转向时点按刹车进入漂移。"), tr("A drift lasts while steering. Tap Nitro to boost until empty or braking.", "保持转向可持续漂移。点按氮气持续加速，刹车或耗尽时停止。"), tr("Tap Fire or Rescue once. Hold Rear to look back.", "点按道具或救援触发一次，按住回看查看后方。")];
       rules.forEach((rule, index) => { text(`touch-control-rule-${index}`, rule, rect(18, 112 + index * (r.height - 120) / rules.length, r.width - 36, (r.height - 120) / rules.length), 17, mobileText, "left"); });
     } else if (page === "karts") {
       const height = Math.min(112, r.height * 0.33), width = Math.min(150, r.width / 5);

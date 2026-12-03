@@ -660,6 +660,7 @@
           speed: 0,
           sideSpeed: 0,
           nitro: 0,
+          nitroActive: false,
           boost: 0,
           driftCharge: 0,
           steering: 0,
@@ -798,6 +799,7 @@
         speed: 0,
         sideSpeed: 0,
         offRoad: 0,
+        nitroActive: false,
         boost: 0,
         driftCharge: 0,
         zipperTime: 0,
@@ -876,6 +878,7 @@
       for (let i = 0; i < this.racers.length; i++) {
         const racer = this.racers[i];
         const finished = racer.finishedAt !== null;
+        racer.nitroActive = false;
         if (racer.rescueAnimation) {
           this.advanceRescue(racer, dt);
           continue;
@@ -957,7 +960,10 @@
         const centering = racer.steering !== 0 && Math.sign(steering) !== Math.sign(racer.steering);
         const turnTime = centering ? 0.1 : Math.abs(racer.steering) <= 0.5 ? 0.17 : 0.28;
         racer.steering += clamp(steering - racer.steering, -dt / turnTime, dt / turnTime);
-      } else racer.steering += (steering - racer.steering) * (1 - Math.exp(-dt * 12));
+      } else {
+        const response = 6 + 0.12 * (controls.steeringSensitivity ?? 50);
+        racer.steering += (steering - racer.steering) * (1 - Math.exp(-dt * response));
+      }
     }
     drive(racer, dt, controls) {
       if (this.powerups && controls.useItem && racer.powerup) {
@@ -991,6 +997,7 @@
         racer.driftCharge = 0;
       }
       const nitro = controls.nitro && racer.nitro > 0 && racer.speed > 3 && controls.throttle > 0;
+      racer.nitroActive = nitro;
       const light = racer.kartId === "wilber", heavy = racer.kartId === "pidgin";
       if (nitro) burnNitro(racer, dt);
       const boosting = nitro || racer.boost > 0, zipper = Math.min(1, racer.zipperTime);
@@ -1111,23 +1118,22 @@
     };
   }
   var TouchControls = class {
-    braking = false;
     drifting = false;
+    boosting = false;
     active = /* @__PURE__ */ new Set();
     blocked = /* @__PURE__ */ new Set();
     capture = /* @__PURE__ */ new Map();
     rearm = false;
     reset() {
-      this.braking = false;
       this.drifting = false;
+      this.boosting = false;
       this.active.clear();
       this.capture.clear();
       this.rearm = true;
     }
-    apply(input, contacts, layout2, driving = true, assist) {
+    apply(input, contacts, layout2, driving = true, assist, options2 = {}) {
+      const brakeWasHeld = this.active.has("drift");
       this.active.clear();
-      this.braking = false;
-      this.drifting = false;
       input.allowReverse = false;
       contacts = contacts.filter((contact) => Number.isFinite(contact.x) && Number.isFinite(contact.y));
       if (this.rearm) {
@@ -1138,11 +1144,14 @@
       if (this.blocked.size) {
         Object.assign(input, emptyControls());
         input.lookBack = false;
+        this.drifting = false;
+        this.boosting = false;
         return;
       }
       for (const id of this.capture.keys()) if (!contacts.some((contact) => contact.id === id)) this.capture.delete(id);
       const rects = touchControlRects(layout2);
       const contains = (r, c) => c.x >= r.x && c.x <= r.x + r.width && c.y >= r.y && c.y <= r.y + r.height;
+      let brakePressed = false, nitroPressed = false;
       for (const contact of contacts) {
         if (contact.justPressed) {
           for (const action2 of Object.keys(rects)) if (contains(rects[action2], contact)) {
@@ -1157,20 +1166,29 @@
         }
         if (!action || !contains(rects[action], contact)) continue;
         this.active.add(action);
-        if (action === "boost") input.nitro = true;
+        if (action === "boost" && contact.justPressed) nitroPressed = true;
+        if (action === "drift" && contact.justPressed) brakePressed = true;
         if (action === "look-back") input.lookBack = true;
         if (action === "item" && contact.justPressed) input.useItem = true;
         if (action === "rescue" && contact.justPressed) input.rescue = true;
       }
       const manualTouch = this.active.has("left") || this.active.has("right");
-      if (manualTouch) input.steer = Number(this.active.has("right")) - Number(this.active.has("left"));
-      if (this.active.has("drift")) {
-        if (Math.abs(input.steer) > 0.12) input.drift = true;
-        else input.brake = true;
+      if (manualTouch) {
+        input.steer = Number(this.active.has("right")) - Number(this.active.has("left"));
+        input.steeringSensitivity = options2.sensitivity;
       }
+      const pedalHeld = this.active.has("drift"), turning = input.steer !== 0;
+      if (!driving || !turning || input.brake) this.drifting = false;
+      else if (brakePressed && !brakeWasHeld) this.drifting = !this.drifting;
+      if (pedalHeld && !this.drifting) input.brake = true;
+      if (!driving || options2.nitroAvailable === false || pedalHeld || input.brake) this.boosting = false;
+      else if (nitroPressed) {
+        this.boosting = true;
+        this.drifting = false;
+      }
+      input.nitro ||= this.boosting;
+      input.drift ||= this.drifting;
       input.throttle = driving && !input.brake ? 1 : 0;
-      this.braking = input.brake;
-      this.drifting = input.drift;
       if (assist && driving && !manualTouch && !input.steer) {
         input.steer = assist.steer;
         if (!input.brake && !input.nitro && !input.useItem) {
@@ -1220,7 +1238,7 @@
     });
     const active = driving.race.phase === "racing";
     const assist = active && driving.steeringAssist ? steeringAssist(driving.race) : void 0;
-    touch2.apply(input, contacts, layout2, active, assist);
+    touch2.apply(input, contacts, layout2, active, assist, { nitroAvailable: driving.race.player.nitro > 0, sensitivity: driving.steeringSensitivity });
     return input;
   }
 
@@ -1640,7 +1658,7 @@
       if (this.clock >= 0.1 || inRace !== this.engine || pauseChanged) {
         this.clock = 0;
         loop("engine", inRace, "engine_small", 0.3, clamp(0.65 + Math.abs(player.speed) / 30, 0.65, 2));
-        loop("nitro", inRace && (player.boost > 0 || player.zipperTime > 0), "nitro", 0.45, 1);
+        loop("nitro", inRace && (player.boost > 0 || player.zipperTime > 0 || !race.options.desktopStart && player.nitroActive), "nitro", 0.45, 1);
         loop("skid", inRace && player.driftCharge > 0.2, "skid", 0.3, 1);
       }
       this.stateClock += dt;
@@ -2985,7 +3003,7 @@
     if (typeof window_set_display === "function") return window_set_display(width, height, fullscreen);
     return !fullscreen && typeof window_set_size === "function" && window_set_size(width, height);
   }
-  var defaultSettings = () => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings(), camera: defaultCameraSettings(), minimap: "bottom-left", renderScale: 100 });
+  var defaultSettings = () => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, steeringSensitivity: 50, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings(), camera: defaultCameraSettings(), minimap: "bottom-left", renderScale: 100 });
   function parseSettings(value) {
     const defaults2 = defaultSettings();
     try {
@@ -3017,6 +3035,7 @@
       const direction = grandPrixDirections.find((choice) => choice === data.grandPrixDirection);
       if (direction) defaults2.grandPrixDirection = direction;
       if (typeof data.steeringAssist === "boolean") defaults2.steeringAssist = data.steeringAssist;
+      if (typeof data.steeringSensitivity === "number" && Number.isFinite(data.steeringSensitivity)) defaults2.steeringSensitivity = clamp(Math.round(data.steeringSensitivity), 0, 100);
       for (const key of ["musicVolume", "sfxVolume"]) if (typeof data[key] === "number" && Number.isFinite(data[key])) defaults2[key] = clamp(data[key], 0, 1);
       if (["system", "zh-CN", "en-US"].includes(data.language)) defaults2.language = data.language;
     } catch {
@@ -3633,7 +3652,9 @@
     } else if (id === "device:keyboard") m.show("options_device");
     else if (id === "device:touch") go("touch_controls");
     else if (page === "touch_controls" && id === "steering-assist") session2.settings.steeringAssist = !session2.settings.steeringAssist;
-    else if (id === "add_device" || id.startsWith("binding:")) popup("press_a_key_dialog", sourceText("Press fully and release..."), id);
+    else if (mobile2 && page === "touch_controls" && (id === "sensitivity-down" || id === "sensitivity-up")) {
+      session2.settings.steeringSensitivity = Math.max(0, Math.min(100, session2.settings.steeringSensitivity + (id === "sensitivity-up" ? 10 : -10)));
+    } else if (id === "add_device" || id.startsWith("binding:")) popup("press_a_key_dialog", sourceText("Press fully and release..."), id);
     else if (id === "startTutorial") {
       go("help1", "help");
       m.status = tr("Tutorial interface preview. Driving instructions are shown below.", "\u6559\u7A0B\u754C\u9762\u9884\u89C8\uFF0C\u9A7E\u9A76\u8BF4\u660E\u89C1\u4E0B\u65B9\u3002");
@@ -4441,8 +4462,13 @@
         textColor: mobileText
       });
       if (page === "touch_controls") {
-        button2(menuWidgetId(page, "steering-assist"), rect(18, 60, Math.min(360, r.width - 36), 44), session2.settings.steeringAssist ? tr("Steering assist: On", "\u8F85\u52A9\u8F6C\u5411\uFF1A\u5F00\u542F") : tr("Steering assist: Off", "\u8F85\u52A9\u8F6C\u5411\uFF1A\u5173\u95ED"), action("steering-assist"), { selected: session2.settings.steeringAssist });
-        const rules = [tr("Automatic acceleration. Hold an arrow to steer, or slide between arrows.", "\u81EA\u52A8\u52A0\u901F\uFF1B\u6309\u4F4F\u5DE6\u53F3\u952E\u8F6C\u5411\uFF0C\u53EF\u5728\u4E24\u952E\u95F4\u6ED1\u52A8\u3002"), tr("Hold Drift while turning; press it on a straight to brake without reversing.", "\u8F6C\u5F2F\u65F6\u6309\u4F4F\u6F02\u79FB\uFF1B\u76F4\u7EBF\u65F6\u6309\u4E0B\u5239\u8F66\uFF0C\u505C\u8F66\u540E\u4E0D\u4F1A\u5012\u8F66\u3002"), tr("Release a charged drift for a boost. Hold Nitro to accelerate further.", "\u677E\u5F00\u5DF2\u84C4\u529B\u7684\u6F02\u79FB\u53EF\u52A0\u901F\uFF1B\u6309\u4F4F\u6C2E\u6C14\u6301\u7EED\u52A0\u901F\u3002"), tr("Tap Fire or Rescue once; hold Rear. Manual steering overrides assist.", "\u70B9\u51FB\u9053\u5177\u6216\u6551\u63F4\u89E6\u53D1\u4E00\u6B21\uFF0C\u6309\u4F4F\u56DE\u770B\uFF1B\u624B\u52A8\u8F6C\u5411\u4F18\u5148\u4E8E\u8F85\u52A9\u3002"), tr("Pause stops the race. Release your fingers before resuming.", "\u6682\u505C\u4F1A\u505C\u6B62\u6BD4\u8D5B\uFF0C\u6062\u590D\u524D\u8BF7\u5148\u677E\u5F00\u624B\u6307\u3002")];
+        const controlsWidth = Math.min(340, (r.width - 44) / 2);
+        button2(menuWidgetId(page, "steering-assist"), rect(18, 60, controlsWidth, 44), session2.settings.steeringAssist ? tr("Steering assist: On", "\u8F85\u52A9\u8F6C\u5411\uFF1A\u5F00\u542F") : tr("Steering assist: Off", "\u8F85\u52A9\u8F6C\u5411\uFF1A\u5173\u95ED"), action("steering-assist"), { selected: session2.settings.steeringAssist });
+        const x = 26 + controlsWidth;
+        button2(menuWidgetId(page, "sensitivity-down"), rect(x, 60, 44, 44), "\u2212", action("sensitivity-down"));
+        text("touch-steering-sensitivity", tr(`Sensitivity ${session2.settings.steeringSensitivity}%`, `\u8F6C\u5411\u7075\u654F\u5EA6 ${session2.settings.steeringSensitivity}%`), rect(x + 48, 60, controlsWidth - 96, 44), 16, mobileText);
+        button2(menuWidgetId(page, "sensitivity-up"), rect(x + controlsWidth - 44, 60, 44, 44), "+", action("sensitivity-up"));
+        const rules = [tr("Automatic acceleration. Hold either arrow to steer.", "\u81EA\u52A8\u52A0\u901F\uFF0C\u6309\u4F4F\u5DE6\u952E\u6216\u53F3\u952E\u8F6C\u5411\u3002"), tr("Hold Brake to slow down. Tap Brake while turning to start a drift.", "\u6309\u4F4F\u5239\u8F66\u51CF\u901F\uFF0C\u8F6C\u5411\u65F6\u70B9\u6309\u5239\u8F66\u8FDB\u5165\u6F02\u79FB\u3002"), tr("A drift lasts while steering. Tap Nitro to boost until empty or braking.", "\u4FDD\u6301\u8F6C\u5411\u53EF\u6301\u7EED\u6F02\u79FB\u3002\u70B9\u6309\u6C2E\u6C14\u6301\u7EED\u52A0\u901F\uFF0C\u5239\u8F66\u6216\u8017\u5C3D\u65F6\u505C\u6B62\u3002"), tr("Tap Fire or Rescue once. Hold Rear to look back.", "\u70B9\u6309\u9053\u5177\u6216\u6551\u63F4\u89E6\u53D1\u4E00\u6B21\uFF0C\u6309\u4F4F\u56DE\u770B\u67E5\u770B\u540E\u65B9\u3002")];
         rules.forEach((rule, index) => {
           text(`touch-control-rule-${index}`, rule, rect(18, 112 + index * (r.height - 120) / rules.length, r.width - 36, (r.height - 120) / rules.length), 17, mobileText, "left");
         });
@@ -5484,12 +5510,12 @@
     node("nitro-fill", "nitro-bar", { position: "absolute", bottom: 0, width: "100%", height: "0%", background: [0.2, 0.75, 1, 1], borderRadius: 6 });
     if (mobile2 && session2.screen === "race") {
       const rects = touchControlRects(layout2);
-      for (const [id, name] of [["left", "\u2190"], ["right", "\u2192"], ["boost", tr("Nitro", "\u6C2E\u6C14")], ["drift", tr("Drift / Brake", "\u6F02\u79FB/\u5239\u8F66")], ["item", tr("Fire", "\u9053\u5177")], ["rescue", tr("Rescue", "\u6551\u63F4")], ["look-back", tr("Rear", "\u56DE\u770B")]]) {
+      for (const [id, name] of [["left", "\u2190"], ["right", "\u2192"], ["boost", tr("Nitro", "\u6C2E\u6C14")], ["drift", tr("Brake", "\u5239\u8F66")], ["item", tr("Fire", "\u9053\u5177")], ["rescue", tr("Rescue", "\u6551\u63F4")], ["look-back", tr("Rear", "\u56DE\u770B")]]) {
         const r = rects[id];
         const steering = id === "left" || id === "right", secondary = id === "rescue" || id === "look-back";
         node(id, "root", { position: "absolute", left: r.x, top: r.y, width: r.width, height: r.height, borderRadius: steering ? 14 : r.width / 2, background: touchBackground(id), alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 2 });
         if (id === "boost") image("touch-nitro-icon", id, "ui/nitro.png", { width: r.width * 0.26, height: r.height * 0.35 });
-        label(`${id}-label`, id, name, steering ? 34 : secondary ? 11 : id === "drift" ? 12 : 15, { maxWidth: "95%" });
+        label(`${id}-label`, id, name, steering ? 34 : secondary ? 11 : 15, { maxWidth: "95%" });
       }
       node("drift-charge", "drift", { position: "absolute", left: "15%", bottom: 8, width: "70%", height: 4, background: [0.1, 0.08, 0.04, 0.8], borderRadius: 2 });
       node("drift-charge-fill", "drift-charge", { width: "0%", height: "100%", background: [1, 0.68, 0.15, 1], borderRadius: 2 });
@@ -5502,11 +5528,14 @@
     }
   }
   function updateTouchControls(touch2, layout2) {
-    const state = `${touch2.braking}:${touch2.drifting}:${[...touch2.active].sort().join(",")}`;
+    const state = `${touch2.drifting}:${touch2.boosting}:${[...touch2.active].sort().join(",")}`;
     if (state === touchState) return;
     touchState = state;
-    for (const id of Object.keys(touchControlRects(layout2))) style(id, { background: touchBackground(id, touch2.active.has(id)) });
-    setLabel("drift-label", touch2.braking ? tr("Brake", "\u5239\u8F66") : touch2.drifting ? tr("Drift", "\u6F02\u79FB") : tr("Drift / Brake", "\u6F02\u79FB/\u5239\u8F66"), touch2.braking || touch2.drifting ? 15 : 12);
+    for (const id of Object.keys(touchControlRects(layout2))) {
+      const active = touch2.active.has(id) || id === "drift" && touch2.drifting || id === "boost" && touch2.boosting;
+      style(id, { background: touchBackground(id, active) });
+    }
+    setLabel("drift-label", touch2.drifting ? tr("Drift", "\u6F02\u79FB") : tr("Brake", "\u5239\u8F66"), 15);
   }
   function updateHud(session2) {
     const race = session2.race, player = race.player;
@@ -6231,7 +6260,7 @@
   };
   function updateGame(frameDt) {
     if (!Number.isFinite(frameDt) || frameDt < 0) return;
-    const { wasd, keyboard: bindings, steeringAssist: steeringAssist2 } = session.settings;
+    const { wasd, keyboard: bindings, steeringAssist: steeringAssist2, steeringSensitivity } = session.settings;
     if (input_key_just_pressed("F3") && (mobile || session.menu.dialog?.page !== "press_a_key_dialog" && !Object.values(bindings).includes("F3"))) {
       showPerformance = !showPerformance;
       updatePerformance(lastMetrics, showPerformance && session.screen !== "main");
@@ -6280,7 +6309,7 @@
     }
     if (!mobile && previousScreen2 !== "race") return;
     const race = session.race, startSignal = race.startSignal, falseStart = race.player.falseStart, phase = race.phase;
-    const controls = mobile ? readTouchControls(touch, layout, wasd, { race, steeringAssist: steeringAssist2 }) : keyboard.read(bindings, wasd, input_key_pressed, input_key_just_pressed);
+    const controls = mobile ? readTouchControls(touch, layout, wasd, { race, steeringAssist: steeringAssist2, steeringSensitivity }) : keyboard.read(bindings, wasd, input_key_pressed, input_key_just_pressed);
     lookBack = race.phase !== "finishing" && (controls.lookBack ?? false);
     if (mobile) updateTouchControls(touch, layout);
     if (race.phase === "racing") {

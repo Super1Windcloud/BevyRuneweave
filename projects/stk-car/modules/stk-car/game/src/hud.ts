@@ -556,12 +556,12 @@ function mountRaceHud(session: PcSession, layout: Layout, mobile: boolean, chang
   node("nitro-fill", "nitro-bar", { position: "absolute", bottom: 0, width: "100%", height: "0%", background: [0.2, 0.75, 1, 1], borderRadius: 6 });
   if (mobile && session.screen === "race") {
     const rects = touchControlRects(layout);
-    for (const [id, name] of [["left", "←"], ["right", "→"], ["boost", tr("Nitro", "氮气")], ["drift", tr("Drift / Brake", "漂移/刹车")], ["item", tr("Fire", "道具")], ["rescue", tr("Rescue", "救援")], ["look-back", tr("Rear", "回看")]] as const) {
+    for (const [id, name] of [["left", "←"], ["right", "→"], ["boost", tr("Nitro", "氮气")], ["drift", tr("Brake", "刹车")], ["item", tr("Fire", "道具")], ["rescue", tr("Rescue", "救援")], ["look-back", tr("Rear", "回看")]] as const) {
       const r = rects[id];
       const steering = id === "left" || id === "right", secondary = id === "rescue" || id === "look-back";
       node(id, "root", { position: "absolute", left: r.x, top: r.y, width: r.width, height: r.height, borderRadius: steering ? 14 : r.width / 2, background: touchBackground(id), alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 2 });
       if (id === "boost") image("touch-nitro-icon", id, "ui/nitro.png", { width: r.width * 0.26, height: r.height * 0.35 });
-      label(`${id}-label`, id, name, steering ? 34 : secondary ? 11 : id === "drift" ? 12 : 15, { maxWidth: "95%" });
+      label(`${id}-label`, id, name, steering ? 34 : secondary ? 11 : 15, { maxWidth: "95%" });
     }
     node("drift-charge", "drift", { position: "absolute", left: "15%", bottom: 8, width: "70%", height: 4, background: [0.1, 0.08, 0.04, 0.8], borderRadius: 2 });
     node("drift-charge-fill", "drift-charge", { width: "0%", height: "100%", background: [1, 0.68, 0.15, 1], borderRadius: 2 });
@@ -571,11 +571,14 @@ function mountRaceHud(session: PcSession, layout: Layout, mobile: boolean, chang
   }
 }
 export function updateTouchControls(touch: TouchControls, layout: Layout): void {
-  const state = `${touch.braking}:${touch.drifting}:${[...touch.active].sort().join(",")}`;
+  const state = `${touch.drifting}:${touch.boosting}:${[...touch.active].sort().join(",")}`;
   if (state === touchState) return;
   touchState = state;
-  for (const id of Object.keys(touchControlRects(layout)) as TouchAction[]) style(id, { background: touchBackground(id, touch.active.has(id)) });
-  setLabel("drift-label", touch.braking ? tr("Brake", "刹车") : touch.drifting ? tr("Drift", "漂移") : tr("Drift / Brake", "漂移/刹车"), touch.braking || touch.drifting ? 15 : 12);
+  for (const id of Object.keys(touchControlRects(layout)) as TouchAction[]) {
+    const active = touch.active.has(id) || id === "drift" && touch.drifting || id === "boost" && touch.boosting;
+    style(id, { background: touchBackground(id, active) });
+  }
+  setLabel("drift-label", touch.drifting ? tr("Drift", "漂移") : tr("Brake", "刹车"), 15);
 }
 export function updateHud(session: PcSession): void {
   const race = session.race, player = race.player;

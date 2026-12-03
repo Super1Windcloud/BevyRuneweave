@@ -126,7 +126,7 @@ test("simulation gives the same result at 30 and 120 render frames per second", 
   assert.ok(Math.abs(a.player.progress - b.player.progress) < 0.3);
   assert.ok(Math.abs(a.elapsed - b.elapsed) < 0.01);
 });
-test("touch steering slides between arrows while another finger holds nitro; release clears steering", () => {
+test("touch steering slides between arrows while a released nitro tap keeps boosting", () => {
   const layout = makeLayout(1000, 600, { left: 0, right: 0, top: 0, bottom: 0 }, true), rects = touchControlRects(layout);
   const contact = (id: string, r: typeof rects.left, justPressed = true) => ({ id, justPressed, x: r.x + r.width / 2, y: r.y + r.height / 2 });
   const touch = new TouchControls();
@@ -136,7 +136,7 @@ test("touch steering slides between arrows while another finger holds nitro; rel
   assert.equal(input.throttle, 1);
   assert.equal(input.nitro, true);
   const switched = emptyControls(); touch.apply(switched, [contact("a", rects.right, false)], layout);
-  assert.equal(switched.steer, 1); assert.equal(switched.nitro, false);
+  assert.equal(switched.steer, 1); assert.equal(switched.nitro, true);
   const released = emptyControls();
   touch.apply(released, [], layout);
   assert.equal(released.steer, 0);

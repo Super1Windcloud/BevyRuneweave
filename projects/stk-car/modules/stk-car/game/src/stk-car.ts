@@ -439,7 +439,7 @@ callbacks.on_script_reloaded = load;
 callbacks.on_suspend = () => { if (session.screen === "race") { session.screen = "paused"; refreshUi(); } };
 function updateGame(frameDt: number): void {
   if (!Number.isFinite(frameDt) || frameDt < 0) return;
-  const { wasd, keyboard: bindings, steeringAssist } = session.settings;
+  const { wasd, keyboard: bindings, steeringAssist, steeringSensitivity } = session.settings;
   if (input_key_just_pressed("F3") && (mobile || session.menu.dialog?.page !== "press_a_key_dialog" && !Object.values(bindings).includes("F3"))) {
     showPerformance = !showPerformance; updatePerformance(lastMetrics, showPerformance && session.screen !== "main");
   }
@@ -476,7 +476,7 @@ function updateGame(frameDt: number): void {
   if (!mobile && previousScreen !== "race") return;
   const race = session.race, startSignal = race.startSignal, falseStart = race.player.falseStart, phase = race.phase;
   const controls = mobile
-    ? readTouchControls(touch, layout, wasd, { race, steeringAssist })
+    ? readTouchControls(touch, layout, wasd, { race, steeringAssist, steeringSensitivity })
     : keyboard.read(bindings, wasd, input_key_pressed, input_key_just_pressed);
   lookBack = race.phase !== "finishing" && (controls.lookBack ?? false);
   if (mobile) updateTouchControls(touch, layout);

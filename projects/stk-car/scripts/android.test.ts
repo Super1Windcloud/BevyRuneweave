@@ -26,15 +26,15 @@ test("landscape controls stay inside the safe area with separate thumb and instr
     all.forEach((a, index) => { all.slice(index + 1).forEach((b) => { assert.equal(overlap(a, b), false); }); });
   }
 });
-test("automatic acceleration and contextual drift/brake survive pointer reordering", () => {
+test("turning with a tap on Brake starts a drift that survives releasing the pedal", () => {
   const layout = makeLayout(914, 411, { left: 30, right: 0, top: 0, bottom: 8 }, true), touch = new TouchControls();
   const rects = touchControlRects(layout), arrow = center(rects.right, "9007199254740993"), drift = center(rects.drift, "1"), input = emptyControls();
   touch.apply(input, [drift, arrow], layout);
   assert.equal(input.steer, 1); assert.equal(input.drift, true); assert.equal(input.brake, false); assert.equal(input.throttle, 1);
   const next = emptyControls();
-  touch.apply(next, [{ ...arrow, justPressed: false }, { ...drift, justPressed: false }], layout);
+  touch.apply(next, [{ ...arrow, justPressed: false }], layout);
   assert.equal(next.steer, 1); assert.equal(next.drift, true);
-  const brake = emptyControls(); touch.apply(brake, [{ ...drift, justPressed: false }], layout);
+  const brake = emptyControls(); touch.apply(brake, [drift], layout);
   assert.equal(brake.brake, true); assert.equal(brake.drift, false); assert.equal(brake.throttle, 0); assert.equal(brake.allowReverse, false);
   const released = emptyControls(); touch.apply(released, [], layout);
   assert.equal(released.throttle, 1); assert.equal(released.steer, 0); assert.equal(released.brake, false);
@@ -60,12 +60,17 @@ test("pause, resume and resize require held contacts to release before driving a
   touch.apply(emptyControls(), [], layout);
   const fresh = emptyControls(); touch.apply(fresh, [arrow], layout); assert.equal(fresh.throttle, 1); assert.equal(fresh.steer, 1);
 });
-test("steering combines with nitro, drift and rear view using independent contacts", () => {
+test("steering and rear view work while a nitro tap ends the active drift", () => {
   const layout = makeLayout(914, 411, { left: 0, right: 0, top: 0, bottom: 0 }, true), touch = new TouchControls(), rects = touchControlRects(layout);
+  const arrow = center(rects.right, "thumb");
+  const drift = emptyControls(); touch.apply(drift, [arrow, center(rects.drift, "drift")], layout);
+  assert.equal(drift.drift, true);
   const input = emptyControls();
-  touch.apply(input, [center(rects.right, "thumb"), center(rects.boost, "boost"), center(rects.drift, "drift"), center(rects["look-back"], "rear")], layout);
-  assert.equal(input.steer, 1); assert.equal(input.throttle, 1); assert.equal(input.nitro, true); assert.equal(input.drift, true); assert.equal(input.lookBack, true);
-  const cancelled = emptyControls(); touch.apply(cancelled, [], layout);
+  touch.apply(input, [{ ...arrow, justPressed: false }, center(rects.boost, "boost"), center(rects["look-back"], "rear")], layout);
+  assert.equal(input.steer, 1); assert.equal(input.throttle, 1); assert.equal(input.nitro, true); assert.equal(input.drift, false); assert.equal(input.lookBack, true);
+  const released = emptyControls(); touch.apply(released, [], layout);
+  assert.equal(released.nitro, true); assert.equal(released.lookBack, undefined);
+  const cancelled = emptyControls(); touch.apply(cancelled, [], layout, true, undefined, { nitroAvailable: false });
   assert.deepEqual(cancelled, { ...emptyControls(), throttle: 1, allowReverse: false });
 });
 test("steering can slide between arrows but cannot slide onto nitro or fire", () => {
@@ -97,7 +102,11 @@ test("steering assistance leaves the brake in braking mode until a steering arro
   const assisted = emptyControls(); touch.apply(assisted, [brake], layout, true, assist);
   assert.equal(assisted.brake, true); assert.equal(assisted.drift, false); assert.equal(assisted.throttle, 0);
   const manual = emptyControls(); touch.apply(manual, [{ ...brake, justPressed: false }, center(rects.left, "steer")], layout, true, assist);
-  assert.equal(manual.drift, true); assert.equal(manual.brake, false); assert.equal(manual.steer, -1);
+  assert.equal(manual.drift, false); assert.equal(manual.brake, true); assert.equal(manual.steer, -1);
+  const arrow = { ...center(rects.left, "steer"), justPressed: false };
+  touch.apply(emptyControls(), [arrow], layout, true, assist);
+  const drift = emptyControls(); touch.apply(drift, [arrow, brake], layout, true, assist);
+  assert.equal(drift.drift, true); assert.equal(drift.brake, false);
 });
 test("resuming with old fingers down suppresses new actions until they release", () => {
   const layout = makeLayout(914, 411, { left: 0, right: 0, top: 0, bottom: 0 }, true), rects = touchControlRects(layout), touch = new TouchControls();
@@ -123,8 +132,41 @@ test("mobile braking stops without reversing and a charged drift still boosts on
   Object.assign(race.player, circuit.sample(30), { speed: 15, routeDistance: 30, progress: 30, steering: 1, driftCharge: 1.5 });
   const drifting = emptyControls(); touch.apply(drifting, [center(rects.right, "turn"), center(rects.drift, "drift")], layout);
   race.step(fixedStep, drifting); assert.ok(race.player.driftCharge > 1.5);
-  const exit = emptyControls(); touch.apply(exit, [{ ...center(rects.right, "turn"), justPressed: false }], layout); race.step(fixedStep, exit);
+  const hold = emptyControls(); touch.apply(hold, [{ ...center(rects.right, "turn"), justPressed: false }], layout); race.step(fixedStep, hold);
+  assert.equal(hold.drift, true);
+  const exit = emptyControls(); touch.apply(exit, [], layout); race.step(fixedStep, exit);
   assert.equal(race.player.driftCharge, 0); assert.ok(race.player.boost > 2.9); assert.equal(exit.throttle, 1);
+});
+test("a single nitro tap consumes reserve until braking or depletion and requires a fresh tap to restart", () => {
+  const layout = makeLayout(914, 411, { left: 0, right: 0, top: 0, bottom: 0 }, true), rects = touchControlRects(layout), touch = new TouchControls();
+  const route = new Circuit([[0, 0, 0], [0, 0, -200], [200, 0, -200], [200, 0, 0]].map((p) => ({ center: p, width: 100 })));
+  const race = new Race(route, [], 3, { difficulty: 1, aiCount: 0, mode: "normal", kartId: "tux" });
+  race.phase = "racing"; race.elapsed = 2; race.player.speed = 15;
+  const drive = (...contacts: Contact[]) => {
+    const input = emptyControls();
+    touch.apply(input, contacts, layout, true, undefined, { nitroAvailable: race.player.nitro > 0 });
+    race.step(fixedStep, input);
+    return input;
+  };
+  const nitro = center(rects.boost), brake = center(rects.drift, "pedal");
+  assert.equal(drive(nitro).nitro, false);
+  race.player.nitro = 1;
+  assert.equal(drive({ ...nitro, justPressed: false }).nitro, false);
+  drive(); drive(nitro); drive();
+  assert.ok(race.player.nitroActive && race.player.nitro < 1);
+  const reserve = race.player.nitro;
+  drive(brake); drive();
+  assert.equal(race.player.nitroActive, false);
+  assert.equal(race.player.nitro, reserve);
+  race.player.nitro = 0.025;
+  drive(nitro); drive(); drive(); drive();
+  assert.equal(race.player.nitro, 0);
+  assert.equal(touch.boosting, false);
+  race.player.nitro = 1;
+  drive();
+  assert.equal(race.player.nitro, 1);
+  drive(nitro); touch.reset(); drive();
+  assert.equal(race.player.nitroActive, false);
 });
 test("assistance corrects an edge departure and its setting validates saved types", () => {
   const circuit = new Circuit([{ center: [0, 0, 0], width: 10 }, { center: [0, 0, -100], width: 10 }, { center: [100, 0, -100], width: 10 }]);
@@ -135,6 +177,22 @@ test("assistance corrects an edge departure and its setting validates saved type
   assert.equal(parseSettings("{}").steeringAssist, false);
   assert.equal(parseSettings('{"steeringAssist":true}').steeringAssist, true);
   assert.equal(parseSettings('{"steeringAssist":"true"}').steeringAssist, false);
+});
+test("touch sensitivity changes steering response and validates old and out-of-range settings", () => {
+  const layout = makeLayout(914, 411, { left: 0, right: 0, top: 0, bottom: 0 }, true), arrow = center(touchControlRects(layout).right);
+  const route = new Circuit([[0, 0, 0], [0, 0, -100], [100, 0, -100]].map((p) => ({ center: p, width: 20 })));
+  const deflection = (sensitivity: number): number => {
+    const race = new Race(route, []), touch = new TouchControls(), input = emptyControls();
+    race.phase = "racing";
+    touch.apply(input, [arrow], layout, true, undefined, { sensitivity });
+    race.step(fixedStep, input);
+    return race.player.steering;
+  };
+  assert.ok(deflection(0) < deflection(50));
+  assert.ok(deflection(50) < deflection(100));
+  assert.equal(parseSettings("{}").steeringSensitivity, 50);
+  assert.equal(parseSettings('{"steeringSensitivity":"100"}').steeringSensitivity, 50);
+  assert.equal(parseSettings('{"steeringSensitivity":120}').steeringSensitivity, 100);
 });
 test("the mobile steering assist completes all courses in both directions at each difficulty", () => {
   const layout = makeLayout(914, 411, { left: 0, right: 0, top: 0, bottom: 0 }, true);
@@ -215,16 +273,21 @@ test("Android and iOS auto accelerate only after countdown and keep the primary 
     game.frame(); assert.notDeepEqual(game.styles.get("right")!.background, game.styles.get("left")!.background);
   }
 });
-test("steering assistance toggles from touch settings, persists, and remains optional", () => {
+test("steering assistance and sensitivity persist independently on Android and iOS", () => {
   for (const platform of ["android", "ios"]) {
     const game = load("zh-CN", platform);
     game.click("options"); game.click("gui:options_audio:tab_controls"); game.click("gui:options_input:device:touch");
     assert.equal(game.texts.get("gui:touch_controls:steering-assist:label:text"), "辅助转向：关闭");
+    assert.equal(game.texts.get("touch-steering-sensitivity:text"), "转向灵敏度 50%");
     game.click("gui:touch_controls:steering-assist");
+    game.click("gui:touch_controls:sensitivity-up");
     assert.equal(JSON.parse(game.saved.get("pc-race-settings-v1")!).steeringAssist, true);
     game.callbacks.on_script_reloaded();
     game.click("options"); game.click("gui:options_audio:tab_controls"); game.click("gui:options_input:device:touch");
     assert.equal(game.texts.get("gui:touch_controls:steering-assist:label:text"), "辅助转向：开启");
+    assert.equal(game.texts.get("touch-steering-sensitivity:text"), "转向灵敏度 60%");
+    game.click("gui:touch_controls:sensitivity-down");
+    assert.equal(JSON.parse(game.saved.get("pc-race-settings-v1")!).steeringSensitivity, 50);
     game.click("gui:touch_controls:steering-assist"); assert.equal(JSON.parse(game.saved.get("pc-race-settings-v1")!).steeringAssist, false);
   }
 });
@@ -256,7 +319,7 @@ test("Android touch menus reach normal and time-trial races in English, Chinese 
 test("mobile settings and help tabs remain navigable and language changes persist", () => {
   const game = load("zh-CN", "android", { width: 914, height: 411, leftInset: 50, rightInset: 0 });
   game.click("options"); game.click("gui:options_audio:tab_controls");
-  game.click("gui:options_input:device:touch"); assert.ok(game.texts.get("touch-control-rule-0:text")?.includes("左右键"));
+  game.click("gui:options_input:device:touch"); assert.ok(game.texts.get("touch-control-rule-0:text")?.includes("左键或右键"));
   game.press("Escape"); game.click("gui:options_input:tab_language");
   game.click("gui:options_language:language:en-US");
   game.click("gui:options_language:back"); assert.equal(game.texts.get("singleplayer-label"), "Singleplayer");

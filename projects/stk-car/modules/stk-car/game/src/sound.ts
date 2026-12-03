@@ -86,7 +86,7 @@ export class GameAudio {
     if (this.clock >= 0.1 || inRace !== this.engine || pauseChanged) {
       this.clock = 0;
       loop("engine", inRace, "engine_small", 0.3, clamp(0.65 + Math.abs(player.speed) / 30, 0.65, 2));
-      loop("nitro", inRace && (player.boost > 0 || player.zipperTime > 0), "nitro", 0.45, 1);
+      loop("nitro", inRace && (player.boost > 0 || player.zipperTime > 0 || !race.options.desktopStart && player.nitroActive), "nitro", 0.45, 1);
       loop("skid", inRace && player.driftCharge > 0.2, "skid", 0.3, 1);
     }
     this.stateClock += dt;

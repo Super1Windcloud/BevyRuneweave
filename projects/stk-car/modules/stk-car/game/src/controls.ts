@@ -28,15 +28,20 @@ export function makeLayout(width: number, height: number, insets: { left: number
 }
 
 export class TouchControls {
-  braking = false;
   drifting = false;
+  boosting = false;
   readonly active = new Set<TouchAction>();
   private blocked = new Set<string>();
   private capture = new Map<string, TouchAction>();
   private rearm = false;
-  reset(): void { this.braking = false; this.drifting = false; this.active.clear(); this.capture.clear(); this.rearm = true; }
-  apply(input: Controls, contacts: Contact[], layout: Layout, driving = true, assist?: SteeringAssist): void {
-    this.active.clear(); this.braking = false; this.drifting = false;
+  reset(): void {
+    this.drifting = false; this.boosting = false;
+    this.active.clear(); this.capture.clear(); this.rearm = true;
+  }
+  apply(input: Controls, contacts: Contact[], layout: Layout, driving = true, assist?: SteeringAssist,
+    options: { nitroAvailable?: boolean; sensitivity?: number } = {}): void {
+    const brakeWasHeld = this.active.has("drift");
+    this.active.clear();
     input.allowReverse = false;
     contacts = contacts.filter((contact) => Number.isFinite(contact.x) && Number.isFinite(contact.y));
     if (this.rearm) { this.blocked = new Set(contacts.map((contact) => contact.id)); this.rearm = false; }
@@ -44,11 +49,13 @@ export class TouchControls {
     if (this.blocked.size) {
       Object.assign(input, emptyControls());
       input.lookBack = false;
+      this.drifting = false; this.boosting = false;
       return;
     }
     for (const id of this.capture.keys()) if (!contacts.some((contact) => contact.id === id)) this.capture.delete(id);
     const rects = touchControlRects(layout);
     const contains = (r: ControlRect, c: Contact) => c.x >= r.x && c.x <= r.x + r.width && c.y >= r.y && c.y <= r.y + r.height;
+    let brakePressed = false, nitroPressed = false;
     for (const contact of contacts) {
       if (contact.justPressed) for (const action of Object.keys(rects) as TouchAction[]) if (contains(rects[action], contact)) { this.capture.set(contact.id, action); break; }
       const action = this.capture.get(contact.id);
@@ -59,19 +66,26 @@ export class TouchControls {
       }
       if (!action || !contains(rects[action], contact)) continue;
       this.active.add(action);
-      if (action === "boost") input.nitro = true;
+      if (action === "boost" && contact.justPressed) nitroPressed = true;
+      if (action === "drift" && contact.justPressed) brakePressed = true;
       if (action === "look-back") input.lookBack = true;
       if (action === "item" && contact.justPressed) input.useItem = true;
       if (action === "rescue" && contact.justPressed) input.rescue = true;
     }
     const manualTouch = this.active.has("left") || this.active.has("right");
-    if (manualTouch) input.steer = Number(this.active.has("right")) - Number(this.active.has("left"));
-    if (this.active.has("drift")) {
-      if (Math.abs(input.steer) > 0.12) input.drift = true;
-      else input.brake = true;
+    if (manualTouch) {
+      input.steer = Number(this.active.has("right")) - Number(this.active.has("left"));
+      input.steeringSensitivity = options.sensitivity;
     }
+    const pedalHeld = this.active.has("drift"), turning = input.steer !== 0;
+    if (!driving || !turning || input.brake) this.drifting = false;
+    else if (brakePressed && !brakeWasHeld) this.drifting = !this.drifting;
+    if (pedalHeld && !this.drifting) input.brake = true;
+    if (!driving || options.nitroAvailable === false || pedalHeld || input.brake) this.boosting = false;
+    else if (nitroPressed) { this.boosting = true; this.drifting = false; }
+    input.nitro ||= this.boosting;
+    input.drift ||= this.drifting;
     input.throttle = driving && !input.brake ? 1 : 0;
-    this.braking = input.brake; this.drifting = input.drift;
     if (assist && driving && !manualTouch && !input.steer) {
       input.steer = assist.steer;
       if (!input.brake && !input.nitro && !input.useItem) {
@@ -109,7 +123,8 @@ function touchKeyboardControls(held: (key: string) => boolean, pressed: (key: st
   input.rescue = pressed("Backspace"); input.useItem = pressed("Space");
   return input;
 }
-export function readTouchControls(touch: TouchControls, layout: Layout, wasd: boolean, driving: { race: Race; steeringAssist: boolean }): Controls {
+export function readTouchControls(touch: TouchControls, layout: Layout, wasd: boolean,
+  driving: { race: Race; steeringAssist: boolean; steeringSensitivity: number }): Controls {
   const input = touchKeyboardControls(input_key_pressed, input_key_just_pressed, wasd);
   const contacts = input_touches().map((contact) => ({ id: contact.id, justPressed: contact.justPressed, x: contact.x * layout.width, y: contact.y * layout.height }));
   const pointer = input_primary_pointer();
@@ -117,6 +132,6 @@ export function readTouchControls(touch: TouchControls, layout: Layout, wasd: bo
     x: (pointer.x / pointer.viewportWidth + 0.5) * layout.width, y: (0.5 - pointer.y / pointer.viewportHeight) * layout.height });
   const active = driving.race.phase === "racing";
   const assist = active && driving.steeringAssist ? steeringAssist(driving.race) : undefined;
-  touch.apply(input, contacts, layout, active, assist);
+  touch.apply(input, contacts, layout, active, assist, { nitroAvailable: driving.race.player.nitro > 0, sensitivity: driving.steeringSensitivity });
   return input;
 }

@@ -6,7 +6,7 @@ import { LapProgress, type LapCheckData } from "./lap-checks.js";
 
 export interface Vec3 { x: number; y: number; z: number; }
 export interface RouteNode { center: readonly number[]; width: number; }
-export interface Controls { throttle: number; steer: number; brake: boolean; drift: boolean; nitro: boolean; rescue: boolean; useItem: boolean; lookBack?: boolean; itemRear?: boolean; allowReverse?: boolean; driftDirection?: -1 | 0 | 1; acceleratePressed?: boolean; brakePressed?: boolean; }
+export interface Controls { throttle: number; steer: number; brake: boolean; drift: boolean; nitro: boolean; rescue: boolean; useItem: boolean; lookBack?: boolean; itemRear?: boolean; allowReverse?: boolean; steeringSensitivity?: number; driftDirection?: -1 | 0 | 1; acceleratePressed?: boolean; brakePressed?: boolean; }
 export interface RaceOptions { difficulty: number; aiCount: number; mode: "normal" | "time-trial"; kartId: string; desktopStart?: boolean; desktopItems?: boolean; }
 export const nitroCapacity = 20;
 export interface Pose extends Vec3 { heading: number; pitch: number; roll?: number; }
@@ -21,6 +21,7 @@ export interface Racer extends Pose {
   segment: number;
   lane: number;
   nitro: number;
+  nitroActive: boolean;
   boost: number;
   driftCharge: number;
   steering: number;
@@ -181,7 +182,7 @@ export class Race {
       const lane = index % 2 ? 1.5 : -1.5;
       const pose = this.startingPose(progress, lane);
       return { ...pose, previous: { ...pose }, id, kartId: kartIds[index], progress, routeDistance: circuit.wrap(progress), lane,
-        speed: 0, sideSpeed: 0, nitro: 0, boost: 0, driftCharge: 0, steering: 0, offRoad: 0, stun: 0, wallImpact: 0, falseStart: false, startBoostApplied: false, item: false, zipperCount: options.mode === "time-trial" ? laps : 0,
+        speed: 0, sideSpeed: 0, nitro: 0, nitroActive: false, boost: 0, driftCharge: 0, steering: 0, offRoad: 0, stun: 0, wallImpact: 0, falseStart: false, startBoostApplied: false, item: false, zipperCount: options.mode === "time-trial" ? laps : 0,
         shieldTime: 0, gumTime: 0, parachuteTime: 0, anvilTime: 0, squashTime: 0, swatterTime: 0, zipperTime: 0, finishedAt: null };
     });
     if (options.desktopItems && options.mode === "normal") this.powerups = new DesktopPowerups(circuit, this.racers, this.pickups, sceneWalls);
@@ -267,7 +268,7 @@ export class Race {
   }
   private clearRescueEffects(racer: Racer): void {
     this.desktopAi?.reset(racer);
-    Object.assign(racer, { rescueAnimation: undefined, speed: 0, sideSpeed: 0, offRoad: 0, boost: 0, driftCharge: 0,
+    Object.assign(racer, { rescueAnimation: undefined, speed: 0, sideSpeed: 0, offRoad: 0, nitroActive: false, boost: 0, driftCharge: 0,
       zipperTime: 0, shieldTime: 0, gumTime: 0, parachuteTime: 0, anvilTime: 0, squashTime: 0, swatterTime: 0 });
   }
   private requestRescue(racer: Racer): void {
@@ -335,6 +336,7 @@ export class Race {
     for (let i = 0; i < this.racers.length; i++) {
       const racer = this.racers[i];
       const finished = racer.finishedAt !== null;
+      racer.nitroActive = false;
       if (racer.rescueAnimation) { this.advanceRescue(racer, dt); continue; }
       if (finished && !this.options.desktopStart) { racer.speed = 0; racer.sideSpeed = 0; continue; }
       racer.stun = Math.max(0, racer.stun - dt);
@@ -409,7 +411,10 @@ export class Race {
       const centering = racer.steering !== 0 && Math.sign(steering) !== Math.sign(racer.steering);
       const turnTime = centering ? 0.1 : Math.abs(racer.steering) <= 0.5 ? 0.17 : 0.28;
       racer.steering += clamp(steering - racer.steering, -dt / turnTime, dt / turnTime);
-    } else racer.steering += (steering - racer.steering) * (1 - Math.exp(-dt * 12));
+    } else {
+      const response = 6 + 0.12 * (controls.steeringSensitivity ?? 50);
+      racer.steering += (steering - racer.steering) * (1 - Math.exp(-dt * response));
+    }
   }
   private drive(racer: Racer, dt: number, controls: Controls): void {
     if (this.powerups && controls.useItem && racer.powerup) {
@@ -437,6 +442,7 @@ export class Race {
       racer.driftCharge = 0;
     }
     const nitro = controls.nitro && racer.nitro > 0 && racer.speed > 3 && controls.throttle > 0;
+    racer.nitroActive = nitro;
     const light = racer.kartId === "wilber", heavy = racer.kartId === "pidgin";
     if (nitro) burnNitro(racer, dt);
     const boosting = nitro || racer.boost > 0, zipper = Math.min(1, racer.zipperTime);

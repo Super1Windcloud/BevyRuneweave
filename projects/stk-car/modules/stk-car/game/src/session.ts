@@ -20,14 +20,14 @@ import { lapChecks } from "./lap-check-data.js";
 export type Screen = "main" | "kart" | "setup" | "tracks" | "track-info" | "scene-preview" | "options" | "help" | "notice" | "menu" | "race" | "paused" | "finished" | "downloading" | "scene-loading" | "gp-ready";
 export const windowSizes = ["1280 × 720", "1600 × 900", "1920 × 1080"] as const;
 type WindowSize = typeof windowSizes[number];
-export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; keyboard: KeyBindings; camera: CameraSettings; minimap: MinimapPlacement; windowSize?: WindowSize; fullscreen?: boolean; renderScale: number; shadowQuality?: number; graphics?: GraphicsSettings; graphicsLevel?: number; particles?: number; grandPrixDirection?: GrandPrixDirection; }
+export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; steeringSensitivity: number; musicVolume: number; sfxVolume: number; language: UiLanguage; keyboard: KeyBindings; camera: CameraSettings; minimap: MinimapPlacement; windowSize?: WindowSize; fullscreen?: boolean; renderScale: number; shadowQuality?: number; graphics?: GraphicsSettings; graphicsLevel?: number; particles?: number; grandPrixDirection?: GrandPrixDirection; }
 
 export function applyDisplay(size: WindowSize, fullscreen: boolean): boolean {
   const [width, height] = size.split(" × ").map(Number);
   if (typeof window_set_display === "function") return window_set_display(width, height, fullscreen);
   return !fullscreen && typeof window_set_size === "function" && window_set_size(width, height);
 }
-export const defaultSettings = (): Settings => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings(), camera: defaultCameraSettings(), minimap: "bottom-left", renderScale: 100 });
+export const defaultSettings = (): Settings => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, steeringSensitivity: 50, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings(), camera: defaultCameraSettings(), minimap: "bottom-left", renderScale: 100 });
 export function parseSettings(value: string): Settings {
   const defaults = defaultSettings();
   try {
@@ -56,6 +56,7 @@ export function parseSettings(value: string): Settings {
     const direction = grandPrixDirections.find((choice) => choice === data.grandPrixDirection);
     if (direction) defaults.grandPrixDirection = direction;
     if (typeof data.steeringAssist === "boolean") defaults.steeringAssist = data.steeringAssist;
+    if (typeof data.steeringSensitivity === "number" && Number.isFinite(data.steeringSensitivity)) defaults.steeringSensitivity = clamp(Math.round(data.steeringSensitivity), 0, 100);
     for (const key of ["musicVolume", "sfxVolume"] as const) if (typeof data[key] === "number" && Number.isFinite(data[key])) defaults[key] = clamp(data[key], 0, 1);
     if (["system", "zh-CN", "en-US"].includes(data.language as string)) defaults.language = data.language as UiLanguage;
   } catch { /* Preserve defaults for invalid or old saved values. */ }
