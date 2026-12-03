@@ -140,7 +140,7 @@ function mountMainMenu(session: PcSession, act: (action: () => void) => () => vo
   }
 
   homeButton("profile", bounds.profile, open("user_screen"), { flexDirection: "row", gap: 7, padding: 5 });
-  const profileName = session.menu.profiles[session.menu.player], kart = trackData.karts.find((entry) => entry.id === session.settings.kartId)!;
+  const profileName = session.menu.profile.name, kart = trackData.karts.find((entry) => entry.id === session.settings.kartId)!;
   const avatar = Math.min(32, bounds.profile.height * 0.6);
   image("profile-icon", "profile", kart.icon, { width: avatar, height: avatar, flexShrink: 0 });
   label("profile-name", "profile", profileName === "Player" ? tr("Player", "玩家") : profileName,
@@ -463,7 +463,7 @@ export function mountHud(session: PcSession, layout: Layout, changed: () => void
     finish(); return;
   }
   if (screen === "scene-loading") {
-    node("scene-loading-cover", "root", { position: "absolute", width: "100%", height: "100%", background: [0.05, 0.09, 0.14, 1] });
+    node("scene-loading-cover", "root", { position: "absolute", width: "100%", height: "100%", background: mobile ? [0.05, 0.09, 0.14, 1] : [0.055, 0.055, 0.055, 1] });
     heading(tr("Loading Track", "正在加载地图"), "");
     button("scene-loading-back", "root", tr("Back", "返回"), back, { position: "absolute", left: layout.left, bottom: layout.bottom, width: 110, height: 48 });
     finish(); return;
@@ -522,7 +522,7 @@ export function updatePerformance(metrics: FrameMetrics | null, visible: boolean
 }
 
 function mountRaceHud(session: PcSession, layout: Layout, mobile: boolean, changed: () => void): void {
-  const { mapSize, mapBottom, speedUnit: unit, speedBottom } = raceHudLayout(layout);
+  const { mapSize, mapLeft, mapBottom, mapVisible, speedUnit: unit, speedBottom } = raceHudLayout(layout, session.settings.minimap);
   label("time", "root", "", 25, { position: "absolute", top: layout.top, left: "45%" });
   if (session.grandPrix) label("gp-race-round", "root", `${tr("Round", "站次")} ${session.grandPrix.roundIndex + 1} / ${session.grandPrix.rounds.length}`, 14, { position: "absolute", top: layout.top + 31, left: "45%" });
   if (session.storyChapter) label("story-race-goal", "root", storyGoal(session.storyChapter), 14,
@@ -542,8 +542,10 @@ function mountRaceHud(session: PcSession, layout: Layout, mobile: boolean, chang
     image(`position-icon-${i}`, `position-${i}`, trackData.karts[0].icon, { width: mobile ? 26 : 36, height: mobile ? 26 : 36 });
     if (!mobile) label(`position-name-${i}`, `position-${i}`, "", 17);
   }
-  image("map", "root", resources.path(session.course.minimap.image), { position: "absolute", left: layout.left, bottom: mapBottom, width: mapSize, height: mapSize });
-  for (const racer of session.race.racers) image(`map-${racer.id}`, "root", trackData.karts.find((kart) => kart.id === racer.kartId)!.icon, { position: "absolute", width: racer === session.race.player ? 22 : 16, height: racer === session.race.player ? 22 : 16 });
+  if (mapVisible) {
+    image("map", "root", resources.path(session.course.minimap.image), { position: "absolute", left: mapLeft, bottom: mapBottom, width: mapSize, height: mapSize });
+    for (const racer of session.race.racers) image(`map-${racer.id}`, "root", trackData.karts.find((kart) => kart.id === racer.kartId)!.icon, { position: "absolute", width: racer === session.race.player ? 22 : 16, height: racer === session.race.player ? 22 : 16 });
+  }
   image("speed-meter", "root", "ui/speedback.png", { position: "absolute", right: layout.right + 28, bottom: speedBottom, width: 145 * unit, height: 145 * unit });
   label("speed", "root", "", 29, { position: "absolute", right: layout.right + 57 * unit, bottom: speedBottom + 52 * unit });
   label("speed-unit", "root", "km/h", 14, { position: "absolute", right: layout.right + 60 * unit, bottom: speedBottom + 30 * unit });
@@ -581,7 +583,8 @@ export function updateHud(session: PcSession): void {
   setLabel("lap", `${Math.min(race.laps, Math.floor(Math.max(0, player.progress) / race.circuit.length) + 1)} / ${race.laps}`, 30);
   setLabel("time", formatTime(race.elapsed), 25);
   setLabel("speed", `${Math.round(Math.abs(player.speed) * 3.6)}`, 29);
-  setLabel("status", race.phase === "countdown" || signal === "go" && race.options.desktopStart ? signalText
+  setLabel("status", race.showLastLap ? tr("Final lap!", "最后一圈！")
+    : race.phase === "countdown" || signal === "go" && race.options.desktopStart ? signalText
     : !race.options.desktopStart && player.falseStart && race.elapsed < 1 ? tr("False start!", "抢跑！")
     : player.offRoad > 0.3 ? tr("Off Road", "驶离赛道")
     : player.driftCharge >= 1 ? tr("Turbo Ready", "加速就绪") : signalText, 48);
@@ -623,10 +626,11 @@ export function updateHud(session: PcSession): void {
     const key = `position-icon-${i}`;
     if (labels.get(key) !== kart.icon) { ui_set_image(key, kart.icon); labels.set(key, kart.icon); }
   }
-  const { mapSize: size, mapBottom } = raceHudLayout(dimensions);
+  const { mapSize: size, mapLeft, mapBottom, mapVisible } = raceHudLayout(dimensions, session.settings.minimap);
+  if (!mapVisible) return;
   for (const racer of race.racers) {
     const iconSize = racer === player ? 22 : 16;
-    const left = dimensions.left + (racer.x - session.course.minimap.minX) / session.course.minimap.size * size - iconSize / 2;
+    const left = mapLeft + (racer.x - session.course.minimap.minX) / session.course.minimap.size * size - iconSize / 2;
     const bottom = mapBottom + (1 - (racer.z - session.course.minimap.minZ) / session.course.minimap.size) * size - iconSize / 2;
     style(`map-${racer.id}`, { left, bottom });
   }

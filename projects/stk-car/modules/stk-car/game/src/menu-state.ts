@@ -1,8 +1,10 @@
 import { menuData } from "./menu-data.js";
 import { sourceText, tr } from "./localization.js";
 import type { PcSession } from "./session.js";
-import { defaultCourse } from "./courses.js";
+import { courses, defaultCourse, type Course } from "./courses.js";
 import type { ScoreBoard, ScoreMode } from "./scores.js";
+import type { PlayerProfile } from "./profiles.js";
+import { drawGrandPrixTracks } from "./grand-prix.js";
 import { cameraPresets, cameraRanges, isCameraOption, type CameraPreset, type CameraProfile } from "./camera-settings.js";
 
 export interface MenuDialog { page: string; title: string; purpose?: string; }
@@ -26,6 +28,11 @@ export const modeChoices = [
   ["battle", "Battle", "mode_weapons"], ["soccer", "Soccer", "mode_soccer"], ["eggs", "Egg Hunt", "mode_easter"], ["ghost", "Ghost Replay", "mode_ghost"], ["lap", "Lap Trial", "mode_laptrial"],
 ] as const;
 export const trackSections = ["races", "scenes", "grand-prix"] as const;
+const minimapPlacements = ["bottom-left", "right", "hidden", "center"] as const;
+
+function minimapOptions() {
+  return [tr("Bottom-left", "左下角"), tr("Right", "右侧"), tr("Hidden", "隐藏"), tr("Centered", "居中")];
+}
 
 export class MenuState {
   page = "";
@@ -39,6 +46,7 @@ export class MenuState {
   track = defaultCourse.id;
   grandPrix = menuData.grandPrix[0]?.id ?? "";
   grandPrixSprint = false;
+  randomTracks: Course[] = [];
   raceMode = "normal";
   trackSection: typeof trackSections[number] = "races";
   scoreMode = "normal";
@@ -49,8 +57,9 @@ export class MenuState {
   get selectedScoreBoard(): ScoreBoard | undefined {
     return this.scoreBoards.find((board) => board.id === this.dialog?.purpose);
   }
-  profiles = ["Player"];
+  profiles: PlayerProfile[] = [{ name: "Player", story: {} }];
   player = 0;
+  get profile(): PlayerProfile { return this.profiles[this.player]; }
   players = 1;
   achievement = 0;
   listPages: Record<string, number> = {};
@@ -85,7 +94,7 @@ export class MenuState {
       minimap: ["Bottom-left", "Right", "Hidden"], camera_preset: ["Standard", "Close", "Far", "Custom"], splitscreen_method: ["Vertical", "Horizontal"],
       vsync: ["Off", "30", "60", "120", "Unlimited"], benchmarkSelect: ["Lighthouse", "Overworld"], render_driver: ["Automatic", "OpenGL", "Vulkan"],
       filter_date: ["Any time", "Last week", "Last month"], filter_rating: ["0", "1", "2", "3"], filter_installation: ["All", "Installed", "Not installed"], filter_featured: ["All", "Featured"],
-      server_type: ["All", "Ranked", "Private", "Public"], "more-options-spinner": ["Normal Race", "Grand Prix"], "target-type-spinner": ["Laps", "Time"], "name-spinner": this.profiles,
+      server_type: ["All", "Ranked", "Private", "Public"], "more-options-spinner": ["Normal Race", "Grand Prix"], "target-type-spinner": ["Laps", "Time"], "name-spinner": this.profiles.map(({ name }) => name),
     };
     return (options[id] ?? []).map((value) => ({ value, label: sourceText(value) }));
   }
@@ -94,7 +103,8 @@ export class MenuState {
     if (id === "music_volume") return Math.round(session.settings.musicVolume * 10);
     if (id === "sfx_volume") return Math.round(session.settings.sfxVolume * 10);
     if (id === "target-value-spinner" || id === "laps") return session.settings.laps;
-    if (id === "ai-spinner") return Number(this.values[this.key(id)] ?? session.settings.aiCount);
+    if (id === "track-spinner" && this.page === "gp_info") return this.randomTracks.length;
+    if (id === "ai-spinner") return this.page === "gp_info" ? session.settings.aiCount : Number(this.values[this.key(id)] ?? session.settings.aiCount);
     const defaults: Record<string, number> = {
       scale_rtts: 100, gfx_level: 3, blur_level: 2, max_players: 8, font_size: 100,
       fov: 80, camera_distance: 1, smooth_position: 0.2, smooth_rotation: 0.125,
@@ -108,6 +118,11 @@ export class MenuState {
     return settingRanges[id] ?? { min: Number(attributes.min_value ?? 0), max: Number(attributes.max_value ?? 10) };
   }
   adjust(id: string, direction: -1 | 1, session: PcSession, { min, max, step = 1 }: MenuRange, mobile: boolean): void {
+    if (!mobile && id === "minimap") {
+      const index = minimapPlacements.indexOf(session.settings.minimap);
+      session.settings.minimap = minimapPlacements[(index + direction + minimapPlacements.length) % minimapPlacements.length];
+      return;
+    }
     if (!mobile && id === "camera_preset") {
       const camera = session.settings.camera, index = cameraPresets.indexOf(camera.preset);
       camera.preset = cameraPresets[(index + direction + cameraPresets.length) % cameraPresets.length];
@@ -129,9 +144,15 @@ export class MenuState {
     else if (id === "music_volume") session.settings.musicVolume = value / 10;
     else if (id === "sfx_volume") session.settings.sfxVolume = value / 10;
     else if (id === "target-value-spinner" || id === "laps") session.settings.laps = value;
+    else if (id === "track-spinner" && this.page === "gp_info") this.randomTracks = drawGrandPrixTracks(Math.min(value, courses.length), this.randomTracks);
+    else if (id === "ai-spinner" && this.page === "gp_info") {
+      session.settings.aiCount = value;
+      delete this.values["track_info:ai-spinner"];
+    }
     else { this.values[this.key(id)] = value; if (id === "ai-spinner" && value <= 3) session.settings.aiCount = value; }
   }
   display(id: string, session: PcSession, mobile: boolean): string {
+    if (!mobile && id === "minimap") return minimapOptions()[minimapPlacements.indexOf(session.settings.minimap)];
     if (!mobile && id === "camera_preset") return cameraPresetLabel(session.settings.camera.preset);
     const choices = this.choices(id);
     if (choices.length) { const value = this.values[this.key(id)] ?? choices[0].value; return choices.find((choice) => choice.value === value)?.label ?? `${value}`; }

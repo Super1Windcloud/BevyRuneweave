@@ -3,17 +3,28 @@ import { trackData } from "./track-data.js";
 import { MenuState } from "./menu-state.js";
 import type { UiLanguage } from "./localization.js";
 import { courseFor, defaultCourse, type Course } from "./courses.js";
-import { GrandPrix, grandPrixCourses } from "./grand-prix.js";
+import { GrandPrix, grandPrixCourses, randomGrandPrixId } from "./grand-prix.js";
+import { tr } from "./localization.js";
 import { menuData } from "./menu-data.js";
 import { wallsForCourse, type SceneWalls } from "./scene-walls.js";
 import { defaultBindings, parseBindings, type KeyBindings } from "./keyboard.js";
 import { defaultCameraSettings, parseCameraSettings, type CameraSettings } from "./camera-settings.js";
-import { evaluateStoryRace, storyChapters, storyStorageKey, storyUnlocked, type StoryChapter, type StoryProgress, type StoryResult } from "./story.js";
+import { evaluateStoryRace, parseStoryProgress, storyChapters, storyStorageKey, storyUnlocked, type StoryChapter, type StoryProgress, type StoryResult } from "./story.js";
 import { ScoreStore, type ScoreRules } from "./scores.js";
+import type { MinimapPlacement } from "./hud-layout.js";
+import { parseProfiles, profileStorageKey, type PlayerProfile } from "./profiles.js";
 
 export type Screen = "main" | "kart" | "setup" | "tracks" | "track-info" | "scene-preview" | "options" | "help" | "notice" | "menu" | "race" | "paused" | "finished" | "downloading" | "scene-loading" | "gp-ready";
-export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; keyboard: KeyBindings; camera: CameraSettings; }
-export const defaultSettings = (): Settings => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings(), camera: defaultCameraSettings() });
+export const windowSizes = ["1280 × 720", "1600 × 900", "1920 × 1080"] as const;
+type WindowSize = typeof windowSizes[number];
+export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; keyboard: KeyBindings; camera: CameraSettings; minimap: MinimapPlacement; windowSize?: WindowSize; }
+
+export function applyWindowSize(size: WindowSize): boolean {
+  if (typeof window_set_size !== "function") return false;
+  const [width, height] = size.split(" × ").map(Number);
+  return window_set_size(width, height);
+}
+export const defaultSettings = (): Settings => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings(), camera: defaultCameraSettings(), minimap: "bottom-left" });
 export function parseSettings(value: string): Settings {
   const defaults = defaultSettings();
   try {
@@ -28,6 +39,9 @@ export function parseSettings(value: string): Settings {
     if (typeof data.wasd === "boolean") defaults.wasd = data.wasd;
     defaults.keyboard = parseBindings(data.keyboard);
     defaults.camera = parseCameraSettings(data.camera);
+    if (data.minimap === "bottom-left" || data.minimap === "right" || data.minimap === "hidden" || data.minimap === "center") defaults.minimap = data.minimap;
+    const size = windowSizes.find((candidate) => candidate === data.windowSize);
+    if (size) defaults.windowSize = size;
     if (typeof data.steeringAssist === "boolean") defaults.steeringAssist = data.steeringAssist;
     for (const key of ["musicVolume", "sfxVolume"] as const) if (typeof data[key] === "number" && Number.isFinite(data[key])) defaults[key] = clamp(data[key], 0, 1);
     if (["system", "zh-CN", "en-US"].includes(data.language as string)) defaults.language = data.language as UiLanguage;
@@ -48,19 +62,40 @@ export class PcSession {
   resourceFailed = false;
   resultLapPage = 0;
   grandPrix: GrandPrix | undefined;
-  storyProgress: StoryProgress = {};
+  private mobileStoryProgress: StoryProgress = {};
   storyChapter: StoryChapter | undefined;
   storyResult: StoryResult | undefined;
   storySaveFailed = false;
   menu = new MenuState();
   menuHistory: { screen: Screen; page: string }[] = [];
   constructor(private readonly mobile = false, readonly scores = new ScoreStore()) {}
+  get storyProgress(): StoryProgress { return this.mobile ? this.mobileStoryProgress : this.menu.profile.story; }
+  loadProfiles(): void {
+    this.storySaveFailed = false;
+    if (!this.mobile) {
+      const saved = storage_read(profileStorageKey);
+      const roster = saved.state === "ok" ? parseProfiles(saved.value) : undefined;
+      if (roster) { this.menu.profiles = roster.profiles; this.menu.player = roster.player; return; }
+    }
+    const legacy = storage_read(storyStorageKey);
+    const story = parseStoryProgress(legacy.state === "ok" ? legacy.value : "{}");
+    if (this.mobile) this.mobileStoryProgress = story;
+    else { this.menu.profiles = [{ name: "Player", story }]; this.menu.player = 0; }
+  }
+  updateProfiles(profiles: PlayerProfile[], player: number): boolean {
+    if (!profiles[player]) return false;
+    if (!this.mobile && storage_write(profileStorageKey, JSON.stringify({ profiles, player })).state !== "ok") return false;
+    this.menu.profiles = profiles;
+    this.menu.player = player;
+    if (!this.mobile) this.storySaveFailed = false;
+    return true;
+  }
   get course() { return this.storyChapter?.course ?? this.grandPrix?.course ?? courseFor(this.settings.trackId) ?? defaultCourse; }
   get raceReverse(): boolean { return this.storyChapter ? !!this.storyChapter.reverse : !this.grandPrix && this.settings.reverse; }
   get bestKey(): string { return `pc-${this.course.id}-${this.settings.mode}-${this.settings.laps}-${this.settings.reverse ? "reverse" : "forward"}-${this.settings.difficulty}`; }
   get trackScoreRules(): ScoreRules {
     const { trackId, mode, laps, difficulty, reverse, aiCount } = this.settings;
-    return { id: trackId, mode, laps, difficulty, reverse, aiCount: mode === "time-trial" ? 0 : aiCount };
+    return { id: trackId, mode, laps, difficulty, reverse, aiCount: this.mobile && mode === "time-trial" ? 0 : aiCount };
   }
   openScores(): void {
     this.openMenu("high_score_selection");
@@ -80,7 +115,7 @@ export class PcSession {
     if (rules.mode === "grand-prix") {
       this.menu.grandPrix = rules.id;
       this.menu.grandPrixSprint = rules.sprint;
-      this.settings.mode = this.menu.raceMode = "normal";
+      this.settings.mode = this.menu.raceMode = rules.raceMode ?? "normal";
       return this.beginGrandPrix();
     }
     this.settings.trackId = this.menu.track = rules.id;
@@ -100,7 +135,7 @@ export class PcSession {
         aiCount: goal.mode === "normal" ? goal.aiCount : 0, desktopStart }, walls);
     }
     const laps = gp ? (gp.sprint ? 1 : course.defaultLaps) : this.settings.laps;
-    const options = gp ? { ...this.settings, mode: "normal" as const, aiCount: Math.max(1, this.settings.aiCount) } : this.settings;
+    const options = gp ? { ...this.settings, mode: gp.mode, aiCount: gp.mode === "normal" ? Math.max(1, this.settings.aiCount) : this.settings.aiCount } : this.settings;
     return new Race(new Circuit(route), course.pickups, laps, { ...options, desktopStart, desktopItems: !this.mobile }, walls);
   }
   start(): void {
@@ -139,14 +174,14 @@ export class PcSession {
   }
   private recordDesktopScores(seconds: number): void {
     const { race, grandPrix: gp } = this, { difficulty, mode, kartId } = race.options;
-    const aiCount = race.racers.length - 1, player = this.menu.profiles[this.menu.player];
+    const aiCount = race.racers.length - 1, player = this.menu.profile.name;
     const result = this.scores.record({ id: this.course.id, mode, laps: race.laps, difficulty, aiCount, reverse: this.raceReverse }, { seconds, kartId, player });
     this.best = result.best;
     this.scoreRank = gp ? 0 : result.rank;
     this.scoreSaveFailed = !result.saved;
-    if (gp?.finished && gp.skippedRounds === 0) {
+    if (gp?.finished && gp.id !== randomGrandPrixId && gp.skippedRounds === 0) {
       const total = gp.standings.find((standing) => standing.id === race.player.id)!.totalTime;
-      const cup = this.scores.record({ id: gp.id, mode: "grand-prix", sprint: gp.sprint, difficulty, aiCount }, { seconds: total, kartId, player });
+      const cup = this.scores.record({ id: gp.id, mode: "grand-prix", raceMode: gp.mode, sprint: gp.sprint, difficulty, aiCount }, { seconds: total, kartId, player });
       this.scoreRank = cup.rank;
       this.scoreSaveFailed ||= !cup.saved;
     }
@@ -200,13 +235,19 @@ export class PcSession {
     } else if (this.storySaveFailed) this.saveStoryProgress();
   }
   saveStoryProgress(): void {
-    this.storySaveFailed = storage_write(storyStorageKey, JSON.stringify(this.storyProgress)).state !== "ok";
+    this.storySaveFailed = this.mobile ? storage_write(storyStorageKey, JSON.stringify(this.storyProgress)).state !== "ok"
+      : !this.updateProfiles(this.menu.profiles, this.menu.player);
   }
   beginGrandPrix(): boolean {
-    const event = menuData.grandPrix.find((entry) => entry.id === this.menu.grandPrix);
-    const rounds = event ? grandPrixCourses(event.id) : [];
-    if (!event || rounds.length < 2 || this.menu.players !== 1) return false;
-    this.grandPrix = new GrandPrix(event.name, rounds, this.menu.grandPrixSprint, !this.mobile, event.id);
+    const mode = this.menu.raceMode;
+    if (!this.mobile && mode !== "normal" && mode !== "time-trial") return false;
+    const id = this.menu.grandPrix;
+    const event = menuData.grandPrix.find((entry) => entry.id === id);
+    const random = !this.mobile && id === randomGrandPrixId;
+    const rounds = random ? [...this.menu.randomTracks] : grandPrixCourses(id);
+    if (rounds.length < 2 || this.menu.players !== 1 || !random && !event) return false;
+    const raceMode = !this.mobile && mode === "time-trial" ? "time-trial" : "normal";
+    this.grandPrix = new GrandPrix(event?.name ?? tr("Random Grand Prix", "随机大奖赛"), rounds, this.menu.grandPrixSprint, !this.mobile, id, raceMode);
     this.screen = "gp-ready";
     return true;
   }

@@ -8,7 +8,7 @@ type ScoreGroup = { id: string; difficulty: number } & (
   { mode: "normal" | "time-trial"; reverse: boolean } | { mode: "grand-prix" }
 );
 export type ScoreRules = { id: string; difficulty: number; aiCount: number } & (
-  { mode: "normal" | "time-trial"; laps: number; reverse: boolean } | { mode: "grand-prix"; sprint: boolean }
+  { mode: "normal" | "time-trial"; laps: number; reverse: boolean } | { mode: "grand-prix"; sprint: boolean; raceMode?: "normal" | "time-trial" }
 );
 export interface ScoreEntry { seconds: number; kartId: string; player: string; }
 export interface ScoreBoard { id: string; rules: ScoreRules; entries: ScoreEntry[]; }
@@ -25,7 +25,7 @@ const difficulties = [0, 1, 2, 3];
 const scoreLimit = 5;
 const kartIds = new Set<string>(trackData.karts.map((kart) => kart.id));
 const groupKey = (group: ScoreGroup) => `scores-v1-${group.mode}-${group.id}-${group.difficulty}${group.mode === "grand-prix" ? "" : group.reverse ? "-r" : "-f"}`;
-const variantFor = (rules: ScoreRules) => rules.mode === "grand-prix" ? (rules.aiCount - 1) * 2 + Number(rules.sprint)
+const variantFor = (rules: ScoreRules) => rules.mode === "grand-prix" ? (rules.raceMode === "time-trial" ? 6 + rules.aiCount * 2 : (rules.aiCount - 1) * 2) + Number(rules.sprint)
   : (rules.laps - 1) * 4 + rules.aiCount;
 const boardId = (group: ScoreGroup, variant: number) => `${groupKey(group)}-${variant}`;
 const validInt = (value: unknown, min: number, max: number): value is number =>
@@ -39,11 +39,17 @@ function groups(mode: ScoreMode): ScoreGroup[] {
 
 function rulesFor(group: ScoreGroup, variant: unknown): ScoreRules | undefined {
   if (group.mode === "grand-prix") {
-    if (validInt(variant, 0, 5)) return { ...group, aiCount: Math.floor(variant / 2) + 1, sprint: variant % 2 === 1 };
-  } else if (validInt(variant, 0, 79) && (group.mode !== "time-trial" || variant % 4 === 0)) {
+    if (validInt(variant, 0, 5)) return { ...group, raceMode: "normal", aiCount: Math.floor(variant / 2) + 1, sprint: variant % 2 === 1 };
+    if (validInt(variant, 6, 13)) return { ...group, raceMode: "time-trial", aiCount: Math.floor((variant - 6) / 2), sprint: variant % 2 === 1 };
+  } else if (validInt(variant, 0, 79)) {
     return { ...group, laps: Math.floor(variant / 4) + 1, aiCount: variant % 4 };
   }
   return undefined;
+}
+
+function validField(rules: ScoreRules): boolean {
+  const minimum = rules.mode === "grand-prix" && rules.raceMode !== "time-trial" ? 1 : 0;
+  return validInt(rules.aiCount, minimum, 3) && (rules.mode === "grand-prix" || validInt(rules.laps, 1, 20));
 }
 
 function displayName(value: string): string {
@@ -89,6 +95,7 @@ export class ScoreStore {
   }
 
   entries(rules: ScoreRules): ScoreEntry[] {
+    if (!validField(rules)) return [];
     return this.readGroup(rules)?.find((board) => board.id === boardId(rules, variantFor(rules)))?.entries ?? [];
   }
 
@@ -97,6 +104,7 @@ export class ScoreStore {
   }
 
   record(rules: ScoreRules, entry: ScoreEntry): { best: number; rank: number; saved: boolean } {
+    if (!validField(rules)) return { best: 0, rank: 0, saved: false };
     const group = this.readGroup(rules);
     if (!group) return { best: 0, rank: 0, saved: false };
     const id = boardId(rules, variantFor(rules)), board = group.find((board) => board.id === id);

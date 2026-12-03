@@ -1,9 +1,16 @@
-import { courseFor, type Course } from "./courses.js";
+import { courseFor, courses, type Course } from "./courses.js";
 import { menuData } from "./menu-data.js";
-import type { Race } from "./race.js";
+import type { Race, RaceOptions } from "./race.js";
 
 const desktopPoints = [[0], [1, 0], [2, 1, 0], [4, 2, 1, 0]];
 const mobilePoints = [5, 3, 2, 1];
+export const randomGrandPrixId = "random";
+
+export function drawGrandPrixTracks(count: number, keep: readonly Course[] = []): Course[] {
+  const rounds = keep.slice(0, count), available = courses.filter((course) => !rounds.includes(course));
+  while (rounds.length < count && available.length) rounds.push(available.splice(Math.floor(Math.random() * available.length), 1)[0]);
+  return rounds;
+}
 
 export function grandPrixCourses(id: string): Course[] {
   const tracks = menuData.grandPrix.find((event) => event.id === id)?.tracks ?? [];
@@ -26,7 +33,8 @@ export class GrandPrix {
   skippedRounds = 0;
   private standingsById = new Map<string, Standing>();
 
-  constructor(readonly name: string, readonly rounds: readonly Course[], readonly sprint: boolean, readonly desktopRules = true, readonly id = "") {}
+  constructor(readonly name: string, readonly rounds: readonly Course[], readonly sprint: boolean, readonly desktopRules = true, readonly id = "",
+    readonly mode: RaceOptions["mode"] = "normal") {}
 
   get course(): Course { return this.rounds[this.roundIndex]; }
   get finished(): boolean { return this.completedRounds === this.rounds.length; }

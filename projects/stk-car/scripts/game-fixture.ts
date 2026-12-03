@@ -13,6 +13,7 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
   const cameras: number[][] = [];
   const voices = new Map<string, { path: string; volume: number; speed: number; paused: boolean }>();
   let width = geometry.width, height = geometry.height, clicked = "";
+  const windowSize = { accepts: true, requests: [] as [number, number][] };
   const contacts: { id: string; justPressed: boolean; x: number; y: number }[] = [];
   const styles = new Map<string, Record<string, number | string>>();
   const saved = new Map<string, string>();
@@ -53,6 +54,11 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
     storage_remove: (key: string) => storageWriteFailures.has(key) ? { state: "error", error: "io" }
       : { state: saved.delete(key) ? "ok" : "missing" },
     window_metrics: () => ({ width, height }),
+    window_set_size: (w: number, h: number) => {
+      windowSize.requests.push([w, h]);
+      if (!windowSize.accepts || platform === "android" || platform === "ios") return false;
+      width = w; height = h; return true;
+    },
     window_safe_area: () => ({ leftInset: geometry.leftInset, rightInset: geometry.rightInset, topInset: 0, bottomInset: 0 }),
     input_primary_pointer: () => ({ pressed: false, justPressed: false, x: 0, y: 0, viewportWidth: width * 800 / height, viewportHeight: 800 }),
     input_touches: () => { if (platform === "macos") throw new Error("PC controls must not read touch input"); return contacts; },
@@ -83,5 +89,5 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
     assert.ok(images.has("map"));
     for (let i = 0; i < 190; i++) frame();
   }
-  return { callbacks, frame, press, click, start, settle, downloads, packRequests, contacts, styles, saved, storageWriteFailures, models, texts, images, nodes, parents, transforms, cameras, environment, held, voices, resize: (w = 1000, h = height) => { width = w; height = h; } };
+  return { callbacks, frame, press, click, start, settle, downloads, packRequests, contacts, styles, saved, storageWriteFailures, models, texts, images, nodes, parents, transforms, cameras, environment, held, voices, windowSize, resize: (w = 1000, h = height) => { width = w; height = h; } };
 }

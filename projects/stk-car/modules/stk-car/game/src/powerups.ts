@@ -4,6 +4,11 @@ import type { SceneWalls } from "./scene-walls.js";
 
 export type PowerupKind = "zipper" | "bubblegum" | "bowling" | "parachute";
 export interface PowerupStack { kind: PowerupKind; count: number; readyAt: number; }
+export function activateZipper(racer: Racer): void {
+  racer.speed += 4.5;
+  racer.zipperTime = 4.5;
+}
+
 export const powerupModels = {
   bowling: "models/race-bowling.glb",
   bubblegum: "models/race-gum.glb",
@@ -68,7 +73,6 @@ export class DesktopPowerups {
     racer.shieldTime = Math.max(0, racer.shieldTime - dt);
     racer.gumTime = Math.max(0, racer.gumTime - dt);
     racer.parachuteTime = Math.max(0, racer.parachuteTime - dt);
-    racer.zipperTime = Math.max(0, racer.zipperTime - dt);
   }
 
   use(racer: Racer, rear: boolean, time: number, ranking: readonly Racer[]): void {
@@ -76,8 +80,7 @@ export class DesktopPowerups {
     if (!item || racer.finishedAt !== null) return;
     switch (item.kind) {
       case "zipper":
-        racer.speed += 4.5;
-        racer.zipperTime = 4.5;
+        activateZipper(racer);
         break;
       case "bubblegum":
         if (rear) {

@@ -10,6 +10,7 @@ import { menuData } from "../modules/stk-car/game/src/menu-data.ts";
 import { defaultBindings, DesktopKeyboard } from "../modules/stk-car/game/src/keyboard.ts";
 import { Circuit, Race, angleDelta, emptyControls, fixedStep } from "../modules/stk-car/game/src/race.ts";
 import { PcSession, parseSettings } from "../modules/stk-car/game/src/session.ts";
+import { GameAudio } from "../modules/stk-car/game/src/sound.ts";
 import { trackData } from "../modules/stk-car/game/src/track-data.ts";
 import { bakePrimitive, multiply, parseXml, sourceTransform, transformPoint } from "./scene-source.ts";
 import { load } from "./game-fixture.ts";
@@ -216,7 +217,7 @@ test("PC pause options apply camera edits to the suspended race, save profiles a
   game.click(`${preset}:down`); openCamera();
   assert.equal(game.texts.get(`${camera}:fov:value:text`), "101");
 });
-test("time trial removes bonus boxes and AI but keeps nitro and grants one zipper per lap", () => {
+test("mobile time trial stays solo and grants one zipper per lap", () => {
   const race = new Race(circuit, [{ kind: "item", position: [0, 0, 0] }, { kind: "small-nitro", position: [0, 0, 0] }], 4,
     { difficulty: 1, aiCount: 3, mode: "time-trial", kartId: "tux" });
   assert.equal(race.racers.length, 1); assert.equal(race.pickups.length, 1); assert.equal(race.pickups[0].kind, "small-nitro");
@@ -224,6 +225,128 @@ test("time trial removes bonus boxes and AI but keeps nitro and grants one zippe
   for (let i = 0; i < 362; i++) race.step(fixedStep, emptyControls());
   race.step(fixedStep, { ...emptyControls(), useItem: true });
   assert.equal(race.player.zipperCount, 3); assert.ok(race.player.boost > 3); assert.equal(race.traps.length, 0);
+});
+test("PC minimap positions and markers follow the saved HUD preference", () => {
+  const game = load("en-US", "windows");
+  game.start();
+  const left = Number(game.styles.get("map")!.left), marker = Number(game.styles.get("map-tux")!.left);
+  const mapBottom = Number(game.styles.get("map")!.bottom);
+  const selector = "gui:options_ui:minimap";
+  const adjustInRace = (direction: "up" | "down") => {
+    game.press("Escape"); game.click("pause-options"); game.click("gui:options_audio:tab_ui");
+    game.click(`${selector}:${direction}`);
+    game.press("Escape"); game.click("resume");
+  };
+  adjustInRace("up");
+  const right = Number(game.styles.get("map")!.left);
+  assert.ok(right > left);
+  assert.ok(Number(game.styles.get("map")!.bottom) > mapBottom);
+  assert.ok(Math.abs((Number(game.styles.get("map-tux")!.left) - right) - (marker - left)) < 1);
+  adjustInRace("up");
+  assert.equal(game.nodes.has("map"), false);
+  assert.equal(game.styles.has("map-tux"), false);
+  assert.ok(game.nodes.has("position-icon-0"));
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).minimap, "hidden");
+  game.callbacks.on_script_reloaded(); game.settle();
+  game.click("options"); game.click("gui:options_audio:tab_ui");
+  assert.equal(game.texts.get(`${selector}:value:text`), "Hidden");
+  game.click(`${selector}:up`); game.press("Escape");
+  game.start();
+  const centered = Number(game.styles.get("map")!.left);
+  assert.ok(centered > left && centered < right);
+  assert.equal(Number(game.styles.get("map")!.bottom), mapBottom);
+  assert.equal(parseSettings('{"minimap":"bad"}').minimap, "bottom-left");
+});
+test("PC window size applies explicitly and restores the last successful selection", () => {
+  const game = load("en-US", "linux");
+  game.click("options"); game.click("gui:options_audio:tab_display");
+  const page = "gui:options_display";
+  game.click(`${page}:resolution:1600 × 900`);
+  assert.deepEqual(game.windowSize.requests, []);
+  game.click(`${page}:apply_resolution`);
+  assert.deepEqual(game.windowSize.requests, [[1600, 900]]);
+  assert.ok([...game.texts.values()].includes("Window size applied."));
+  game.windowSize.accepts = false;
+  game.click(`${page}:resolution:1280 × 720`); game.click(`${page}:apply_resolution`);
+  assert.ok([...game.texts.values()].includes("The runtime could not change the window size."));
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).windowSize, "1600 × 900");
+  game.windowSize.accepts = true;
+  game.callbacks.on_script_reloaded();
+  assert.deepEqual(game.windowSize.requests, [[1600, 900], [1280, 720], [1600, 900]]);
+});
+test("PC time trial uses the complete configured field without spawning bonus boxes", () => {
+  for (let aiCount = 0; aiCount <= 3; aiCount++) {
+    const session = new PcSession();
+    session.settings.mode = "time-trial";
+    session.settings.aiCount = aiCount;
+    session.start();
+    assert.equal(session.race.racers.length, aiCount + 1);
+    assert.ok(session.race.racers.every((racer) => racer.zipperCount === session.race.laps));
+    assert.ok(session.race.pickups.every(({ kind }) => kind !== "item"));
+    assert.ok(session.race.pickups.some(({ kind }) => kind.endsWith("-nitro")));
+  }
+});
+test("PC AI burns collected nitro on a straight, reserves it before corners and uses Time Trial zippers", () => {
+  const route = new Circuit([[0, 0, 0], [0, 0, -200], [200, 0, -200], [200, 0, 0]].map((center) => ({ center, width: 16 })));
+  const create = (distance: number, mode: "normal" | "time-trial" = "normal", desktopStart = true) => {
+    const pose = route.sample(distance, 1.5);
+    const race = new Race(route, [{ kind: "big-nitro", position: [pose.x, pose.y, pose.z] }], 3,
+      { difficulty: 3, aiCount: 1, kartId: "tux", mode, desktopStart });
+    const ai = race.racers[1];
+    Object.assign(ai, pose, { routeDistance: distance, progress: distance, speed: 18, nitro: 7 });
+    race.phase = "racing";
+    race.step(fixedStep, emptyControls());
+    assert.equal(ai.nitro, 10);
+    return { race, ai };
+  };
+  const straight = create(30), corner = create(182), mobile = create(30, "normal", false);
+  for (let i = 0; i < 130; i++) for (const { race } of [straight, corner, mobile]) race.step(fixedStep, emptyControls());
+  assert.ok(straight.ai.speed > mobile.ai.speed + 3);
+  assert.ok(straight.ai.nitro < 9);
+  assert.equal(corner.ai.nitro, 10);
+  assert.equal(mobile.ai.nitro, 10);
+  const trial = create(30, "time-trial");
+  assert.equal(trial.ai.zipperCount, 2);
+  assert.ok(trial.ai.zipperTime > 4);
+  trial.race.step(fixedStep, emptyControls());
+  assert.equal(trial.ai.zipperCount, 2);
+  assert.ok(trial.ai.zipperTime < 4.5);
+});
+test("PC final lap announces once, pauses its cue and resets on a new race", (context) => {
+  const route = new Circuit([[0, 0, 0], [0, 0, -200], [200, 0, -200], [200, 0, 0]].map((center) => ({ center, width: 16 })));
+  const session = new PcSession(), audio = new GameAudio();
+  const cues: (string | boolean)[] = [];
+  const play: typeof audio_play = (id, path) => { if (id === "last-lap") cues.push(path); return true; };
+  const update: typeof audio_update = (id, _volume, _speed, paused) => { if (id === "last-lap") cues.push(paused); return true; };
+  const stop: typeof audio_stop = (id) => { if (id === "last-lap") cues.push("stop"); return true; };
+  Object.assign(globalThis, { audio_play: play, audio_update: update, audio_stop: stop });
+  context.after(() => { for (const name of ["audio_play", "audio_update", "audio_stop"]) Reflect.deleteProperty(globalThis, name); });
+  const enterLastLap = (laps: number) => {
+    const race = new Race(route, [], laps, { difficulty: 1, aiCount: 0, kartId: "tux", mode: "normal", desktopStart: true });
+    session.race = race; session.screen = "race";
+    race.phase = "racing"; race.elapsed = 40;
+    const pose = route.sample(0.05);
+    Object.assign(race.player, pose, { progress: route.length - 0.05, routeDistance: route.length - 0.05, speed: 0 });
+    race.step(fixedStep, emptyControls());
+    audio.update(session, 0);
+    return race;
+  };
+  const race = enterLastLap(2);
+  assert.ok(race.showLastLap);
+  assert.deepEqual(cues, ["audio/sfx/appear.ogg"]);
+  session.screen = "paused"; audio.update(session, 0.1);
+  assert.ok(race.showLastLap);
+  session.screen = "race"; audio.update(session, 0.1);
+  assert.deepEqual(cues.slice(1), [true, false]);
+  race.elapsed += 3;
+  audio.update(session, 0);
+  assert.equal(race.showLastLap, false);
+  assert.equal(cues.at(-1), "stop");
+  assert.equal(enterLastLap(1).showLastLap, false);
+  assert.ok(enterLastLap(2).showLastLap);
+  session.screen = "finished"; audio.update(session, 0);
+  assert.equal(cues.filter((cue) => cue === "audio/sfx/appear.ogg").length, 2);
+  assert.equal(cues.at(-1), "stop");
 });
 test("countdown forbids early acceleration and down brakes before reversing", () => {
   const race = new Race(circuit, []); race.start();
@@ -428,6 +551,48 @@ test("PC Grand Prix can finish a started round early and continues with the poin
   assert.match(game.texts.get("gp-standing-0-time") ?? "", /:/);
   game.click("gp-continue");
   assert.equal(game.texts.get("gp-race-round"), `Round 2 / ${menuData.grandPrix[0].tracks.length}`);
+});
+test("PC Grand Prix preserves Time Trial and blocks unsupported modes", () => {
+  for (const mode of ["time-trial", "soccer", "ghost"]) {
+    const game = load("en-US", "windows");
+    game.press("Enter"); game.press("Enter");
+    game.click(`gui:race_setup:mode-${mode}`);
+    game.click(`gui:tracks_and_gp:gp:${menuData.grandPrix[0].id}`);
+    if (mode === "time-trial") game.click("gui:gp_info:ai-spinner:down");
+    game.click("gui:gp_info:start");
+    if (mode === "time-trial") {
+      assert.match(game.texts.get("gp-race-round") ?? "", /^Round 1 /);
+      assert.equal(game.models.has("pepper"), true);
+      assert.equal(game.models.has("ocean"), false);
+    } else {
+      assert.ok(game.nodes.has("gui:confirm_dialog:confirm"));
+      assert.equal(game.models.has("track"), false);
+    }
+  }
+});
+test("PC random Grand Prix draws playable and distinct tracks and starts the displayed schedule", () => {
+  const game = load("en-US", "windows");
+  for (let i = 0; i < 3; i++) game.press("Enter");
+  game.click("gui:tracks_and_gp:rand-gp");
+  assert.equal(game.texts.get("mobile-page-title:text"), "Random Grand Prix");
+  const tracks = () => (game.texts.get("gp-tracks:text") ?? "").split("\n").map((name) => name.replace(/^\d+\. /, ""));
+  const first = tracks();
+  assert.equal(new Set(first).size, 4);
+  game.click("gui:gp_info:track-spinner:down");
+  assert.deepEqual(tracks(), first.slice(0, 3));
+  game.click("gui:gp_info:reroll");
+  const order = tracks();
+  assert.equal(new Set(order).size, 3);
+  game.click("gui:gp_info:start");
+  const models = new Set([game.models.get("track")]);
+  for (let n = 0; n < 2; n++) {
+    for (let i = 0; i < 126; i++) game.frame();
+    game.press("Escape"); game.click("end-race");
+    game.click("gp-continue");
+    models.add(game.models.get("track"));
+  }
+  assert.equal(models.size, 3);
+  assert.equal(game.texts.get("gp-race-round"), "Round 3 / 3");
 });
 test("source hierarchy composes rotation and nonuniform scale without inheriting LOD prototype offsets", () => {
   const document = parseXml(`<?xml version="1.0"?><scene><!-- ignored --><object name="a'b" xyz='1 2 3'/></scene>`);

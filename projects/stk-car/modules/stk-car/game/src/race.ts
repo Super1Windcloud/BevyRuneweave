@@ -1,6 +1,6 @@
 import { kartCenterHeight, resolveKartContacts } from "./kart-collision.js";
 import type { SceneWalls } from "./scene-walls.js";
-import { DesktopPowerups, powerupSpeedFactor, type PowerupStack } from "./powerups.js";
+import { activateZipper, DesktopPowerups, powerupSpeedFactor, type PowerupStack } from "./powerups.js";
 
 export interface Vec3 { x: number; y: number; z: number; }
 export interface RouteNode { center: readonly number[]; width: number; }
@@ -42,6 +42,7 @@ export const fixedStep = 1 / 120;
 const clockTolerance = 1e-9;
 const startPenaltySeconds = 1;
 const startupBoostSeconds = 5;
+export const lastLapCueSeconds = 3;
 export const emptyControls = (): Controls => ({ throttle: 0, steer: 0, brake: false, drift: false, nitro: false, rescue: false, useItem: false });
 export const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value));
 export function engineMaxSpeed(kartId: string, difficulty: number): number {
@@ -53,6 +54,10 @@ function hitsPickup(racer: Racer, pickup: Pickup, centerHeight: number): boolean
   const vertical = normal ? -dx * normal[0] + dy * normal[1] - dz * normal[2] : dy;
   // Item::hitKart halves the vertical component in the item's rotated frame.
   return dx * dx + dy * dy + dz * dz - 0.75 * vertical * vertical < 1.2;
+}
+function burnNitro(racer: Racer, dt: number): void {
+  const rate = racer.kartId === "wilber" ? 1 : racer.kartId === "pidgin" ? 1.67 : 1.25;
+  racer.nitro = Math.max(0, racer.nitro - dt * rate);
 }
 export function angleDelta(value: number): number { return Math.atan2(Math.sin(value), Math.cos(value)); }
 export function formatTime(seconds: number): string {
@@ -141,6 +146,8 @@ export class Race {
   endedEarly = false;
   lapTime = 0;
   readonly lapTimes: number[] = [];
+  lastLapSoundAt: number | undefined;
+  private lastLapNoticeAt: number | undefined;
   private startupBoost = 0;
   private startupInputRecorded = false;
   private readonly finishDistanceOffset: number;
@@ -150,7 +157,7 @@ export class Race {
     this.countdown = options.desktopStart ? 2 : 3;
     this.pickups = pickups.filter((pickup) => options.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
     const kartIds = [options.kartId, ...["tux", "pidgin", "wilber", "suzanne"].filter((id) => id !== options.kartId)];
-    const count = options.mode === "time-trial" ? 1 : clamp(Math.floor(options.aiCount), 0, 3) + 1;
+    const count = options.mode === "time-trial" && !options.desktopStart ? 1 : clamp(Math.floor(options.aiCount), 0, 3) + 1;
     this.racers = ["tux", "comet", "pepper", "ocean"].slice(0, count).map((id, index) => {
       const progress = -1.5 - Math.floor(index / 2) * 2;
       const lane = index % 2 ? 1.5 : -1.5;
@@ -171,6 +178,9 @@ export class Race {
     return !!this.options.desktopStart && this.player.falseStart && this.phase === "racing" && this.elapsed < startPenaltySeconds - clockTolerance;
   }
   get rank(): number { return this.ranking.indexOf(this.player) + 1; }
+  get showLastLap(): boolean {
+    return this.phase === "racing" && this.lastLapNoticeAt !== undefined && this.elapsed - this.lastLapNoticeAt < lastLapCueSeconds;
+  }
   get ranking(): Racer[] {
     return [...this.racers].sort((a, b) => this.endedEarly && (a === this.player || b === this.player) ? Number(a === this.player) - Number(b === this.player)
       : a.finishedAt !== null && b.finishedAt !== null ? a.finishedAt - b.finishedAt
@@ -268,6 +278,7 @@ export class Race {
       racer.stun = Math.max(0, racer.stun - dt);
       racer.wallImpact = Math.max(0, racer.wallImpact - dt);
       racer.boost = Math.max(0, racer.boost - dt);
+      racer.zipperTime = Math.max(0, racer.zipperTime - dt);
       this.powerups?.tickKart(racer, dt);
       const origin = this.sceneWalls && { x: racer.x, z: racer.z };
       if (i === 0) this.drive(racer, dt, playerControls);
@@ -312,7 +323,10 @@ export class Race {
     if (lap > Math.max(0, previousLap) && this.lapTimes.length < lap) {
       this.lapTimes.push(this.elapsed - this.lapTime);
       this.lapTime = this.elapsed;
+      if (this.options.desktopStart && this.laps > 1 && lap === this.laps - 1) this.lastLapNoticeAt = this.elapsed;
     }
+    if (this.options.desktopStart && this.laps > 1 && this.lastLapSoundAt === undefined &&
+        this.racers.some((racer) => racer.progress >= this.circuit.length * (this.laps - 1))) this.lastLapSoundAt = this.elapsed;
     if (player.finishedAt !== null) this.phase = "finished";
   }
   private hitSceneWall(racer: Racer, origin: { x: number; z: number }): void {
@@ -335,7 +349,11 @@ export class Race {
   private drive(racer: Racer, dt: number, controls: Controls): void {
     if (this.powerups && controls.useItem && racer.powerup) {
       this.powerups.use(racer, controls.itemRear ?? controls.lookBack ?? false, this.elapsed, this.ranking);
-    } else if (controls.useItem && racer.zipperCount > 0) { racer.zipperCount--; racer.boost = 3.5; racer.speed += 4.5; }
+    } else if (controls.useItem && racer.zipperCount > 0) {
+      racer.zipperCount--;
+      if (this.options.desktopStart) activateZipper(racer);
+      else { racer.boost = 3.5; racer.speed += 4.5; }
+    }
     if (!this.powerups && controls.useItem && racer.item) {
       const x = racer.x - Math.sin(racer.heading) * 2.5, z = racer.z + Math.cos(racer.heading) * 2.5;
       this.traps.push({ x, z, y: this.circuit.project(x, z, racer.segment).y, lifetime: 18, owner: racer.id });
@@ -355,7 +373,7 @@ export class Race {
     }
     const nitro = controls.nitro && racer.nitro > 0 && racer.speed > 3 && controls.throttle > 0;
     const light = racer.kartId === "wilber", heavy = racer.kartId === "pidgin";
-    if (nitro) racer.nitro = Math.max(0, racer.nitro - dt * (light ? 1 : heavy ? 1.67 : 1.25));
+    if (nitro) burnNitro(racer, dt);
     const boosting = nitro || racer.boost > 0, zipper = Math.min(1, racer.zipperTime);
     // STK keeps the startup speed increase for five seconds and fades it over five more.
     const startupFade = this.startupBoost ? clamp((2 * startupBoostSeconds - this.elapsed) / startupBoostSeconds, 0, 1) : 0;
@@ -406,9 +424,12 @@ export class Race {
     const turn = Math.abs(angleDelta(ahead.heading - racer.heading));
     if (this.powerups && racer.powerup) this.powerups.useAi(racer, this.elapsed, turn, this.ranking);
     const baseSpeed = 25 * [0.6, 0.8, 0.92, 1][clamp(Math.floor(this.options.difficulty), 0, 3)];
-    const targetSpeed = racer.stun > 0 ? 8 : (baseSpeed * (0.78 + index * 0.025) - Math.min(6, turn * 5)
-      + 15 * Math.min(1, racer.zipperTime)) * powerupSpeedFactor(racer);
-    racer.speed += clamp(targetSpeed - racer.speed, -16 * dt, 9 * dt);
+    const cruiseSpeed = baseSpeed * (0.78 + index * 0.025) - Math.min(6, turn * 5);
+    const speedFactor = powerupSpeedFactor(racer);
+    const nitro = this.options.desktopStart && racer.stun === 0 && racer.offRoad === 0 && speedFactor === 1 &&
+      racer.zipperTime === 0 && racer.speed >= cruiseSpeed * 0.85 && this.boostAiOnStraight(racer, turn, dt);
+    const targetSpeed = racer.stun > 0 ? 8 : (cruiseSpeed + (nitro ? 5 : 15 * Math.min(1, racer.zipperTime))) * speedFactor;
+    racer.speed += clamp(targetSpeed - racer.speed, -16 * dt, (nitro ? 15 : 9) * dt);
     const distance = racer.speed * dt;
     const lane = racer.lane + Math.sin(this.elapsed * 0.7 + index) * 0.3;
     const origin = this.circuit.sample(racer.routeDistance, lane), pose = this.circuit.sample(racer.routeDistance + distance, lane);
@@ -420,5 +441,19 @@ export class Race {
     racer.z += pose.z - origin.z + sin * (racer.sideSpeed + correction) * dt;
     racer.heading += angleDelta(pose.heading - racer.heading) * (1 - Math.exp(-dt * 9));
     racer.pitch = pose.pitch;
+  }
+  private boostAiOnStraight(racer: Racer, turn: number, dt: number): boolean {
+    const ahead = this.circuit.sample(racer.routeDistance + Math.max(26, racer.speed * 1.5));
+    if (turn > 0.24 || Math.abs(angleDelta(ahead.heading - racer.heading)) > 0.24) return false;
+    if (racer.zipperCount > 0 && this.options.difficulty >= 1) {
+      racer.zipperCount--;
+      activateZipper(racer);
+      return false;
+    }
+    const reserve = [Infinity, 0, 4, 8][this.options.difficulty] ?? Infinity;
+    const remaining = this.circuit.length * this.laps - racer.progress;
+    if (racer.nitro <= (remaining > racer.speed * 8 ? reserve : 0) || this.options.difficulty === 0) return false;
+    burnNitro(racer, dt);
+    return true;
   }
 }

@@ -106,6 +106,33 @@ test("PC race and Grand Prix finishes publish scores once and skip abandoned run
   }
 });
 
+test("PC Time Trial records and replays AI fields separately from solo and normal cups", () => {
+  const files = new Map<string, string>(), store = memoryStore(files), session = new PcSession(false, store);
+  const single = { ...timeTrial, aiCount: 2 };
+  assert.ok(session.prepareScoreRace(single));
+  session.start(); finishRound(session, 66);
+  assert.equal(memoryStore(files).entries(single)[0].seconds, 66);
+  assert.deepEqual(store.entries(timeTrial), []);
+  const normal: ScoreRules = { id: menuData.grandPrix[0].id, mode: "grand-prix", aiCount: 1, sprint: true, difficulty: 2 };
+  const trial = { ...normal, raceMode: "time-trial", aiCount: 0 } as const;
+  assert.ok(store.record(normal, { ...driver, seconds: 150 }).saved);
+  assert.ok(session.prepareScoreRace(trial));
+  const gp = session.grandPrix!;
+  for (const _course of gp.rounds) {
+    session.start();
+    assert.equal(session.race.options.mode, "time-trial");
+    assert.equal(session.race.racers.length, 1);
+    assert.equal(session.race.player.zipperCount, 1);
+    finishRound(session, 30);
+    gp.nextRound();
+  }
+  const reloaded = memoryStore(files);
+  assert.equal(reloaded.entries(normal)[0].seconds, 150);
+  assert.equal(reloaded.entries(trial)[0].seconds, 30 * gp.rounds.length);
+  assert.equal(reloaded.list("grand-prix").length, 2);
+  assert.equal(store.record({ ...normal, aiCount: 4 }, { ...driver, seconds: 10 }).saved, false);
+});
+
 test("PC leaderboard tabs, score details and start use the saved race setup", () => {
   const game = load("en-US", "windows"), store = memoryStore(game.saved);
   const normal = { ...lighthouse, reverse: true, aiCount: 1, laps: 2, difficulty: 3 };

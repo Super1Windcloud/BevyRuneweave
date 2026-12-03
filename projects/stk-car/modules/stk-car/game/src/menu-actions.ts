@@ -1,10 +1,12 @@
 import { menuData } from "./menu-data.js";
 import { setUiLanguage, sourceText, tr } from "./localization.js";
 import { optionPages, optionTabs, trackSections } from "./menu-state.js";
-import type { PcSession, Screen } from "./session.js";
+import { applyWindowSize, windowSizes, type PcSession, type Screen } from "./session.js";
 import { courseFor, courses } from "./courses.js";
 import { bindingConflict, isKeyAction, sensedKey } from "./keyboard.js";
 import { resetCameraProfile } from "./camera-settings.js";
+import { maxProfiles } from "./profiles.js";
+import { drawGrandPrixTracks, randomGrandPrixId } from "./grand-prix.js";
 
 function bindingAction(session: PcSession) {
   const dialog = session.menu.dialog;
@@ -79,19 +81,26 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   } else if (page === "gp_info" && id === "single-race") {
     m.trackSection = "races";
     session.back();
+  } else if (page === "gp_info" && id === "reroll") {
+    m.randomTracks = drawGrandPrixTracks(m.randomTracks.length);
   } else if (page === "gp_info" && id === "sprint") {
     m.grandPrixSprint = !m.grandPrixSprint;
   } else if (page === "gp_info" && id === "start") {
-    if (session.beginGrandPrix()) start();
+    if (!mobile && !["normal", "time-trial"].includes(m.raceMode)) popup("confirm_dialog", tr("Choose Normal Race or Time Trial for a Grand Prix.", "请先为大奖赛选择普通赛或计时赛。"), "preview");
+    else if (session.beginGrandPrix()) start();
     else popup("confirm_dialog", tr("This Grand Prix needs one local player and playable tracks.", "大奖赛需要一名本地玩家，且全部赛道须可比赛。"), "preview");
   } else if (id === "start" && page === "track_info") {
     if (courseFor(m.track)) {
       if (m.players !== 1 || !["normal", "time-trial"].includes(m.raceMode)) popup("confirm_dialog", tr("Choose Singleplayer and select Normal Race or Time Trial.", "请选择单人游戏，再选择正常比赛或竞速模式。"), "preview");
-      else if (m.raceMode === "normal" && m.number("ai-spinner", session) > 3) popup("confirm_dialog", tr("Set AI karts to three or fewer to start the race.", "请将 AI 赛车数量设为 3 或更少，再开始比赛。"), "preview");
+      else if ((!mobile || m.raceMode === "normal") && m.number("ai-spinner", session) > 3) popup("confirm_dialog", tr("Set AI karts to three or fewer to start the race.", "请将 AI 赛车数量设为 3 或更少，再开始比赛。"), "preview");
       else { session.settings.trackId = m.track; start(); }
     }
   } else if (id === "random_track") selectTrack(courses[Math.floor(Math.random() * courses.length)].id);
-  else if (id === "rand-gp") { m.grandPrix = menuData.grandPrix[0].id; go("gp_info"); }
+  else if (id === "rand-gp") {
+    m.grandPrix = mobile ? menuData.grandPrix[0].id : randomGrandPrixId;
+    if (!mobile) m.randomTracks = drawGrandPrixTracks(m.randomTracks.length || 4);
+    go("gp_info");
+  }
   else if (id.startsWith("group:") || id.startsWith("filter:")) { m.values[m.key("group")] = id.split(":")[1]; m.listPages = {}; }
   else if (id.startsWith("score-mode:")) { m.scoreMode = id.slice(11); }
   else if (id.startsWith("tab_") && page === "high_score_selection") {
@@ -99,7 +108,16 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
     if (!mobile) { session.refreshScores(); m.status = ""; }
   }
   else if (id.startsWith("tab_") && page === "addons_screen") { m.values["addon-category"] = id; }
-  else if (id.startsWith("resolution:")) { m.values.resolution = id.slice(11); m.preview(); }
+  else if (page === "options_display" && id.startsWith("resolution:")) {
+    m.values.resolution = id.slice(11);
+    if (mobile) m.preview(); else m.status = "";
+  } else if (!mobile && page === "options_display" && id === "apply_resolution") {
+    const size = windowSizes.find((candidate) => candidate === (m.values.resolution ?? session.settings.windowSize ?? windowSizes[0]));
+    if (size && applyWindowSize(size)) {
+      session.settings.windowSize = size;
+      m.status = tr("Window size applied.", "已应用窗口尺寸。");
+    } else m.status = tr("The runtime could not change the window size.", "运行时未能调整窗口尺寸。");
+  }
   else if (id.startsWith("score:")) {
     if (mobile) popup("high_score_info_dialog", sourceText(m.selectedTrack.name));
     else {
@@ -115,11 +133,20 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   else if (id.startsWith("achievement:")) { m.achievement = Number(id.slice(12)); popup("achievement_progress_dialog", sourceText(menuData.achievements[m.achievement]?.name ?? "Achievements")); }
   else if (id.startsWith("language:")) {
     session.settings.language = id.slice(9) as typeof session.settings.language; setUiLanguage(session.settings.language);
-  } else if (id.startsWith("profile:")) { m.player = Number(id.slice(8)); }
+  } else if (id.startsWith("profile:")) {
+    const player = Number(id.slice(8));
+    if (m.profiles[player] && player !== m.player && !session.updateProfiles(m.profiles, player))
+      m.status = tr("Could not save the selected player.", "未能保存当前玩家。");
+    else m.status = "";
+  }
   else if (id === "new_user" || id === "rename" && ["user_screen", "user_screen_tab"].includes(page)) {
     popup("general_text_field_dialog", sourceText(id === "new_user" ? "Add player" : "Rename"), id === "new_user" ? "new-player" : "rename-player");
-    m.setText("textfield", id === "new_user" ? `${tr("Player", "玩家")} ${m.profiles.length + 1}` : m.profiles[m.player]);
-  } else if (id === "delete" && ["user_screen", "user_screen_tab"].includes(page)) popup("confirm_dialog", tr("Remove this local player from the menu?", "从菜单中移除此本地玩家？"), "delete-player");
+    m.setText("textfield", id === "new_user" ? `${tr("Player", "玩家")} ${m.profiles.length + 1}` : m.profile.name);
+  } else if (id === "delete" && ["user_screen", "user_screen_tab"].includes(page)) {
+    if (m.profiles.length > 1) popup("confirm_dialog", mobile ? tr("Remove this local player from the menu?", "从菜单中移除此本地玩家？")
+      : tr("Delete this player and their story trophies?", "删除该玩家及其故事奖杯？"), "delete-player");
+    else m.status = tr("Keep at least one local player.", "至少保留一名本地玩家。");
+  }
   else if (id === "default_kart_color") { popup("custom_camera_settings", sourceText("Kart color"), "kart-color"); m.preview(); }
   else if (id === "ok" && page === "user_screen") session.back();
   else if (id === "password_reset") popup("recovery_input", sourceText("Account Recovery"));
@@ -180,12 +207,17 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   else if (m.dialog && id === "ok" && page === "general_text_field_dialog") {
     const name = m.text("textfield").trim().slice(0, 32), purpose = m.dialog.purpose;
     if (!name) m.status = tr("Please enter a name.", "请输入名称。");
-    else {
-      if (purpose === "new-player") { m.profiles.push(name); m.player = m.profiles.length - 1; }
-      if (purpose === "rename-player") m.profiles[m.player] = name;
-      if (purpose === "gp-name") { m.draftName = name; m.draftTracks = []; m.close(); go("edit_gp"); }
-      else m.close();
-    }
+    else if (purpose === "new-player" || purpose === "rename-player") {
+      const creating = purpose === "new-player", profiles = [...m.profiles];
+      const index = creating ? profiles.length : m.player;
+      if (creating && index >= maxProfiles) m.status = tr("The player list is full.", "本地玩家列表已满。");
+      else {
+        profiles[index] = { name, story: creating ? {} : m.profile.story };
+        if (session.updateProfiles(profiles, index)) m.close();
+        else m.status = tr("Could not save this player.", "未能保存此玩家。");
+      }
+    } else if (purpose === "gp-name") { m.draftName = name; m.draftTracks = []; m.close(); go("edit_gp"); }
+    else m.close();
   } else if (m.dialog && id === "confirm") {
     const purpose = m.dialog.purpose;
     if (purpose === "quit") { app_request_exit(); m.close(); }
@@ -195,7 +227,11 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
       session.refreshScores();
       if (!saved) m.status = tr("Some scores could not be removed. Try again.", "部分成绩删除失败，请重试。");
     }
-    else if (purpose === "delete-player" && m.profiles.length > 1) { m.profiles.splice(m.player, 1); m.player = 0; m.close(); }
+    else if (purpose === "delete-player" && m.profiles.length > 1) {
+      const saved = session.updateProfiles(m.profiles.filter((_, index) => index !== m.player), 0);
+      m.close();
+      if (!saved) m.status = tr("Could not delete this player.", "未能删除此玩家。");
+    }
     else { m.close(); m.preview(); }
   } else if (!mobile && bindingAction(session) && (id === "assignEsc" || id === "assignNone")) assignBinding(session, id === "assignEsc" ? "Escape" : null);
   else if (m.dialog && ["apply", "accept", "assignEsc", "assignNone", "ok"].includes(id)) { m.close(); }

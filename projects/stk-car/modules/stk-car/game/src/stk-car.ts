@@ -3,7 +3,7 @@ import { DesktopKeyboard, pressedBinding } from "./keyboard.js";
 import { mountHud, pollButtons, readLayout, updateHud, updateTouchControls, updatePerformance, updateResourceStatus } from "./hud.js";
 import { FrameProfiler, type FrameMetrics } from "./performance.js";
 import { angleDelta, engineMaxSpeed, fixedStep, interpolate, type PickupPlacement, type Pose, type Race } from "./race.js";
-import { PcSession, parseSettings } from "./session.js";
+import { applyWindowSize, PcSession, parseSettings } from "./session.js";
 import { trackData } from "./track-data.js";
 import { GameAudio } from "./sound.js";
 import { advanceWheelSpin, DesktopRaceCamera, kartFrame, raceCamera, wheelTransform } from "./kart-transform.js";
@@ -13,7 +13,6 @@ import { resources } from "./resources.js";
 import { kartBackdropTransform, kartPreviewCamera } from "./kart-layout.js";
 import { type Course, type MapScene, courseFor, courseModelPaths, sceneFor } from "./courses.js";
 import { Weather, weatherModel } from "./weather.js";
-import { parseStoryProgress, storyStorageKey } from "./story.js";
 import { powerupModels } from "./powerups.js";
 
 const callbacks = globalThis as unknown as RuneweaveCallbacks;
@@ -46,7 +45,8 @@ let preparedTrack: { id: string; models: string[] } | undefined;
 type SceneWarmup = { models: string[]; elapsed: number; firstReadyFrame: number };
 let preparedRace: { key: string; actors: string[]; models: string[]; prewarm: SceneWarmup | undefined } | undefined;
 let detailWarmup: SceneWarmup | undefined;
-let warmup: (SceneWarmup & { target: "race" | "scene-preview" }) | undefined;
+let warmup: (SceneWarmup & { target: "race" | "scene-preview"; keepTrackDetails: boolean }) | undefined;
+const loadingPromptDelay = 0.15;
 const canWaitForScene = typeof scene_models_state === "function" && typeof scene_render_ready_frame === "function";
 let supportsSunShadows = true;
 function setEnvironment(lighting: MapScene["environment"], shadows: boolean): boolean {
@@ -95,6 +95,7 @@ function setPickupTransform(id: string, pickup: PickupPlacement, visible: boolea
 }
 function refreshUi(): void {
   if (session.screen !== "downloading") pendingLoad = undefined;
+  if (warmup?.keepTrackDetails && session.screen === "scene-loading" && warmup.elapsed < loadingPromptDelay) return;
   if (warmup && session.screen !== "scene-loading" ||
       scenePreview && session.screen !== "scene-preview" && session.screen !== "scene-loading") {
     warmup = undefined; scenePreview = undefined; clearScene();
@@ -269,9 +270,15 @@ function loadScene(load: SceneLoad): void {
 }
 function presentScene(target: "race" | "scene-preview", models: string[], origin: PcSession["screen"]): void {
   if (canWaitForScene) {
-    warmup = { target, models, elapsed: 0, firstReadyFrame: 0 };
+    const keepTrackDetails = !mobile && target === "race" && origin === "track-info" && mountedScreen === "track-info";
+    warmup = { target, models, elapsed: 0, firstReadyFrame: 0, keepTrackDetails };
     session.returnScreen = session.storyChapter ? "menu" : session.grandPrix ? "gp-ready" : origin === "paused" || origin === "finished" ? "track-info" : origin;
     session.screen = "scene-loading";
+    if (keepTrackDetails) {
+      // The opaque details page already covers the scene while the race camera warms up.
+      detailWarmup = undefined;
+      scene_set_3d_enabled(true);
+    }
   } else session.screen = target;
   refreshUi();
 }
@@ -386,9 +393,10 @@ function load(): void {
   sound.reset();
   const stored = storage_read("pc-race-settings-v1");
   session.settings = parseSettings(stored.state === "ok" ? stored.value : "{}"); session.screen = "main";
-  const story = storage_read(storyStorageKey);
-  session.storyProgress = parseStoryProgress(story.state === "ok" ? story.value : "{}");
-  session.storyChapter = undefined; session.storyResult = undefined; session.storySaveFailed = false;
+  delete session.menu.values.resolution;
+  if (!mobile && session.settings.windowSize) applyWindowSize(session.settings.windowSize);
+  session.loadProfiles();
+  session.storyChapter = undefined; session.storyResult = undefined;
   keyboard = new DesktopKeyboard();
   session.grandPrix = undefined;
   session.menu.track = session.settings.trackId;
@@ -413,7 +421,7 @@ function updateGame(frameDt: number): void {
     if (session.menu.editing) session.menu.editing = ""; else session.back(); refreshUi(); return;
   }
   const previousScreen = session.screen;
-  pollButtons();
+  if (previousScreen !== "scene-loading" || mountedScreen === "scene-loading") pollButtons();
   // Honor Back/selection input before a completed download can replace the current menu.
   const resourcesChanged = resources.tick(); resourceStatus();
   if (session.screen === "downloading" && pendingLoad?.paths.every((path) => resources.ready(path))) { loadScene(pendingLoad); return; }

@@ -1,4 +1,4 @@
-import { clamp, type Racer } from "./race.js";
+import { clamp, lastLapCueSeconds, type Racer } from "./race.js";
 import type { PcSession } from "./session.js";
 import { trackData } from "./track-data.js";
 import { resources } from "./resources.js";
@@ -19,6 +19,8 @@ export class GameAudio {
   private phase = "";
   private countdown = 0;
   private race?: PcSession["race"];
+  private lastLapPlayed = false;
+  private lastLapVoice = false;
   private falseStart = false;
   private nitroReserve = 0;
   private item: boolean | NonNullable<Racer["powerup"]> = false;
@@ -26,13 +28,27 @@ export class GameAudio {
   private clock = 0;
   private stateClock = 0;
   private reported = "";
-  reset(): void { audio_clear(); this.music = ""; this.engine = false; this.nitro = false; this.skid = false; this.phase = ""; this.clock = 0; this.race = undefined; }
+  reset(): void { audio_clear(); this.music = ""; this.engine = false; this.nitro = false; this.skid = false; this.phase = ""; this.clock = 0; this.race = undefined; this.lastLapVoice = false; }
   update(session: PcSession, dt: number): void {
     const { settings, race, screen } = session, player = race.player;
     effectVolume = settings.sfxVolume;
     const inRace = screen === "race" || screen === "paused" || ["options", "help"].includes(screen) && session.returnScreen === "paused";
     const paused = inRace && screen !== "race";
     const pauseChanged = this.paused !== paused;
+    if (inRace && this.race !== race) {
+      if (this.lastLapVoice) audio_stop("last-lap");
+      this.lastLapVoice = false; this.lastLapPlayed = false;
+      this.race = race; this.phase = ""; this.falseStart = false; this.item = false;
+    }
+    const withinCue = inRace && race.lastLapSoundAt !== undefined && race.elapsed - race.lastLapSoundAt < lastLapCueSeconds;
+    if (withinCue && !this.lastLapPlayed && !paused) {
+      this.lastLapPlayed = true;
+      this.lastLapVoice = settings.sfxVolume > 0 && audio_play("last-lap", "audio/sfx/appear.ogg", false, settings.sfxVolume);
+    }
+    if (this.lastLapVoice) {
+      if (!withinCue || race.phase === "finished") { audio_stop("last-lap"); this.lastLapVoice = false; }
+      else if (pauseChanged) audio_update("last-lap", settings.sfxVolume, 1, paused);
+    }
     let source: string = inRace ? session.course.music : trackData.audio.menu;
     if (screen === "finished") {
       const won = session.storyResult?.passed ?? (!race.endedEarly && race.rank === 1);
@@ -48,7 +64,6 @@ export class GameAudio {
       this.musicVolume = settings.musicVolume; this.paused = paused;
       audio_update("music", settings.musicVolume, 1, paused);
     }
-    if (inRace && this.race !== race) { this.race = race; this.phase = ""; this.falseStart = false; this.item = false; }
     if (screen === "race") {
       const count = race.options.desktopStart ? (race.startSignal === "ready" ? 2 : 1) : Math.ceil(race.countdown);
       if (race.phase === "countdown" && (this.phase !== "countdown" || count !== this.countdown)) menuSound("pre_start_race");

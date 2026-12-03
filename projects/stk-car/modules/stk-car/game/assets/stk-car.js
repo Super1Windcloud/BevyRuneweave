@@ -79,6 +79,10 @@
   }
 
   // modules/stk-car/game/src/powerups.ts
+  function activateZipper(racer) {
+    racer.speed += 4.5;
+    racer.zipperTime = 4.5;
+  }
   var powerupModels = {
     bowling: "models/race-bowling.glb",
     bubblegum: "models/race-gum.glb",
@@ -136,15 +140,13 @@
       racer.shieldTime = Math.max(0, racer.shieldTime - dt);
       racer.gumTime = Math.max(0, racer.gumTime - dt);
       racer.parachuteTime = Math.max(0, racer.parachuteTime - dt);
-      racer.zipperTime = Math.max(0, racer.zipperTime - dt);
     }
     use(racer, rear, time, ranking) {
       const item = racer.powerup;
       if (!item || racer.finishedAt !== null) return;
       switch (item.kind) {
         case "zipper":
-          racer.speed += 4.5;
-          racer.zipperTime = 4.5;
+          activateZipper(racer);
           break;
         case "bubblegum":
           if (rear) {
@@ -281,6 +283,7 @@
   var clockTolerance = 1e-9;
   var startPenaltySeconds = 1;
   var startupBoostSeconds = 5;
+  var lastLapCueSeconds = 3;
   var emptyControls = () => ({ throttle: 0, steer: 0, brake: false, drift: false, nitro: false, rescue: false, useItem: false });
   var clamp = (value, low, high) => Math.max(low, Math.min(high, value));
   function engineMaxSpeed(kartId, difficulty) {
@@ -291,6 +294,10 @@
     const normal = pickup.normal;
     const vertical = normal ? -dx * normal[0] + dy * normal[1] - dz * normal[2] : dy;
     return dx * dx + dy * dy + dz * dz - 0.75 * vertical * vertical < 1.2;
+  }
+  function burnNitro(racer, dt) {
+    const rate = racer.kartId === "wilber" ? 1 : racer.kartId === "pidgin" ? 1.67 : 1.25;
+    racer.nitro = Math.max(0, racer.nitro - dt * rate);
   }
   function angleDelta(value) {
     return Math.atan2(Math.sin(value), Math.cos(value));
@@ -384,7 +391,7 @@
       this.countdown = options.desktopStart ? 2 : 3;
       this.pickups = pickups.filter((pickup) => options.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
       const kartIds2 = [options.kartId, ...["tux", "pidgin", "wilber", "suzanne"].filter((id) => id !== options.kartId)];
-      const count = options.mode === "time-trial" ? 1 : clamp(Math.floor(options.aiCount), 0, 3) + 1;
+      const count = options.mode === "time-trial" && !options.desktopStart ? 1 : clamp(Math.floor(options.aiCount), 0, 3) + 1;
       this.racers = ["tux", "comet", "pepper", "ocean"].slice(0, count).map((id, index) => {
         const progress = -1.5 - Math.floor(index / 2) * 2;
         const lane = index % 2 ? 1.5 : -1.5;
@@ -434,6 +441,8 @@
     endedEarly = false;
     lapTime = 0;
     lapTimes = [];
+    lastLapSoundAt;
+    lastLapNoticeAt;
     startupBoost = 0;
     startupInputRecorded = false;
     finishDistanceOffset;
@@ -449,6 +458,9 @@
     }
     get rank() {
       return this.ranking.indexOf(this.player) + 1;
+    }
+    get showLastLap() {
+      return this.phase === "racing" && this.lastLapNoticeAt !== void 0 && this.elapsed - this.lastLapNoticeAt < lastLapCueSeconds;
     }
     get ranking() {
       return [...this.racers].sort((a, b) => this.endedEarly && (a === this.player || b === this.player) ? Number(a === this.player) - Number(b === this.player) : a.finishedAt !== null && b.finishedAt !== null ? a.finishedAt - b.finishedAt : a.finishedAt !== null ? -1 : b.finishedAt !== null ? 1 : b.progress - a.progress);
@@ -564,6 +576,7 @@
         racer.stun = Math.max(0, racer.stun - dt);
         racer.wallImpact = Math.max(0, racer.wallImpact - dt);
         racer.boost = Math.max(0, racer.boost - dt);
+        racer.zipperTime = Math.max(0, racer.zipperTime - dt);
         this.powerups?.tickKart(racer, dt);
         const origin = this.sceneWalls && { x: racer.x, z: racer.z };
         if (i === 0) this.drive(racer, dt, playerControls);
@@ -611,7 +624,9 @@
       if (lap > Math.max(0, previousLap) && this.lapTimes.length < lap) {
         this.lapTimes.push(this.elapsed - this.lapTime);
         this.lapTime = this.elapsed;
+        if (this.options.desktopStart && this.laps > 1 && lap === this.laps - 1) this.lastLapNoticeAt = this.elapsed;
       }
+      if (this.options.desktopStart && this.laps > 1 && this.lastLapSoundAt === void 0 && this.racers.some((racer) => racer.progress >= this.circuit.length * (this.laps - 1))) this.lastLapSoundAt = this.elapsed;
       if (player.finishedAt !== null) this.phase = "finished";
     }
     hitSceneWall(racer, origin) {
@@ -635,8 +650,11 @@
         this.powerups.use(racer, controls.itemRear ?? controls.lookBack ?? false, this.elapsed, this.ranking);
       } else if (controls.useItem && racer.zipperCount > 0) {
         racer.zipperCount--;
-        racer.boost = 3.5;
-        racer.speed += 4.5;
+        if (this.options.desktopStart) activateZipper(racer);
+        else {
+          racer.boost = 3.5;
+          racer.speed += 4.5;
+        }
       }
       if (!this.powerups && controls.useItem && racer.item) {
         const x = racer.x - Math.sin(racer.heading) * 2.5, z = racer.z + Math.cos(racer.heading) * 2.5;
@@ -660,7 +678,7 @@
       }
       const nitro = controls.nitro && racer.nitro > 0 && racer.speed > 3 && controls.throttle > 0;
       const light = racer.kartId === "wilber", heavy = racer.kartId === "pidgin";
-      if (nitro) racer.nitro = Math.max(0, racer.nitro - dt * (light ? 1 : heavy ? 1.67 : 1.25));
+      if (nitro) burnNitro(racer, dt);
       const boosting = nitro || racer.boost > 0, zipper = Math.min(1, racer.zipperTime);
       const startupFade = this.startupBoost ? clamp((2 * startupBoostSeconds - this.elapsed) / startupBoostSeconds, 0, 1) : 0;
       const baseSpeed = engineMaxSpeed(racer.kartId, this.options.difficulty);
@@ -708,8 +726,11 @@
       const turn = Math.abs(angleDelta(ahead.heading - racer.heading));
       if (this.powerups && racer.powerup) this.powerups.useAi(racer, this.elapsed, turn, this.ranking);
       const baseSpeed = 25 * [0.6, 0.8, 0.92, 1][clamp(Math.floor(this.options.difficulty), 0, 3)];
-      const targetSpeed = racer.stun > 0 ? 8 : (baseSpeed * (0.78 + index * 0.025) - Math.min(6, turn * 5) + 15 * Math.min(1, racer.zipperTime)) * powerupSpeedFactor(racer);
-      racer.speed += clamp(targetSpeed - racer.speed, -16 * dt, 9 * dt);
+      const cruiseSpeed = baseSpeed * (0.78 + index * 0.025) - Math.min(6, turn * 5);
+      const speedFactor = powerupSpeedFactor(racer);
+      const nitro = this.options.desktopStart && racer.stun === 0 && racer.offRoad === 0 && speedFactor === 1 && racer.zipperTime === 0 && racer.speed >= cruiseSpeed * 0.85 && this.boostAiOnStraight(racer, turn, dt);
+      const targetSpeed = racer.stun > 0 ? 8 : (cruiseSpeed + (nitro ? 5 : 15 * Math.min(1, racer.zipperTime))) * speedFactor;
+      racer.speed += clamp(targetSpeed - racer.speed, -16 * dt, (nitro ? 15 : 9) * dt);
       const distance = racer.speed * dt;
       const lane = racer.lane + Math.sin(this.elapsed * 0.7 + index) * 0.3;
       const origin = this.circuit.sample(racer.routeDistance, lane), pose = this.circuit.sample(racer.routeDistance + distance, lane);
@@ -720,6 +741,20 @@
       racer.z += pose.z - origin.z + sin * (racer.sideSpeed + correction) * dt;
       racer.heading += angleDelta(pose.heading - racer.heading) * (1 - Math.exp(-dt * 9));
       racer.pitch = pose.pitch;
+    }
+    boostAiOnStraight(racer, turn, dt) {
+      const ahead = this.circuit.sample(racer.routeDistance + Math.max(26, racer.speed * 1.5));
+      if (turn > 0.24 || Math.abs(angleDelta(ahead.heading - racer.heading)) > 0.24) return false;
+      if (racer.zipperCount > 0 && this.options.difficulty >= 1) {
+        racer.zipperCount--;
+        activateZipper(racer);
+        return false;
+      }
+      const reserve = [Infinity, 0, 4, 8][this.options.difficulty] ?? Infinity;
+      const remaining = this.circuit.length * this.laps - racer.progress;
+      if (racer.nitro <= (remaining > racer.speed * 8 ? reserve : 0) || this.options.difficulty === 0) return false;
+      burnNitro(racer, dt);
+      return true;
     }
   };
 
@@ -1181,6 +1216,8 @@
     phase = "";
     countdown = 0;
     race;
+    lastLapPlayed = false;
+    lastLapVoice = false;
     falseStart = false;
     nitroReserve = 0;
     item = false;
@@ -1197,6 +1234,7 @@
       this.phase = "";
       this.clock = 0;
       this.race = void 0;
+      this.lastLapVoice = false;
     }
     update(session2, dt) {
       const { settings, race, screen } = session2, player = race.player;
@@ -1204,6 +1242,26 @@
       const inRace = screen === "race" || screen === "paused" || ["options", "help"].includes(screen) && session2.returnScreen === "paused";
       const paused = inRace && screen !== "race";
       const pauseChanged = this.paused !== paused;
+      if (inRace && this.race !== race) {
+        if (this.lastLapVoice) audio_stop("last-lap");
+        this.lastLapVoice = false;
+        this.lastLapPlayed = false;
+        this.race = race;
+        this.phase = "";
+        this.falseStart = false;
+        this.item = false;
+      }
+      const withinCue = inRace && race.lastLapSoundAt !== void 0 && race.elapsed - race.lastLapSoundAt < lastLapCueSeconds;
+      if (withinCue && !this.lastLapPlayed && !paused) {
+        this.lastLapPlayed = true;
+        this.lastLapVoice = settings.sfxVolume > 0 && audio_play("last-lap", "audio/sfx/appear.ogg", false, settings.sfxVolume);
+      }
+      if (this.lastLapVoice) {
+        if (!withinCue || race.phase === "finished") {
+          audio_stop("last-lap");
+          this.lastLapVoice = false;
+        } else if (pauseChanged) audio_update("last-lap", settings.sfxVolume, 1, paused);
+      }
       let source = inRace ? session2.course.music : trackData.audio.menu;
       if (screen === "finished") {
         const won = session2.storyResult?.passed ?? (!race.endedEarly && race.rank === 1);
@@ -1223,12 +1281,6 @@
         this.musicVolume = settings.musicVolume;
         this.paused = paused;
         audio_update("music", settings.musicVolume, 1, paused);
-      }
-      if (inRace && this.race !== race) {
-        this.race = race;
-        this.phase = "";
-        this.falseStart = false;
-        this.item = false;
       }
       if (screen === "race") {
         const count = race.options.desktopStart ? race.startSignal === "ready" ? 2 : 1 : Math.ceil(race.countdown);
@@ -1381,6 +1433,67 @@
     return [scene.trackModel, ...scene.trackModelParts ?? [], scene.skyModel].filter(Boolean);
   }
 
+  // modules/stk-car/game/src/grand-prix.ts
+  var desktopPoints = [[0], [1, 0], [2, 1, 0], [4, 2, 1, 0]];
+  var mobilePoints = [5, 3, 2, 1];
+  var randomGrandPrixId = "random";
+  function drawGrandPrixTracks(count, keep = []) {
+    const rounds = keep.slice(0, count), available = courses.filter((course) => !rounds.includes(course));
+    while (rounds.length < count && available.length) rounds.push(available.splice(Math.floor(Math.random() * available.length), 1)[0]);
+    return rounds;
+  }
+  function grandPrixCourses(id) {
+    const tracks = menuData.grandPrix.find((event) => event.id === id)?.tracks ?? [];
+    const courses2 = tracks.map(courseFor).filter((course) => course !== void 0);
+    return courses2.length === tracks.length ? courses2 : [];
+  }
+  var GrandPrix = class {
+    constructor(name, rounds, sprint, desktopRules = true, id = "", mode = "normal") {
+      this.name = name;
+      this.rounds = rounds;
+      this.sprint = sprint;
+      this.desktopRules = desktopRules;
+      this.id = id;
+      this.mode = mode;
+    }
+    name;
+    rounds;
+    sprint;
+    desktopRules;
+    id;
+    mode;
+    roundIndex = 0;
+    completedRounds = 0;
+    skippedRounds = 0;
+    standingsById = /* @__PURE__ */ new Map();
+    get course() {
+      return this.rounds[this.roundIndex];
+    }
+    get finished() {
+      return this.completedRounds === this.rounds.length;
+    }
+    get standings() {
+      return [...this.standingsById.values()].sort((a, b) => b.points - a.points || (this.desktopRules ? a.totalTime - b.totalTime : b.wins - a.wins));
+    }
+    scoreRound(race) {
+      if (this.completedRounds !== this.roundIndex || race.phase !== "finished") return;
+      if (race.endedEarly) this.skippedRounds++;
+      const points = this.desktopRules ? desktopPoints[race.racers.length - 1] : mobilePoints;
+      race.ranking.forEach((racer, rank) => {
+        const standing = this.standingsById.get(racer.id) ?? { id: racer.id, kartId: racer.kartId, points: 0, wins: 0, lastPoints: 0, totalTime: 0 };
+        standing.lastPoints = points[rank];
+        standing.points += standing.lastPoints;
+        standing.totalTime += race.resultTime(racer, rank);
+        if (rank === 0) standing.wins++;
+        this.standingsById.set(racer.id, standing);
+      });
+      this.completedRounds++;
+    }
+    nextRound() {
+      if (this.completedRounds === this.roundIndex + 1 && !this.finished) this.roundIndex++;
+    }
+  };
+
   // modules/stk-car/game/src/camera-settings.ts
   var cameraPresets = ["custom", "standard", "drone"];
   var cameraRanges = {
@@ -1465,6 +1578,10 @@
     ["lap", "Lap Trial", "mode_laptrial"]
   ];
   var trackSections = ["races", "scenes", "grand-prix"];
+  var minimapPlacements = ["bottom-left", "right", "hidden", "center"];
+  function minimapOptions() {
+    return [tr("Bottom-left", "\u5DE6\u4E0B\u89D2"), tr("Right", "\u53F3\u4FA7"), tr("Hidden", "\u9690\u85CF"), tr("Centered", "\u5C45\u4E2D")];
+  }
   var MenuState = class {
     page = "";
     dialog = null;
@@ -1477,6 +1594,7 @@
     track = defaultCourse.id;
     grandPrix = menuData.grandPrix[0]?.id ?? "";
     grandPrixSprint = false;
+    randomTracks = [];
     raceMode = "normal";
     trackSection = "races";
     scoreMode = "normal";
@@ -1487,8 +1605,11 @@
     get selectedScoreBoard() {
       return this.scoreBoards.find((board) => board.id === this.dialog?.purpose);
     }
-    profiles = ["Player"];
+    profiles = [{ name: "Player", story: {} }];
     player = 0;
+    get profile() {
+      return this.profiles[this.player];
+    }
     players = 1;
     achievement = 0;
     listPages = {};
@@ -1560,7 +1681,7 @@
         server_type: ["All", "Ranked", "Private", "Public"],
         "more-options-spinner": ["Normal Race", "Grand Prix"],
         "target-type-spinner": ["Laps", "Time"],
-        "name-spinner": this.profiles
+        "name-spinner": this.profiles.map(({ name }) => name)
       };
       return (options[id] ?? []).map((value) => ({ value, label: sourceText(value) }));
     }
@@ -1569,7 +1690,8 @@
       if (id === "music_volume") return Math.round(session2.settings.musicVolume * 10);
       if (id === "sfx_volume") return Math.round(session2.settings.sfxVolume * 10);
       if (id === "target-value-spinner" || id === "laps") return session2.settings.laps;
-      if (id === "ai-spinner") return Number(this.values[this.key(id)] ?? session2.settings.aiCount);
+      if (id === "track-spinner" && this.page === "gp_info") return this.randomTracks.length;
+      if (id === "ai-spinner") return this.page === "gp_info" ? session2.settings.aiCount : Number(this.values[this.key(id)] ?? session2.settings.aiCount);
       const defaults2 = {
         scale_rtts: 100,
         gfx_level: 3,
@@ -1594,6 +1716,11 @@
       return settingRanges[id] ?? { min: Number(attributes.min_value ?? 0), max: Number(attributes.max_value ?? 10) };
     }
     adjust(id, direction, session2, { min, max, step = 1 }, mobile2) {
+      if (!mobile2 && id === "minimap") {
+        const index = minimapPlacements.indexOf(session2.settings.minimap);
+        session2.settings.minimap = minimapPlacements[(index + direction + minimapPlacements.length) % minimapPlacements.length];
+        return;
+      }
       if (!mobile2 && id === "camera_preset") {
         const camera2 = session2.settings.camera, index = cameraPresets.indexOf(camera2.preset);
         camera2.preset = cameraPresets[(index + direction + cameraPresets.length) % cameraPresets.length];
@@ -1617,12 +1744,17 @@
       else if (id === "music_volume") session2.settings.musicVolume = value / 10;
       else if (id === "sfx_volume") session2.settings.sfxVolume = value / 10;
       else if (id === "target-value-spinner" || id === "laps") session2.settings.laps = value;
-      else {
+      else if (id === "track-spinner" && this.page === "gp_info") this.randomTracks = drawGrandPrixTracks(Math.min(value, courses.length), this.randomTracks);
+      else if (id === "ai-spinner" && this.page === "gp_info") {
+        session2.settings.aiCount = value;
+        delete this.values["track_info:ai-spinner"];
+      } else {
         this.values[this.key(id)] = value;
         if (id === "ai-spinner" && value <= 3) session2.settings.aiCount = value;
       }
     }
     display(id, session2, mobile2) {
+      if (!mobile2 && id === "minimap") return minimapOptions()[minimapPlacements.indexOf(session2.settings.minimap)];
       if (!mobile2 && id === "camera_preset") return cameraPresetLabel(session2.settings.camera.preset);
       const choices = this.choices(id);
       if (choices.length) {
@@ -1634,2152 +1766,6 @@
     }
     preview() {
       this.status = tr("Interface preview. This service or game mode is not connected yet.", "\u754C\u9762\u9884\u89C8\uFF1A\u6B64\u670D\u52A1\u6216\u6E38\u620F\u6A21\u5F0F\u6682\u672A\u63A5\u5165\u3002");
-    }
-  };
-
-  // modules/stk-car/game/src/menu-actions.ts
-  function bindingAction(session2) {
-    const dialog = session2.menu.dialog;
-    if (dialog?.page !== "press_a_key_dialog" || !dialog.purpose?.startsWith("binding:")) return void 0;
-    const action = dialog.purpose.slice("binding:".length);
-    return isKeyAction(action) ? action : void 0;
-  }
-  function assignBinding(session2, key) {
-    const action = bindingAction(session2);
-    if (!action) return;
-    session2.menu.bindingKey = void 0;
-    if (key && bindingConflict(session2.settings.keyboard, action, key)) {
-      session2.menu.status = tr("This key is already assigned in this section. Try another key.", "\u6B64\u952E\u5DF2\u7ED1\u5B9A\u5230\u672C\u7EC4\u7684\u5176\u4ED6\u64CD\u4F5C\uFF0C\u8BF7\u6309\u53E6\u4E00\u4E2A\u952E\u3002");
-      return;
-    }
-    session2.settings.keyboard[action] = key;
-    session2.menu.close();
-  }
-  function menuPageFor(session2) {
-    const pages = { kart: "karts", setup: "race_setup", tracks: "tracks_and_gp", "track-info": "track_info" };
-    return pages[session2.screen] ?? session2.menu.page;
-  }
-  function menuAction(session2, id, changed, start, mobile2 = false) {
-    const m = session2.menu, page = m.activePage;
-    const go = (target, screen = "menu") => session2.openMenu(target, screen);
-    const popup = (target, title, purpose = "") => m.popup(target, title, purpose);
-    const selectTrack = (trackId) => {
-      const course = courseFor(trackId);
-      m.track = trackId;
-      if (course && session2.settings.trackId !== trackId) {
-        session2.settings.trackId = trackId;
-        session2.settings.laps = course.defaultLaps;
-      }
-      if (page !== "edit_track") go("track_info", "track-info");
-    };
-    if (id === "back" || id === "cancel" || id === "backbtn" || id === "back_to_device_list") {
-      if (id === "back_to_device_list") m.show("options_input");
-      else session2.back();
-    } else if (page === "story" && id.startsWith("challenge:")) {
-      session2.selectStoryChapter(id.slice("challenge:".length));
-    } else if (page === "story" && id === "story-save") {
-      session2.saveStoryProgress();
-    } else if (page === "story-challenge" && id === "story-start" && session2.storyChapter) {
-      start();
-      return;
-    } else if (id.startsWith("page") && /^page[1-7]$/.test(id)) m.show(`help${id.slice(4)}`);
-    else if (optionTabs.includes(id)) m.show(optionPages[optionTabs.indexOf(id)]);
-    else if (id === "tab_achievements") m.show("profile_achievements");
-    else if (id === "tab_friends") m.show("profile_friends");
-    else if (id === "tab_settings") m.show("profile_settings");
-    else if (id.startsWith("choose-")) {
-      const kart = id.slice(7);
-      if (!mobile2 && session2.settings.kartId === kart) go("race_setup", "setup");
-      else session2.settings.kartId = kart;
-    } else if (page === "karts" && id === "continue") go("race_setup", "setup");
-    else if (["novice", "intermediate", "expert", "best", "supertux"].includes(id)) session2.settings.difficulty = Math.min(3, ["novice", "intermediate", "expert", "best", "supertux"].indexOf(id));
-    else if (id.startsWith("mode-")) {
-      const mode = id.slice(5);
-      const playable = mode === "normal" || mode === "time-trial";
-      if (mobile2 && !playable) {
-        popup("confirm_dialog", tr("This mode is a preview. Normal Race and Time Trial are available.", "\u6B64\u6A21\u5F0F\u6682\u4F9B\u9884\u89C8\u3002\u53EF\u9009\u62E9\u6B63\u5E38\u6BD4\u8D5B\u6216\u7ADE\u901F\u6A21\u5F0F\u3002"), "preview");
-      } else {
-        m.raceMode = mode;
-        if (playable) session2.settings.mode = mode;
-        m.trackSection = "races";
-        go("tracks_and_gp", "tracks");
-      }
-    } else if (page === "tracks_and_gp" && id.startsWith("track-section:")) {
-      const section = trackSections.find((section2) => section2 === id.slice(14));
-      if (section) m.trackSection = section;
-    } else if (id.startsWith("track:")) selectTrack(id.slice(6));
-    else if (id.startsWith("gp:")) {
-      m.grandPrix = id.slice(3);
-      if (page !== "grand_prix_editor") go("gp_info");
-    } else if (page === "gp_info" && id === "single-race") {
-      m.trackSection = "races";
-      session2.back();
-    } else if (page === "gp_info" && id === "sprint") {
-      m.grandPrixSprint = !m.grandPrixSprint;
-    } else if (page === "gp_info" && id === "start") {
-      if (session2.beginGrandPrix()) start();
-      else popup("confirm_dialog", tr("This Grand Prix needs one local player and playable tracks.", "\u5927\u5956\u8D5B\u9700\u8981\u4E00\u540D\u672C\u5730\u73A9\u5BB6\uFF0C\u4E14\u5168\u90E8\u8D5B\u9053\u987B\u53EF\u6BD4\u8D5B\u3002"), "preview");
-    } else if (id === "start" && page === "track_info") {
-      if (courseFor(m.track)) {
-        if (m.players !== 1 || !["normal", "time-trial"].includes(m.raceMode)) popup("confirm_dialog", tr("Choose Singleplayer and select Normal Race or Time Trial.", "\u8BF7\u9009\u62E9\u5355\u4EBA\u6E38\u620F\uFF0C\u518D\u9009\u62E9\u6B63\u5E38\u6BD4\u8D5B\u6216\u7ADE\u901F\u6A21\u5F0F\u3002"), "preview");
-        else if (m.raceMode === "normal" && m.number("ai-spinner", session2) > 3) popup("confirm_dialog", tr("Set AI karts to three or fewer to start the race.", "\u8BF7\u5C06 AI \u8D5B\u8F66\u6570\u91CF\u8BBE\u4E3A 3 \u6216\u66F4\u5C11\uFF0C\u518D\u5F00\u59CB\u6BD4\u8D5B\u3002"), "preview");
-        else {
-          session2.settings.trackId = m.track;
-          start();
-        }
-      }
-    } else if (id === "random_track") selectTrack(courses[Math.floor(Math.random() * courses.length)].id);
-    else if (id === "rand-gp") {
-      m.grandPrix = menuData.grandPrix[0].id;
-      go("gp_info");
-    } else if (id.startsWith("group:") || id.startsWith("filter:")) {
-      m.values[m.key("group")] = id.split(":")[1];
-      m.listPages = {};
-    } else if (id.startsWith("score-mode:")) {
-      m.scoreMode = id.slice(11);
-    } else if (id.startsWith("tab_") && page === "high_score_selection") {
-      m.scoreMode = id;
-      if (!mobile2) {
-        session2.refreshScores();
-        m.status = "";
-      }
-    } else if (id.startsWith("tab_") && page === "addons_screen") {
-      m.values["addon-category"] = id;
-    } else if (id.startsWith("resolution:")) {
-      m.values.resolution = id.slice(11);
-      m.preview();
-    } else if (id.startsWith("score:")) {
-      if (mobile2) popup("high_score_info_dialog", sourceText(m.selectedTrack.name));
-      else {
-        const board = m.scoreBoards.find((board2) => board2.id === id.slice(6));
-        if (board) popup("high_score_info_dialog", tr("High Scores", "\u6700\u9AD8\u6210\u7EE9"), board.id);
-      }
-    } else if (!mobile2 && page === "high_score_info_dialog" && m.selectedScoreBoard && id === "start") {
-      if (session2.prepareScoreRace(m.selectedScoreBoard.rules)) {
-        start();
-        return;
-      }
-    } else if (!mobile2 && page === "high_score_info_dialog" && m.selectedScoreBoard && id === "remove") {
-      popup("confirm_dialog", tr("Remove the scores for this race setup?", "\u5220\u9664\u8BE5\u6BD4\u8D5B\u8BBE\u7F6E\u4E0B\u7684\u6210\u7EE9\uFF1F"), m.selectedScoreBoard.id);
-    } else if (id === "remove-all") popup("confirm_dialog", mobile2 ? tr("Clear high scores?", "\u6E05\u7A7A\u6700\u9AD8\u6210\u7EE9\uFF1F") : tr("Clear the PC leaderboards?", "\u6E05\u7A7A PC \u6392\u884C\u699C\uFF1F"), "clear-scores");
-    else if (id.startsWith("achievement:")) {
-      m.achievement = Number(id.slice(12));
-      popup("achievement_progress_dialog", sourceText(menuData.achievements[m.achievement]?.name ?? "Achievements"));
-    } else if (id.startsWith("language:")) {
-      session2.settings.language = id.slice(9);
-      setUiLanguage(session2.settings.language);
-    } else if (id.startsWith("profile:")) {
-      m.player = Number(id.slice(8));
-    } else if (id === "new_user" || id === "rename" && ["user_screen", "user_screen_tab"].includes(page)) {
-      popup("general_text_field_dialog", sourceText(id === "new_user" ? "Add player" : "Rename"), id === "new_user" ? "new-player" : "rename-player");
-      m.setText("textfield", id === "new_user" ? `${tr("Player", "\u73A9\u5BB6")} ${m.profiles.length + 1}` : m.profiles[m.player]);
-    } else if (id === "delete" && ["user_screen", "user_screen_tab"].includes(page)) popup("confirm_dialog", tr("Remove this local player from the menu?", "\u4ECE\u83DC\u5355\u4E2D\u79FB\u9664\u6B64\u672C\u5730\u73A9\u5BB6\uFF1F"), "delete-player");
-    else if (id === "default_kart_color") {
-      popup("custom_camera_settings", sourceText("Kart color"), "kart-color");
-      m.preview();
-    } else if (id === "ok" && page === "user_screen") session2.back();
-    else if (id === "password_reset") popup("recovery_input", sourceText("Account Recovery"));
-    else if (id === "user-id") go("user_screen");
-    else if (id === "register" || id === "register_button") go("register");
-    else if (id === "lan") go("lan");
-    else if (id === "wan") go("profile_servers");
-    else if (id === "online") go("profile_friends");
-    else if (id === "find_lan_server" || id === "find_wan_server") go("server_selection");
-    else if (id === "create_lan_server" || id === "create_wan_server") go("create_server");
-    else if (id === "quick_wan_play") {
-      go("server_selection");
-      m.preview();
-    } else if (id === "enter-address") popup("enter_address_dialog", sourceText("Enter server address"));
-    else if (id === "create" && page === "create_server") {
-      go("networking_lobby");
-      m.preview();
-    } else if (id === "join" || id === "ok" && page === "enter_address_dialog") {
-      m.close();
-      go("networking_lobby");
-      m.preview();
-    } else if (id === "change_password_button") popup("change_password", sourceText("Password Change"));
-    else if (id === "change_email_button") {
-      popup("general_text_field_dialog", sourceText("Email Address"), "email");
-    } else if (id === "search_button") go("user_search");
-    else if (id.startsWith("tab_new_") || id === "tab_existing_online" || id === "tab_offline") m.values["account-mode"] = id;
-    else if (id === "next" && page === "register") popup("registration_terms", sourceText("Terms and Agreement"));
-    else if (id === "custom" && page === "options_video") popup("custom_video_settings", sourceText("Graphics Settings"));
-    else if (id === "custom_camera") {
-      popup("custom_camera_settings", sourceText("Camera Settings"));
-      const camera2 = session2.settings.camera;
-      if (!mobile2) m.cameraDraft = { ...camera2.profiles[camera2.preset] };
-    } else if (page === "custom_camera_settings" && m.cameraDraft && id === "reset") {
-      m.cameraDraft = resetCameraProfile(session2.settings.camera);
-    } else if (page === "custom_camera_settings" && m.cameraDraft && id === "apply") {
-      const camera2 = session2.settings.camera;
-      camera2.profiles[camera2.preset] = m.cameraDraft;
-      m.close();
-    } else if (id === "device:keyboard") m.show("options_device");
-    else if (id === "device:touch") go("touch_controls");
-    else if (page === "touch_controls" && id === "steering-assist") session2.settings.steeringAssist = !session2.settings.steeringAssist;
-    else if (id === "add_device" || id.startsWith("binding:")) popup("press_a_key_dialog", sourceText("Press fully and release..."), id);
-    else if (id === "startTutorial") {
-      go("help1", "help");
-      m.status = tr("Tutorial interface preview. Driving instructions are shown below.", "\u6559\u7A0B\u754C\u9762\u9884\u89C8\uFF0C\u9A7E\u9A76\u8BF4\u660E\u89C1\u4E0B\u65B9\u3002");
-    } else if (page === "splitscreen_player_dialog" && id === "add") {
-      m.players = Math.min(4, m.players + 1);
-      m.status = tr(`${m.players} local players (preview)`, `${m.players} \u540D\u672C\u5730\u73A9\u5BB6\uFF08\u9884\u89C8\uFF09`);
-    } else if (page === "splitscreen_player_dialog" && id === "reset") {
-      m.players = 2;
-      m.preview();
-    } else if (page === "splitscreen_player_dialog" && id === "connect") {
-      m.close();
-      m.preview();
-    } else if (id === "selectkart") go("karts", "kart");
-    else if (id === "options") session2.open("options");
-    else if (id === "help") session2.open("help");
-    else if (id === "exit") {
-      session2.screen = "main";
-      m.close();
-    } else if (id === "new" && page === "grand_prix_editor" || id === "rename" && page === "grand_prix_editor") {
-      popup("general_text_field_dialog", sourceText(id === "new" ? "New Grand Prix" : "Rename"), "gp-name");
-      m.setText("textfield", m.draftName || sourceText("New Grand Prix"));
-    } else if (id === "edit" && page === "grand_prix_editor" || id === "copy" && page === "grand_prix_editor") {
-      const gp = menuData.grandPrix.find((gp2) => gp2.id === m.grandPrix);
-      m.draftTracks = [...gp.tracks];
-      m.draftName = sourceText(gp.name);
-      go("edit_gp");
-    } else if (page === "edit_gp" && id === "add") go("edit_track");
-    else if (page === "edit_gp" && id === "edit") go("edit_track");
-    else if (page === "edit_gp" && id === "remove") {
-      m.draftTracks.splice(m.selectedRow, 1);
-      m.selectedRow = Math.max(0, m.selectedRow - 1);
-    } else if (page === "edit_gp" && (id === "up" || id === "down")) {
-      const next = Math.max(0, Math.min(m.draftTracks.length - 1, m.selectedRow + (id === "up" ? -1 : 1)));
-      [m.draftTracks[m.selectedRow], m.draftTracks[next]] = [m.draftTracks[next], m.draftTracks[m.selectedRow]];
-      m.selectedRow = next;
-    } else if (id.startsWith("draft-row:")) m.selectedRow = Number(id.slice(10));
-    else if (page === "edit_track" && id === "ok") {
-      m.draftTracks.push(m.track);
-      session2.back();
-    } else if (page === "edit_gp" && id === "save") {
-      m.status = tr("Draft updated for this session. Playable series use the preset track lists.", "\u8349\u7A3F\u5DF2\u5728\u672C\u6B21\u4F1A\u8BDD\u66F4\u65B0\u3002\u53EF\u53C2\u8D5B\u7684\u5927\u5956\u8D5B\u4F7F\u7528\u9884\u8BBE\u8D5B\u9053\u5217\u8868\u3002");
-    } else if (m.dialog && id === "ok" && page === "general_text_field_dialog") {
-      const name = m.text("textfield").trim().slice(0, 32), purpose = m.dialog.purpose;
-      if (!name) m.status = tr("Please enter a name.", "\u8BF7\u8F93\u5165\u540D\u79F0\u3002");
-      else {
-        if (purpose === "new-player") {
-          m.profiles.push(name);
-          m.player = m.profiles.length - 1;
-        }
-        if (purpose === "rename-player") m.profiles[m.player] = name;
-        if (purpose === "gp-name") {
-          m.draftName = name;
-          m.draftTracks = [];
-          m.close();
-          go("edit_gp");
-        } else m.close();
-      }
-    } else if (m.dialog && id === "confirm") {
-      const purpose = m.dialog.purpose;
-      if (purpose === "quit") {
-        app_request_exit();
-        m.close();
-      } else if (!mobile2 && m.page === "high_score_selection" && (purpose === "clear-scores" || m.selectedScoreBoard)) {
-        const saved = purpose === "clear-scores" ? session2.scores.clear() : session2.scores.remove(m.selectedScoreBoard);
-        m.close();
-        session2.refreshScores();
-        if (!saved) m.status = tr("Some scores could not be removed. Try again.", "\u90E8\u5206\u6210\u7EE9\u5220\u9664\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002");
-      } else if (purpose === "delete-player" && m.profiles.length > 1) {
-        m.profiles.splice(m.player, 1);
-        m.player = 0;
-        m.close();
-      } else {
-        m.close();
-        m.preview();
-      }
-    } else if (!mobile2 && bindingAction(session2) && (id === "assignEsc" || id === "assignNone")) assignBinding(session2, id === "assignEsc" ? "Escape" : null);
-    else if (m.dialog && ["apply", "accept", "assignEsc", "assignNone", "ok"].includes(id)) {
-      m.close();
-    } else m.preview();
-    changed();
-  }
-  function pollMenuBinding(session2, changed) {
-    if (!bindingAction(session2)) return false;
-    const m = session2.menu;
-    if (input_key_just_pressed("Escape")) {
-      m.close();
-      changed();
-      return true;
-    }
-    m.bindingKey ??= sensedKey();
-    if (m.bindingKey && !input_key_pressed(m.bindingKey)) {
-      assignBinding(session2, m.bindingKey);
-      changed();
-    }
-    return true;
-  }
-  function pollMenuText(session2, changed) {
-    const m = session2.menu;
-    if (!m.editing) return false;
-    if (input_key_just_pressed("Enter") || input_key_just_pressed("Escape")) {
-      m.editing = "";
-      changed();
-      return true;
-    }
-    let value = m.text(m.editing), next = value;
-    if (input_key_just_pressed("Backspace")) next = value.slice(0, -1);
-    const shift = input_key_pressed("ShiftLeft") || input_key_pressed("ShiftRight");
-    for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") if (input_key_just_pressed(`Key${letter}`)) next += shift ? letter : letter.toLowerCase();
-    for (const digit of "0123456789") if (input_key_just_pressed(`Digit${digit}`)) next += shift ? ")!@#$%^&*("[Number(digit)] : digit;
-    for (const [code, character] of [["Space", " "], ["Period", "."], ["Minus", shift ? "_" : "-"], ["Semicolon", shift ? ":" : ";"], ["Slash", "/"]]) {
-      if (input_key_just_pressed(code)) next += character;
-    }
-    if (next !== value) {
-      m.setText(m.editing, next);
-      changed();
-    }
-    return true;
-  }
-
-  // modules/stk-car/game/src/kart-layout.ts
-  function menuGeometry(layout2) {
-    const rect = layout2.mobile ? { x: layout2.left, y: layout2.top, width: layout2.width - layout2.left - layout2.right, height: layout2.height - layout2.top - layout2.bottom } : { x: 0, y: 0, width: layout2.width, height: layout2.height };
-    return { rect, scale: Math.max(layout2.mobile ? 0.85 : 0.5, Math.min(1.4, rect.width / 1280, rect.height / 720)) };
-  }
-  function kartMenuSource() {
-    const filter = (node2) => ({ ...node2, children: node2.children.filter((child, index, children) => child.attributes.id !== "continue" && !(child.tag === "spacer" && children[index + 1]?.attributes.id === "continue")).map(filter) });
-    return filter(menuData.pages.karts);
-  }
-  function playerKartRects(area, scale) {
-    const line = Math.min(28 * scale, area.height / 4), side = Math.max(1, Math.min(area.width / 2, area.height - line * 2));
-    return {
-      player: { x: area.x + area.width / 2 - 120 * scale, y: area.y, width: 240 * scale, height: line },
-      model: { x: area.x + area.width / 4 - side / 2, y: area.y + (area.height - side) / 2, width: side, height: side },
-      name: { x: area.x, y: area.y + area.height - line, width: area.width, height: line }
-    };
-  }
-  function kartPreviewRect(layout2) {
-    if (layout2.mobile) return { x: layout2.left, y: layout2.top + 48, width: layout2.width - layout2.left - layout2.right, height: Math.max(1, layout2.height - layout2.top - layout2.bottom - 160) };
-    const { rect, scale } = menuGeometry(layout2);
-    const find = (box) => box.node.attributes.id === "playerskarts" ? box : box.children.map(find).find(Boolean);
-    return playerKartRects(find(guiLayout(kartMenuSource(), rect, scale)).rect, scale).model;
-  }
-  function kartPreviewBasis() {
-    const direction = [2.5, 1, 3.6], length = Math.hypot(...direction), horizontal = Math.hypot(direction[0], direction[2]);
-    const right = [direction[2] / horizontal, 0, -direction[0] / horizontal];
-    const up = [-direction[0] * direction[1] / (horizontal * length), horizontal / length, -direction[2] * direction[1] / (horizontal * length)];
-    return { forward: direction.map((value) => -value / length), right, up };
-  }
-  function kartPreviewCamera(layout2) {
-    const rect = kartPreviewRect(layout2), fov = 32, distance = 4.2 * layout2.height / Math.max(1, rect.height);
-    const { forward, right, up } = kartPreviewBasis();
-    const units = 2 * distance * Math.tan(fov * Math.PI / 360) / layout2.height;
-    const dx = (layout2.width / 2 - rect.x - rect.width / 2) * units, dy = (rect.y + rect.height / 2 - layout2.height / 2) * units;
-    const target = right.map((value, axis) => value * dx + up[axis] * dy + (axis === 1 ? 0.45 : 0));
-    return [...target.map((value, axis) => value - forward[axis] * distance), ...target, fov];
-  }
-  function kartBackdropTransform(layout2, camera2) {
-    const { forward } = kartPreviewBasis(), depth = 100;
-    const height = 2 * depth * Math.tan(camera2[6] * Math.PI / 360);
-    return [...forward.map((value, axis) => camera2[axis] + value * depth), 0, 0, 0, height * Math.max(1, layout2.width / layout2.height / 2)];
-  }
-
-  // modules/stk-car/game/src/grand-prix.ts
-  var desktopPoints = [[0], [1, 0], [2, 1, 0], [4, 2, 1, 0]];
-  var mobilePoints = [5, 3, 2, 1];
-  function grandPrixCourses(id) {
-    const tracks = menuData.grandPrix.find((event) => event.id === id)?.tracks ?? [];
-    const courses2 = tracks.map(courseFor).filter((course) => course !== void 0);
-    return courses2.length === tracks.length ? courses2 : [];
-  }
-  var GrandPrix = class {
-    constructor(name, rounds, sprint, desktopRules = true, id = "") {
-      this.name = name;
-      this.rounds = rounds;
-      this.sprint = sprint;
-      this.desktopRules = desktopRules;
-      this.id = id;
-    }
-    name;
-    rounds;
-    sprint;
-    desktopRules;
-    id;
-    roundIndex = 0;
-    completedRounds = 0;
-    skippedRounds = 0;
-    standingsById = /* @__PURE__ */ new Map();
-    get course() {
-      return this.rounds[this.roundIndex];
-    }
-    get finished() {
-      return this.completedRounds === this.rounds.length;
-    }
-    get standings() {
-      return [...this.standingsById.values()].sort((a, b) => b.points - a.points || (this.desktopRules ? a.totalTime - b.totalTime : b.wins - a.wins));
-    }
-    scoreRound(race) {
-      if (this.completedRounds !== this.roundIndex || race.phase !== "finished") return;
-      if (race.endedEarly) this.skippedRounds++;
-      const points = this.desktopRules ? desktopPoints[race.racers.length - 1] : mobilePoints;
-      race.ranking.forEach((racer, rank) => {
-        const standing = this.standingsById.get(racer.id) ?? { id: racer.id, kartId: racer.kartId, points: 0, wins: 0, lastPoints: 0, totalTime: 0 };
-        standing.lastPoints = points[rank];
-        standing.points += standing.lastPoints;
-        standing.totalTime += race.resultTime(racer, rank);
-        if (rank === 0) standing.wins++;
-        this.standingsById.set(racer.id, standing);
-      });
-      this.completedRounds++;
-    }
-    nextRound() {
-      if (this.completedRounds === this.roundIndex + 1 && !this.finished) this.roundIndex++;
-    }
-  };
-
-  // modules/stk-car/game/src/story.ts
-  var storyStorageKey = "supercar-story-v1";
-  var chapters = [
-    {
-      id: "first-lap",
-      track: "hacienda",
-      title: ["The First Lap", "\u521D\u767B\u8D5B\u9053"],
-      briefing: ["Your crew has rebuilt an old kart. Bring it back to the garage with a full lap on the clock.", "\u8F66\u961F\u521A\u4FEE\u597D\u4E00\u8F86\u65E7\u5361\u4E01\u8F66\u3002\u8DD1\u5B8C\u5E84\u56ED\u7684\u4E00\u5708\uFF0C\u628A\u7B2C\u4E00\u4EFD\u6210\u7EE9\u5E26\u56DE\u8F66\u5E93\u3002"],
-      goal: { mode: "time-trial", seconds: 120 },
-      difficulty: 0
-    },
-    {
-      id: "coast-rivals",
-      track: "lighthouse",
-      title: ["Rivals on the Coast", "\u6D77\u5CB8\u5BF9\u624B"],
-      briefing: ["Two local drivers meet you at the lighthouse. Hold your line in the rain and finish ahead of at least one of them.", "\u4E24\u540D\u5F53\u5730\u8F66\u624B\u5728\u706F\u5854\u7B49\u4F60\u3002\u96E8\u4E2D\u5B88\u4F4F\u8DEF\u7EBF\uFF0C\u81F3\u5C11\u9886\u5148\u5176\u4E2D\u4E00\u4EBA\u51B2\u7EBF\u3002"],
-      goal: { mode: "normal", position: 2, aiCount: 2 },
-      difficulty: 0
-    },
-    {
-      id: "mountain-clock",
-      track: "olivermath",
-      title: ["Against the Clock", "\u5C71\u8DEF\u4E89\u5206"],
-      briefing: ["The road gets narrow above the valley. Keep your speed through the bends and reach the finish before the clock runs out.", "\u5C71\u8C37\u4E0A\u65B9\u7684\u9053\u8DEF\u8D8A\u6765\u8D8A\u7A84\u3002\u8FC7\u5F2F\u65F6\u4FDD\u6301\u901F\u5EA6\uFF0C\u5728\u9650\u65F6\u5185\u62B5\u8FBE\u7EC8\u70B9\u3002"],
-      goal: { mode: "time-trial", seconds: 105 },
-      difficulty: 1
-    },
-    {
-      id: "reverse-route",
-      track: "cornfield_crossing",
-      title: ["The Way Back", "\u9006\u5411\u5F52\u9014"],
-      briefing: ["The crew has marked a return route through the fields. Follow the course in reverse and make it back in time.", "\u8F66\u961F\u6807\u51FA\u4E86\u7A7F\u8FC7\u7530\u91CE\u7684\u56DE\u7A0B\u8DEF\u7EBF\u3002\u6CBF\u53CD\u5411\u8D5B\u9053\u51FA\u53D1\uFF0C\u6309\u65F6\u8FD4\u56DE\u3002"],
-      goal: { mode: "time-trial", seconds: 130 },
-      difficulty: 1,
-      reverse: true
-    },
-    {
-      id: "fort-final",
-      track: "fortmagma",
-      title: ["The Fort Final", "\u5821\u5792\u51B3\u8D5B"],
-      briefing: ["The season ends at the fort. Keep clear of the lava and cross the line first to win the final trophy.", "\u8D5B\u5B63\u6700\u540E\u4E00\u573A\u5728\u5821\u5792\u4E3E\u884C\u3002\u907F\u5F00\u7194\u5CA9\uFF0C\u7387\u5148\u51B2\u7EBF\u8D62\u4E0B\u6700\u540E\u4E00\u5EA7\u5956\u676F\u3002"],
-      goal: { mode: "normal", position: 1, aiCount: 2 },
-      difficulty: 0
-    }
-  ];
-  var storyChapters = chapters.map(({ track, ...chapter }) => {
-    const course = courseFor(track);
-    if (!course) throw new Error(`Unknown story course ${track}`);
-    return { ...chapter, course };
-  });
-  function parseStoryProgress(value) {
-    const progress = {};
-    try {
-      const data = JSON.parse(value);
-      if (!data || typeof data !== "object" || Array.isArray(data)) return progress;
-      for (const chapter of storyChapters) {
-        const seconds = data[chapter.id];
-        if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0 || chapter.goal.mode === "time-trial" && seconds > chapter.goal.seconds) break;
-        progress[chapter.id] = seconds;
-      }
-    } catch {
-    }
-    return progress;
-  }
-  function storyUnlocked(chapter, progress) {
-    const index = storyChapters.indexOf(chapter);
-    return index === 0 || index > 0 && progress[storyChapters[index - 1].id] !== void 0;
-  }
-  function storyGoal(chapter) {
-    const goal = chapter.goal;
-    if (goal.mode === "time-trial") return tr(`Finish within ${goal.seconds}s`, `${goal.seconds} \u79D2\u5185\u5B8C\u8D5B`);
-    return goal.position === 1 ? tr("Finish in first place", "\u7B2C 1 \u540D\u5B8C\u8D5B") : tr(`Finish in the top ${goal.position}`, `\u8FDB\u5165\u524D ${goal.position} \u540D`);
-  }
-  function evaluateStoryRace(chapter, race) {
-    const seconds = race.player.finishedAt;
-    if (race.phase !== "finished" || seconds === null || !Number.isFinite(seconds) || seconds <= 0) return;
-    const position2 = race.rank, goal = chapter.goal;
-    return { passed: goal.mode === "time-trial" ? seconds <= goal.seconds : position2 <= goal.position, seconds, position: position2 };
-  }
-
-  // modules/stk-car/game/src/menu-view.ts
-  var menuWidgetId = (page, id) => `gui:${page}:${id}`;
-  var transparent = [0, 0, 0, 0];
-  var ink = [0, 0, 0, 1];
-  var blue = [0, 0, 0.7, 1];
-  var mobileText = [0.96, 0.96, 0.92, 1];
-  var mobileSurface = [0.06, 0.09, 0.13, 0.97];
-  var mobileCard = [0.11, 0.16, 0.22, 0.95];
-  var mobileSelection = [0.19, 0.33, 0.4, 0.98];
-  var mobileDialogSurface = [0.96, 0.96, 0.95, 1];
-  var mobileSetting = [0.85, 0.88, 0.91, 1];
-  var textFieldColors = { border: [138 / 255, 138 / 255, 138 / 255, 1], focus: [243 / 255, 164 / 255, 80 / 255, 1], background: [200 / 255, 200 / 255, 200 / 255, 1], editing: [236 / 255, 226 / 255, 201 / 255, 1] };
-  var containerTags = /* @__PURE__ */ new Set(["stkgui", "div", "box", "bottombar"]);
-  var gridTags = /* @__PURE__ */ new Set(["ribbon_grid", "scrollable_ribbon", "scrollable_toolbar", "ribbon", "buttonbar", "tabs", "vertical-tabs"]);
-  function sourceImage(name) {
-    const path = menuData.images[name]?.path ?? name;
-    resources.ensure([path], 10);
-    return resources.path(path) || "ui/background.jpg";
-  }
-  function skin(name) {
-    return menuData.images[`skins/classic/${name}.png`] ? `skins/classic/${name}.png` : `skins/common/${name}.png`;
-  }
-  function spawn(id, kind, parent, style2) {
-    if (!ui_spawn(id, parent, kind) || !ui_set_style(id, JSON.stringify(style2))) throw new Error(`Cannot create menu widget ${id}`);
-  }
-  function position(rect) {
-    return { position: "absolute", left: rect.x, top: rect.y, width: Math.max(0, rect.width), height: Math.max(0, rect.height) };
-  }
-  function picture(id, path, rect, stretch = false, parent = "root") {
-    if (isSourceStoryIcon(path)) {
-      mountStoryIcon(id, parent, rect);
-      return;
-    }
-    const image2 = menuData.images[path];
-    if (!stretch) {
-      const aspect = image2 ? image2.width / image2.height : trackData.karts.some((kart) => kart.icon === path) ? 1 : void 0;
-      if (aspect) {
-        const width = Math.min(rect.width, rect.height * aspect), height = width / aspect;
-        rect = { x: rect.x + (rect.width - width) / 2, y: rect.y + (rect.height - height) / 2, width, height };
-      }
-    }
-    spawn(id, "image", parent, { ...position(rect), imageMode: "stretch" });
-    if (!ui_set_image(id, sourceImage(path))) throw new Error(`Missing menu image ${path}`);
-  }
-  function skinPicture(id, path, rect, scale, parent = "root") {
-    const image2 = menuData.images[path];
-    if (!image2?.borders || !image2.slices) {
-      picture(id, path, rect, true, parent);
-      return;
-    }
-    spawn(id, "node", parent, position(rect));
-    const [left, right, top, bottom] = image2.borders;
-    const vertical = Math.min(scale, rect.height / image2.height);
-    const horizontal = Math.min(image2.preserveHorizontal ? rect.height / image2.height : vertical, rect.width / Math.max(1, left + right));
-    const xs = [0, left * horizontal, rect.width - right * horizontal, rect.width], ys = [0, top * vertical, rect.height - bottom * vertical, rect.height];
-    image2.slices.forEach((slice, index) => {
-      if (!slice) return;
-      const x = index % 3, y = Math.floor(index / 3);
-      picture(`${id}:slice-${index}`, slice, { x: xs[x], y: ys[y], width: xs[x + 1] - xs[x], height: ys[y + 1] - ys[y] }, true, id);
-    });
-  }
-  function text(id, value, rect, size, color = ink, align = "center", parent = "root") {
-    spawn(id, "node", parent, { ...position(rect), flexDirection: "column", alignItems: align === "left" ? "start" : "center", justifyContent: "center" });
-    spawn(`${id}:text`, "text", id, { maxWidth: "100%", flexShrink: 1 });
-    ui_set_text(`${id}:text`, value, size, color[0], color[1], color[2], color[3]);
-    ui_set_font(`${id}:text`, isChinese() ? "fonts/wqy-microhei.ttf" : "fonts/Cantarell-Regular.otf");
-  }
-  function mountWordmark(id, parent, rect) {
-    const size = Math.min(rect.width * 0.17, rect.height * 0.62);
-    text(id, appTitle, rect, size, [1, 0.89, 0.62, 1], "center", parent);
-    ui_set_style(id, JSON.stringify({ background: [0.055, 0.075, 0.105, 0.94], borderRadius: size * 0.28 }));
-    if (!ui_set_font(`${id}:text`, "fonts/SigmarOne.otf")) throw new Error(`Cannot set wordmark font for ${id}`);
-  }
-  function mountStoryIcon(id, parent, rect) {
-    const size = Math.min(rect.width, rect.height);
-    const cover = {
-      x: rect.x + (rect.width - size) / 2 + size * 0.11,
-      y: rect.y + (rect.height - size) / 2 + size * 0.16,
-      width: size * 0.78,
-      height: size * 0.68
-    };
-    spawn(id, "node", parent, { ...position(cover), background: [0.44, 0.15, 0.09, 1], borderRadius: size * 0.07 });
-    for (const [side, x] of [["left", 0.045], ["right", 0.405]]) {
-      const page = { x: size * x, y: size * 0.045, width: size * 0.33, height: size * 0.55 };
-      spawn(`${id}:${side}`, "node", id, { ...position(page), background: [1, 0.9, 0.68, 1], borderRadius: size * 0.04 });
-    }
-  }
-  function scoreCourseName(rules) {
-    const name = rules.mode === "grand-prix" ? menuData.grandPrix.find((event) => event.id === rules.id)?.name : courseFor(rules.id)?.name;
-    return sourceText(name ?? rules.id);
-  }
-  function scoreDifficulty(difficulty) {
-    return tr(["Novice", "Intermediate", "Expert", "SuperTux"][difficulty], ["\u65B0\u624B", "\u4E2D\u7EA7", "\u4E13\u5BB6", "\u8D85\u7EA7"][difficulty]);
-  }
-  function scoreFormat(rules) {
-    if (rules.mode === "grand-prix") return rules.sprint ? tr("One lap per race", "\u6BCF\u7AD9\u4E00\u5708") : tr("Track laps", "\u8D5B\u9053\u9ED8\u8BA4\u5708\u6570");
-    return tr(`${rules.laps} laps \xB7 ${rules.reverse ? "Reverse" : "Forward"}`, `${rules.laps} \u5708 \xB7 ${rules.reverse ? "\u53CD\u5411" : "\u6B63\u5411"}`);
-  }
-  function scoreRows(entries) {
-    return entries.map((entry, index) => {
-      const kart = trackData.karts.find((kart2) => kart2.id === entry.kartId);
-      const name = !entry.player || entry.player === "Player" ? tr("Player", "\u73A9\u5BB6") : entry.player;
-      return { id: `rank:${index + 1}`, text: `${index + 1}.  ${name} \xB7 ${kart.name} \xB7 ${formatTime(entry.seconds)}`, image: kart.icon };
-    });
-  }
-  function mountSourceMenu(session2, layout2, host, changed, start) {
-    if (!["kart", "setup", "tracks", "track-info", "menu", "options", "help"].includes(session2.screen) && !(session2.screen === "main" && session2.menu.dialog)) return false;
-    const m = session2.menu, page = menuPageFor(session2);
-    m.page = page;
-    const mobile2 = !!layout2.mobile;
-    const playableTrack = page === "track_info" && !!courseFor(m.track);
-    const viewableScene = page === "track_info" && !!sceneFor(m.track)?.view;
-    const previewNote = tr("Preview only. This track has no race available.", "\u4EC5\u4F9B\u9884\u89C8\uFF0C\u5F53\u524D\u8D5B\u9053\u6682\u672A\u5F00\u653E\u6BD4\u8D5B\u3002");
-    const viewSceneLabel = tr("View 3D Scene", "\u67E5\u770B 3D \u573A\u666F");
-    const singleRaceLabel = tr("Choose a Single Race Track", "\u9009\u62E9\u5355\u573A\u6BD4\u8D5B\u8D5B\u9053");
-    const { rect: safeRect, scale } = menuGeometry(layout2);
-    const counts = /* @__PURE__ */ new Map();
-    const uid = (key) => {
-      const count = counts.get(key) ?? 0;
-      counts.set(key, count + 1);
-      return count ? `${key}:${count}` : key;
-    };
-    const action = (id) => () => {
-      m.editing = "";
-      menuAction(session2, id, changed, start, mobile2);
-    };
-    function button2(id, rect, label2, click, options = {}) {
-      spawn(id, "button", "root", { ...position(rect), background: transparent });
-      const raceStart = id === menuWidgetId("track_info", "start") || id === menuWidgetId("gp_info", "start");
-      const background = raceStart ? [0.43, 0.24, 0.04, 1] : options.background;
-      const normal = raceStart ? "" : options.normal ?? skin("glassbutton");
-      const focused2 = options.focused ?? skin("glassbutton_focused");
-      if (normal) skinPicture(`${id}:face`, normal, { x: 0, y: 0, width: rect.width, height: rect.height }, scale, id);
-      const captionHeight = label2 ? options.background && options.image ? Math.min(rect.height * 0.44, Math.max(32, 42 * scale)) : Math.min(rect.height * (options.image && !options.horizontal ? 0.31 : 1), 42 * scale) : 0;
-      if (options.image) {
-        const imageRect = options.horizontal ? { x: 6 * scale, y: 3 * scale, width: Math.min(rect.height - 6 * scale, rect.width * 0.28), height: rect.height - 6 * scale } : { x: 4 * scale, y: 2 * scale, width: rect.width - 8 * scale, height: rect.height - captionHeight - 4 * scale };
-        picture(`${id}:icon`, options.image, imageRect, false, id);
-      }
-      if (label2) text(`${id}:label`, label2, options.horizontal && options.image ? { x: rect.width * 0.25, y: 0, width: rect.width * 0.74, height: rect.height } : { x: 4 * scale, y: options.image ? rect.height - captionHeight : (rect.height - captionHeight) / 2, width: rect.width - 8 * scale, height: captionHeight }, Math.max(13, 18 * scale), raceStart ? mobileText : options.textColor ?? ink, "center", id);
-      const base = background ?? (options.selected && !normal ? [0, 0.65, 0.7, 0.32] : transparent);
-      if (!normal && (background || options.selected)) ui_set_style(id, JSON.stringify({ background: base, ...background ? { borderRadius: 6 } : {} }));
-      const slices = menuData.images[normal]?.slices?.flatMap((path, index) => path ? [{ id: `${id}:face:slice-${index}`, normal: path, focused: menuData.images[focused2]?.slices?.[index] || path }] : []);
-      host.register({
-        id,
-        action: click,
-        base,
-        bounds: rect,
-        adjust: options.adjust,
-        face: normal ? { id: `${id}:face`, normal: sourceImage(normal), focused: sourceImage(focused2), selected: !!options.selected, slices } : void 0,
-        caption: label2 ? { id: `${id}:label:text`, text: label2, size: Math.max(13, 18 * scale) } : void 0
-      });
-    }
-    function items(id, currentPage) {
-      if (id === "karts") return trackData.karts.map((kart) => ({ id: `choose-${kart.id}`, text: kart.name, image: kart.icon, selected: session2.settings.kartId === kart.id }));
-      if (id === "gamemode") return modeChoices.map(([mode, name, icon]) => ({ id: `mode-${mode}`, text: sourceText(name), image: `gui/icons/${icon}.png`, selected: m.raceMode === mode }));
-      if (id === "kartgroups") return ["All", "Standard", "Favorites"].map((name) => ({ id: `group:${name}`, text: sourceText(name) }));
-      if (id === "trackgroups" || id === "gpgroups") return ["All", "Standard", "Favorites"].map((name) => ({ id: `group:${name}`, text: sourceText(name) }));
-      if (id === "gps" || id === "gplist") return menuData.grandPrix.map((gp) => ({ id: `gp:${gp.id}`, text: sourceText(gp.name), image: menuData.tracks.find((track) => track.id === gp.tracks[0])?.image, selected: gp.id === m.grandPrix }));
-      if (id === "tracks" && currentPage !== "edit_gp") {
-        const gp = currentPage === "grand_prix_editor" || currentPage === "gp_info" ? menuData.grandPrix.find((gp2) => gp2.id === m.grandPrix) : void 0;
-        const query = m.fields[`${currentPage}:search`]?.toLocaleLowerCase() ?? "";
-        const priority = (id2) => {
-          const index = courses.findIndex((course) => course.id === id2);
-          return index < 0 ? courses.length : index;
-        };
-        return menuData.tracks.filter((track) => (currentPage === "tracks_and_gp" ? sceneFor(track.id) : !track.internal && track.id !== "overworld") && (gp ? gp.tracks.includes(track.id) : true) && (!query || `${track.name} ${sourceText(track.name)}`.toLocaleLowerCase().includes(query))).sort((a, b) => priority(a.id) - priority(b.id)).map((track) => ({ id: `track:${track.id}`, text: sourceText(track.name) + (!mobile2 && currentPage === "tracks_and_gp" && !courseFor(track.id) ? tr(" \xB7 3D Scene", " \xB7 3D \u573A\u666F") : ""), image: track.image, selected: track.id === m.track }));
-      }
-      if (id === "players") return m.profiles.map((name, index) => ({ id: `profile:${index}`, text: name === "Player" ? tr("Player", "\u73A9\u5BB6") : name, image: trackData.karts[index % trackData.karts.length].icon, selected: m.player === index }));
-      if (id === "resolutions") return ["1280 \xD7 720", "1600 \xD7 900", "1920 \xD7 1080"].map((label2) => ({ id: `resolution:${label2}`, text: label2, selected: label2 === (m.values["resolution"] ?? "1280 \xD7 720") }));
-      return [];
-    }
-    function rows(id, currentPage) {
-      if (id === "language") return [{ id: "language:system", text: tr("System Language (default)", "\u7CFB\u7EDF\u8BED\u8A00\uFF08\u9ED8\u8BA4\uFF09"), selected: session2.settings.language === "system" }, { id: "language:en-US", text: "English", selected: session2.settings.language === "en-US" }, { id: "language:zh-CN", text: "\u7B80\u4F53\u4E2D\u6587", selected: session2.settings.language === "zh-CN" }];
-      if (id === "devices") return [...mobile2 ? [{ id: "device:touch", text: tr("Touchscreen \xB7 Driving controls", "\u89E6\u6478\u5C4F \xB7 \u9A7E\u9A76\u63A7\u5236"), image: "gui/icons/options_input.png" }] : [], { id: "device:keyboard", text: tr("Keyboard 0", "\u952E\u76D8 0"), image: "gui/icons/options_input.png" }];
-      if (id === "actions") return bindingRows(session2.settings.keyboard, mobile2);
-      if (id === "achievements_list") return menuData.achievements.map((item, index) => ({ id: `achievement:${index}`, text: `${sourceText(item.name)}                           0%` }));
-      if (id === "tracks" && currentPage === "edit_gp") return m.draftTracks.map((id2, index) => ({ id: `draft-row:${index}`, text: `${index + 1}.  ${sourceText(menuData.tracks.find((track) => track.id === id2)?.name ?? id2)}`, selected: m.selectedRow === index }));
-      if (!mobile2 && id === "high_scores_list") return m.scoreBoards.map(({ id: id2, entries, rules }) => ({
-        id: `score:${id2}`,
-        text: [
-          scoreCourseName(rules),
-          scoreDifficulty(rules.difficulty),
-          tr(`${rules.aiCount + 1} karts`, `${rules.aiCount + 1} \u8F86\u8F66`),
-          scoreFormat(rules),
-          formatTime(entries[0].seconds)
-        ].join(" \xB7 ")
-      }));
-      if (!mobile2 && id === "high_score_list") return scoreRows(m.selectedScoreBoard?.entries ?? []);
-      if (!mobile2 && id === "highscore_entries") {
-        if (!playableTrack || !["normal", "time-trial"].includes(m.raceMode)) return [];
-        const entries = m.raceMode === "normal" && m.number("ai-spinner", session2) > 3 ? [] : scoreRows(session2.scores.entries(session2.trackScoreRules));
-        const legacy = storage_read(session2.bestKey), seconds = legacy.state === "ok" ? Number(legacy.value) : 0;
-        if (Number.isFinite(seconds) && seconds > 0) entries.push({ id: "legacy-score", text: tr(`Legacy best \xB7 ${formatTime(seconds)}`, `\u65E7\u7248\u6700\u4F73 \xB7 ${formatTime(seconds)}`) });
-        return entries;
-      }
-      if (["high_scores_list", "highscore_entries", "high_score_list"].includes(id)) {
-        const stored = storage_read(session2.bestKey), best = stored.state === "ok" ? Number(stored.value) : 0;
-        return Number.isFinite(best) && best > 0 ? [{ id: `score:${session2.course.id}`, text: `${sourceText(session2.course.name)}     ${sourceText(session2.settings.mode === "normal" ? "Normal Race" : "Time Trial")}     ${formatTime(best)}` }] : [];
-      }
-      if (id === "player-list" || id === "players-list") return [{ id: "local-player", text: tr("Local interface preview \u2014 not connected", "\u672C\u5730\u754C\u9762\u9884\u89C8\u2014\u2014\u5C1A\u672A\u8FDE\u63A5") }];
-      return [];
-    }
-    function labelValue(id, fallback, currentPage) {
-      if (m.cameraDraft && id === "camera_name") return cameraPresetLabel(session2.settings.camera.preset);
-      if (mobile2 && currentPage === "options_input" && id === "help1") return tr("Tap a device to view its controls.", "\u70B9\u51FB\u8BBE\u5907\u67E5\u770B\u64CD\u4F5C\u65B9\u5F0F\u3002");
-      if (mobile2 && currentPage === "options_input" && id === "help2") return tr("Hold either arrow to steer. Use another finger for the action buttons.", "\u6309\u4F4F\u5DE6\u53F3\u65B9\u5411\u952E\u8F6C\u5411\uFF0C\u53E6\u4E00\u6839\u624B\u6307\u53EF\u540C\u65F6\u64CD\u4F5C\u6280\u80FD\u6309\u94AE\u3002");
-      if (m.dialog && id === "title") return m.dialog.title;
-      const score = currentPage === "high_score_info_dialog" ? m.selectedScoreBoard?.rules : void 0;
-      if (score) {
-        const labels2 = {
-          name: scoreCourseName(score),
-          "track-name": score.mode === "grand-prix" ? tr("Grand Prix", "\u5927\u5956\u8D5B") : score.mode === "time-trial" ? tr("Time Trial", "\u8BA1\u65F6\u8D5B") : tr("Normal Race", "\u666E\u901A\u8D5B"),
-          difficulty: tr(`Difficulty \xB7 ${scoreDifficulty(score.difficulty)}`, `\u96BE\u5EA6 \xB7 ${scoreDifficulty(score.difficulty)}`),
-          "num-karts": tr(`Karts \xB7 ${score.aiCount + 1}`, `\u8D5B\u8F66\u6570 \xB7 ${score.aiCount + 1}`),
-          "num-laps": scoreFormat(score),
-          reverse: ""
-        };
-        return labels2[id] ?? sourceText(fallback);
-      }
-      if (id === "name" && currentPage === "track_info" || id === "selected_track") return sourceText(m.selectedTrack.name);
-      if (id === "author") return m.selectedTrack.designer;
-      if (id === "title" && currentPage === "options_device") return tr("Keyboard 0", "\u952E\u76D8 0");
-      if (id === "title" && ["profile_friends", "profile_settings", "profile_achievements"].includes(currentPage)) return `${sourceText(currentPage === "profile_friends" ? "Friends" : currentPage === "profile_settings" ? "Account Settings" : "Achievements")} \u2014 ${m.profiles[m.player]}`;
-      if (id === "highscores") return sourceText("High Scores");
-      if (id === "target-type-text") return sourceText("Race target");
-      if (id === "option-text") return sourceText("Reverse");
-      if (id === "gpname") return m.draftName || sourceText(menuData.grandPrix.find((gp) => gp.id === m.grandPrix)?.name ?? "Grand Prix");
-      const achievement = menuData.achievements[m.achievement];
-      if (currentPage === "achievement_progress_dialog") {
-        if (id === "description" || id === "main-goal-description") return sourceText(achievement?.description ?? "");
-        if (id === "main-goal-progress") return tr("Not tracked in this preview", "\u6B64\u9884\u89C8\u5C1A\u672A\u8BB0\u5F55\u8FDB\u5EA6");
-      }
-      if (id === "message" || id === "info") return m.status;
-      if (id === "terms") return tr("Account registration is not connected. No account or password will be sent from this interface preview.", "\u8D26\u53F7\u6CE8\u518C\u5C1A\u672A\u63A5\u5165\uFF0C\u6B64\u754C\u9762\u9884\u89C8\u4E0D\u4F1A\u53D1\u9001\u8D26\u53F7\u6216\u5BC6\u7801\u3002");
-      return sourceText(fallback);
-    }
-    function drawPage(currentPage, rect) {
-      const source = menuData.pages[currentPage];
-      if (!source) return;
-      const draw = (box) => {
-        const { node: node2, path } = box, a = node2.attributes, logical = a.id ?? `node-${path}`, r = box.rect;
-        if (r.width < 1 || r.height < 1 || node2.tag === "spacer" || logical.startsWith("test_")) return;
-        if (mobile2 && currentPage === "credits" && logical === "stk-website") return;
-        if (m.cameraDraft && node2.children.some((child) => child.attributes.id === "use_soccer_camera")) return;
-        const id = uid(menuWidgetId(currentPage, logical));
-        if (currentPage === "track_info") {
-          if (!playableTrack && logical === "race-options-box") return;
-          if (!playableTrack && logical === "buttons") {
-            if (viewableScene) button2(menuWidgetId(currentPage, "view-scene"), r, viewSceneLabel, host.viewScene);
-            return;
-          }
-          if (logical === "max-arena-players") {
-            if (playableTrack || viewableScene) host.resourceStatus(r);
-            else text(id, previewNote, r, Math.max(12, 15 * scale));
-            return;
-          }
-        }
-        if (containerTags.has(node2.tag)) {
-          if (node2.tag === "box") skinPicture(`${id}:box`, skin("glass_section"), r, scale);
-          if (logical === "animated_area") {
-            drawCredits(id, r);
-            return;
-          }
-          box.children.forEach(draw);
-          return;
-        }
-        if (gridTags.has(node2.tag)) {
-          let list = items(logical, currentPage);
-          if (!list.length && node2.children.length) list = node2.children.map((child, index) => ({ id: child.attributes.id ?? `item-${index}`, text: sourceText(child.attributes.text ?? ""), image: child.attributes.icon, selected: selected(child.attributes.id ?? "", currentPage) }));
-          if (currentPage === "race_setup" && logical === "difficulty") list = list.map((item, index) => ({ ...item, selected: session2.settings.difficulty === index }));
-          drawItems(id, logical, list, node2, r, currentPage);
-          return;
-        }
-        if (node2.tag === "list") {
-          drawList(id, logical, rows(logical, currentPage), r, currentPage);
-          return;
-        }
-        if (node2.tag === "placeholder") {
-          const kart = trackData.karts.find((kart2) => kart2.id === session2.settings.kartId);
-          const areas = playerKartRects(r, scale);
-          const player = m.profiles[m.player] === "Player" ? tr("Player", "\u73A9\u5BB6") : m.profiles[m.player];
-          button2(`${id}:player`, areas.player, player, action("user-id"), { normal: skin("glassspinner"), focused: skin("glassspinner_focus") });
-          text(`${id}:name`, kart.name, areas.name, 22 * scale, blue);
-          return;
-        }
-        if (node2.tag === "checkbox") {
-          const checked = m.checked(logical, session2), side = Math.min(r.height, r.width, 30 * scale), square = { x: r.x, y: r.y + (r.height - side) / 2, width: side, height: side };
-          button2(id, square, "", () => {
-            m.editing = "";
-            m.toggle(logical, session2);
-            changed();
-          }, { normal: skin(checked ? "glasscheckbox_checked" : "glasscheckbox"), focused: skin(checked ? "glasscheckbox_checked_focus" : "glasscheckbox_focus") });
-          return;
-        }
-        if (node2.tag === "gauge" || node2.tag === "spinner") {
-          drawSpinner(id, logical, node2, r);
-          return;
-        }
-        if (node2.tag === "progressbar" || node2.tag === "ratingbar") {
-          picture(id, skin("glassspinner"), r, true);
-          text(`${id}:value`, node2.tag === "ratingbar" ? "\u2606\u2606\u2606\u2606\u2606" : "0%", r, 17 * scale);
-          return;
-        }
-        if (node2.tag === "textbox") {
-          const value = m.text(logical), display = logical.includes("password") ? "\u25CF".repeat(value.length) : value;
-          const border = Math.min(3 * scale, r.width / 2, r.height / 2), inner = `${id}:inner`;
-          spawn(id, "button", "root", { ...position(r), background: textFieldColors.border });
-          spawn(inner, "node", id, { ...position({ x: border, y: border, width: r.width - border * 2, height: r.height - border * 2 }), background: textFieldColors.background });
-          text(`${id}:value`, `${display}${m.editing === logical ? "|" : ""}`, { x: border + 3 * scale, y: border, width: r.width - border * 2 - 6 * scale, height: r.height - border * 2 }, 18 * scale, ink, "left", id);
-          host.register({ id, action: () => {
-            m.editing = logical;
-            changed();
-          }, base: textFieldColors.border, bounds: r, field: { inner, editing: m.editing === logical } });
-          return;
-        }
-        if (node2.tag === "icon" || node2.tag === "icon-button") {
-          let icon = a.icon;
-          if (currentPage === "high_score_info_dialog" && logical === "track_screenshot" && m.selectedScoreBoard) {
-            const rules = m.selectedScoreBoard.rules;
-            const trackId = rules.mode === "grand-prix" ? menuData.grandPrix.find((event) => event.id === rules.id)?.tracks[0] : rules.id;
-            const preview = menuData.tracks.find((track) => track.id === trackId)?.image;
-            if (preview) picture(id, preview, r);
-            return;
-          }
-          if (!icon && ["screenshot", "track_screenshot"].includes(logical)) icon = m.selectedTrack.image;
-          if (node2.tag === "icon" && icon) {
-            if (isSourceWordmark(icon)) {
-              const width = Math.min(r.width, r.height * 3.6);
-              mountWordmark(id, "root", { ...r, x: r.x + (r.width - width) / 2, width });
-            } else picture(id, icon, r);
-          }
-          if (node2.tag === "icon-button") button2(id, r, sourceText(a.text ?? ""), action(logical), { image: icon, normal: "", focused: "" });
-          return;
-        }
-        if (node2.tag === "button") {
-          button2(id, r, logical === "user-id" ? m.profiles[m.player] : sourceText(a.text ?? ""), action(logical));
-          return;
-        }
-        if (node2.tag === "bubble") picture(`${id}:bubble`, skin("textbubble"), r, true);
-        const header = ["header", "small-header", "tiny-header"].includes(node2.tag);
-        const size = (node2.tag === "header" ? 32 : node2.tag === "small-header" ? 24 : node2.tag === "bubble" ? 15.5 : 18) * scale;
-        text(id, labelValue(logical, a.text ?? "", currentPage), r, Math.max(12, size), header ? blue : ink, a.text_align ?? (node2.tag === "bubble" ? "left" : "center"));
-      };
-      const filtered = (node2) => {
-        const attributes = mobile2 && currentPage === "high_score_selection" && node2.attributes.id === "race_mode" ? { ...node2.attributes, height: `${44 / scale + 10}` } : node2.attributes;
-        const children = node2.children.filter((child) => {
-          if (currentPage === "track_info" && child.attributes.id === "ai-blue-div" && m.raceMode !== "soccer") return false;
-          return mobile2 || currentPage !== "high_score_selection" || !["tab_egg_hunt", "tab_lap_trial"].includes(child.attributes.id);
-        });
-        return { ...node2, attributes, children: children.map(filtered) };
-      };
-      draw(guiLayout(filtered(currentPage === "karts" && !mobile2 ? kartMenuSource() : source), rect, scale));
-    }
-    function selected(id, currentPage) {
-      const index = optionTabs.indexOf(id);
-      if (index >= 0) return optionPages[index] === currentPage;
-      if (/page[1-7]/.test(id)) return currentPage === `help${id.slice(4)}`;
-      if (currentPage === "addons_screen") return id === (m.values["addon-category"] ?? "tab_kart");
-      if (currentPage === "high_score_selection") return id === (m.scoreMode === "normal" ? "tab_normal_race" : m.scoreMode);
-      return false;
-    }
-    function drawSpinner(id, logical, node2, r) {
-      const range = m.range(logical, node2.attributes);
-      const adjust = (direction) => {
-        m.editing = "";
-        m.adjust(logical, direction, session2, range, mobile2);
-        changed();
-      };
-      if (node2.tag === "gauge" && !m.choices(logical).length) {
-        const height = Math.min(r.height, mobile2 ? 44 : 36 * scale);
-        const y2 = r.y + (r.height - height) / 2;
-        const arrow2 = Math.min(mobile2 ? 44 : height, r.width * 0.23);
-        const gap = Math.min(6 * scale, r.width * 0.04);
-        const x = r.x + arrow2 + gap;
-        const width = r.width - 2 * (arrow2 + gap);
-        const inline = height < 24 * scale;
-        const inlineWidth = inline ? Math.min(width * 0.46, 62 * scale) : 0;
-        const trackHeight = Math.min(8 * scale, height * 0.23);
-        const track = {
-          x,
-          y: y2 + (inline ? (height - trackHeight) / 2 : height - trackHeight),
-          width: inline ? width - inlineWidth - gap : width,
-          height: trackHeight
-        };
-        const valueRect = inline ? { x: x + width - inlineWidth, y: y2, width: inlineWidth, height } : { x, y: y2, width, height: height - trackHeight - Math.min(2 * scale, height * 0.06) };
-        const label2 = m.display(logical, session2, mobile2);
-        const labelSize = Math.min(17 * scale, valueRect.height * 0.8, valueRect.width / (label2.length * 0.65));
-        const fraction = range.max > range.min ? (m.number(logical, session2) - range.min) / (range.max - range.min) : 0;
-        const filled = track.width * Math.max(0, Math.min(1, fraction));
-        spawn(`${id}:track`, "node", "root", { ...position(track), background: [0.24, 0.28, 0.34, 1], borderRadius: trackHeight / 2 });
-        if (filled > 0) spawn(`${id}:fill`, "node", "root", {
-          ...position({ ...track, width: filled }),
-          background: [1, 0.68, 0.26, 1],
-          borderRadius: Math.min(filled, trackHeight) / 2
-        });
-        text(`${id}:value`, label2, valueRect, labelSize);
-        const arrowStyle = { normal: "", background: [0.16, 0.22, 0.3, 1], textColor: mobileText, adjust };
-        button2(`${id}:down`, { x: r.x, y: y2, width: arrow2, height }, "\u2212", () => adjust(-1), arrowStyle);
-        button2(`${id}:up`, { x: r.x + r.width - arrow2, y: y2, width: arrow2, height }, "+", () => adjust(1), arrowStyle);
-        return;
-      }
-      skinPicture(`${id}:background`, skin("glassspinner"), r, scale);
-      const arrow = Math.min(mobile2 ? 44 : 30 * scale, r.width * (mobile2 ? 0.28 : 0.18)), size = Math.min(r.height, mobile2 ? 44 : 32 * scale), y = r.y + (r.height - size) / 2;
-      button2(`${id}:down`, { x: r.x, y, width: arrow, height: size }, "", () => adjust(-1), { normal: "", focused: "", adjust });
-      button2(`${id}:up`, { x: r.x + r.width - arrow, y, width: arrow, height: size }, "", () => adjust(1), { normal: "", focused: "", adjust });
-      text(`${id}:value`, m.display(logical, session2, mobile2), { x: r.x + arrow, y, width: r.width - arrow * 2, height: size }, 18 * scale);
-    }
-    function drawItems(id, logical, list, node2, r, currentPage) {
-      const vertical = node2.tag === "vertical-tabs", tabs = node2.tag === "tabs" || vertical;
-      const width = guiLength(node2.attributes.child_width, r.width, scale) ?? (tabs ? r.width / Math.max(1, list.length) : 128 * scale);
-      const height = guiLength(node2.attributes.child_height, r.height, scale) ?? (tabs ? 46 * scale : width + 32 * scale);
-      const columns = vertical ? 1 : tabs || ["ribbon", "buttonbar", "scrollable_toolbar", "scrollable_ribbon"].includes(node2.tag) ? Math.max(1, list.length) : Math.max(1, Math.floor(r.width / (width + 8 * scale)));
-      const rows2 = vertical ? list.length : tabs || ["ribbon", "buttonbar", "scrollable_toolbar", "scrollable_ribbon"].includes(node2.tag) ? 1 : Math.max(1, Math.floor(r.height / Math.max(height, 1)));
-      const capacity = Math.max(1, columns * rows2), total = Math.max(1, Math.ceil(list.length / capacity));
-      m.listPages[id] = Math.min(m.listPages[id] ?? 0, total - 1);
-      const offset = m.listPages[id] * capacity, visible = list.slice(offset, offset + capacity);
-      visible.forEach((item, index) => {
-        const cellWidth = r.width / columns, cellHeight = (r.height - (list.length > capacity ? 30 * scale : 0)) / Math.max(1, rows2), gap = 5 * scale;
-        const cell = {
-          x: r.x + index % columns * cellWidth + gap,
-          y: r.y + Math.floor(index / columns) * cellHeight + gap,
-          width: cellWidth - gap * 2,
-          height: Math.min(cellHeight - gap * 2, tabs ? cellHeight : height)
-        };
-        const normal = tabs ? skin(vertical ? "glasstab_vert" : "glasstab") : "", focused2 = tabs ? skin(vertical ? "glasstab_vert_focus" : "glasstab_focus") : "";
-        button2(menuWidgetId(currentPage, item.id), cell, item.text, action(item.id), { image: item.image, normal, focused: focused2, selected: item.selected, horizontal: tabs });
-      });
-      if (list.length > capacity) pagination(id, r, Math.ceil(list.length / capacity));
-      if (logical === "gamemode") host.focus(menuWidgetId(currentPage, `mode-${session2.settings.mode}`));
-      if (logical === "karts") host.focus(menuWidgetId(currentPage, `choose-${session2.settings.kartId}`));
-      if (logical === "tracks" && currentPage === "tracks_and_gp") host.focus(menuWidgetId(currentPage, `track:${m.track}`));
-    }
-    function drawList(id, logical, list, r, currentPage) {
-      spawn(`${id}:background`, "node", "root", { ...position(r), background: [1, 1, 1, 0.3] });
-      const scoreEntries = !mobile2 && ["high_score_list", "highscore_entries"].includes(logical);
-      const rowHeight = (scoreEntries ? 30 : 38) * scale, capacity = Math.max(1, Math.floor((r.height - (list.length * rowHeight > r.height ? 28 * scale : 0)) / rowHeight));
-      const offset = (m.listPages[id] ?? 0) * capacity;
-      list.slice(offset, offset + capacity).forEach((item, index) => {
-        const itemId = menuWidgetId(currentPage, item.id), row2 = { x: r.x + 5 * scale, y: r.y + index * rowHeight, width: r.width - 10 * scale, height: rowHeight };
-        if (scoreEntries) {
-          const iconWidth = item.image ? rowHeight : 0;
-          if (item.image) picture(`${itemId}:kart`, item.image, { ...row2, width: iconWidth });
-          text(itemId, item.text, { ...row2, x: row2.x + iconWidth, width: row2.width - iconWidth }, 16 * scale, ink, "left");
-        } else button2(itemId, row2, item.text, action(item.id), { selected: item.selected, horizontal: true, image: item.image });
-      });
-      if (!list.length) text(`${id}:empty`, logical.includes("score") ? tr("No high scores yet", "\u6682\u65E0\u6700\u9AD8\u6210\u7EE9") : sourceText(["server_list", "friends_list", "users"].includes(logical) ? "Not connected" : "No items available"), r, 18 * scale);
-      if (list.length > capacity) pagination(id, r, Math.ceil(list.length / capacity));
-    }
-    function pagination(id, r, total) {
-      const touchPager = id.startsWith("mobile-tracks:");
-      const pageNumber = m.listPages[id] ?? 0, side = touchPager ? 44 : 26 * scale, y = r.y + r.height - side;
-      if (touchPager) {
-        const x = r.x + r.width - side;
-        for (const direction of [-1, 1]) button2(`${id}:page-${direction}`, { x: x - (direction < 0 ? 100 : 0), y, width: side, height: side }, direction < 0 ? "\u2039" : "\u203A", () => {
-          m.listPages[id] = (pageNumber + direction + total) % total;
-          changed();
-        });
-        text(`${id}:page-number`, `${pageNumber + 1}/${total}`, { x: x - 56, y, width: 56, height: side }, 14, mobileText);
-        return;
-      }
-      for (const direction of [-1, 1]) button2(`${id}:page-${direction}`, { x: r.x + r.width - (direction < 0 ? 110 : 30) * scale, y, width: side, height: side }, direction < 0 ? "\u2039" : "\u203A", () => {
-        m.listPages[id] = (pageNumber + direction + total) % total;
-        changed();
-      });
-      text(`${id}:page-number`, `${pageNumber + 1}/${total}`, { x: r.x + r.width - 82 * scale, y, width: 50 * scale, height: side }, 14 * scale);
-    }
-    function drawCredits(id, r) {
-      const pageNumber = m.listPages[id] ?? 0, lines = Math.max(1, Math.floor((r.height - 34 * scale) / (26 * scale)));
-      const credits = menuData.credits.filter((line) => line !== "- Visit us at supertuxkart.net");
-      const edition = mobile2 ? tr("Mobile Edition", "\u79FB\u52A8\u7248") : tr("PC Edition", "\u684C\u9762\u7248");
-      const pageLines = credits.slice(pageNumber * lines, (pageNumber + 1) * lines).map((line) => {
-        if (line === "- SuperTuxKart is released under GPL 3.0") return tr("- Original game code is licensed under GPL 3.0", "- \u539F\u7248\u6E38\u620F\u4EE3\u7801\u91C7\u7528 GPL 3.0 \u8BB8\u53EF\u8BC1");
-        if (line === "- SuperTuxKart Blog") return tr("- Original project blog", "- \u539F\u9879\u76EE\u535A\u5BA2");
-        return sourceText(line.replace(/\$STKVERSION\$/g, edition));
-      });
-      text(`${id}:credits`, pageLines.join("\n"), { ...r, height: r.height - 34 * scale }, 18 * scale, [0.25, 0.06, 0, 1]);
-      pagination(id, r, Math.ceil(credits.length / lines));
-    }
-    function drawStory(r) {
-      const { storyChapter: chapter, storyProgress: progress } = session2;
-      const local = (x, y, width, height) => ({ x: r.x + x, y: r.y + y, width, height });
-      const title = chapter ? tr(...chapter.title) : tr("Story Mode", "\u6545\u4E8B\u6A21\u5F0F");
-      const header = Math.max(44, Math.min(72, r.height * 0.18));
-      const caption = Math.max(13, 17 * scale), gold2 = [1, 0.84, 0.48, 1];
-      spawn("story-panel", "node", "root", { ...position(r), background: mobileSurface, borderRadius: 14 });
-      button2("story-back", local(4, 4, 52, 44), "", action("back"), { image: "gui/icons/back.png", normal: "", background: mobileCard });
-      text("story-title", title, local(60, 0, r.width - 120, header), Math.max(21, 34 * scale), mobileText);
-      if (chapter) {
-        const actionWidth = Math.min(256, r.width * 0.47), footer2 = r.height - 52;
-        const photo = menuData.tracks.find((track) => track.id === chapter.course.id)?.image;
-        const photoWidth = photo && r.width >= 540 ? r.width * 0.42 : 0;
-        if (photo && photoWidth) picture("story-track-photo", photo, local(16, header + 6, photoWidth - 16, footer2 - header - 14));
-        const x = photoWidth + 16, infoWidth = r.width - x - 16, body = footer2 - header;
-        text("story-course", sourceText(chapter.course.name), local(x, header, infoWidth, body * 0.19), Math.max(17, 23 * scale), mobileText, "left");
-        text("story-briefing", tr(...chapter.briefing), local(x, header + body * 0.2, infoWidth, body * 0.39), caption, mobileText, "left");
-        text("story-goal", storyGoal(chapter), local(x, header + body * 0.6, infoWidth, body * 0.2), Math.max(17, 22 * scale), gold2, "left");
-        const settings = chapter.reverse ? tr("1 lap \xB7 Reverse course", "1 \u5708 \xB7 \u53CD\u5411\u8D5B\u9053") : tr("1 lap \xB7 Forward course", "1 \u5708 \xB7 \u6B63\u5411\u8D5B\u9053");
-        text("story-rules", settings, local(x, header + body * 0.8, infoWidth, body * 0.16), caption, mobileText, "left");
-        host.resourceStatus(local(14, footer2, r.width - actionWidth - 28, 44));
-        button2(
-          "story-start",
-          local(r.width - actionWidth - 12, footer2, actionWidth, 44),
-          tr("Start Challenge", "\u5F00\u59CB\u6311\u6218"),
-          action("story-start"),
-          { normal: "", background: [0.43, 0.24, 0.04, 1], textColor: mobileText }
-        );
-        host.focus("story-start");
-        return;
-      }
-      const trophies = Object.keys(progress).length;
-      text(
-        "story-progress",
-        tr(`${trophies} / ${storyChapters.length} trophies`, `${trophies} / ${storyChapters.length} \u5EA7\u5956\u676F`),
-        local(56, header - 1, r.width - 112, 30),
-        caption,
-        gold2
-      );
-      const columns = r.width < 500 ? 2 : 3, rows2 = Math.ceil(storyChapters.length / columns);
-      const gap = 10, top = header + 34, footer = session2.storySaveFailed ? 51 : 10;
-      const cardWidth = (r.width - gap * (columns + 1)) / columns, cardHeight = (r.height - top - footer - gap * (rows2 - 1)) / rows2;
-      const next = storyChapters.find((entry) => progress[entry.id] === void 0) ?? storyChapters[0];
-      storyChapters.forEach((entry, index) => {
-        const id = `story-chapter:${entry.id}`, best = progress[entry.id];
-        const left = gap + index % columns * (cardWidth + gap), y = top + Math.floor(index / columns) * (cardHeight + gap);
-        const unlocked = storyUnlocked(entry, progress), rect = local(left, y, cardWidth, cardHeight);
-        const name = `${index + 1}. ${tr(...entry.title)}`;
-        const state = best !== void 0 ? tr(`Completed \xB7 ${formatTime(best)}`, `\u5DF2\u901A\u5173 \xB7 ${formatTime(best)}`) : unlocked ? tr("Ready", "\u53EF\u6311\u6218") : tr("Complete previous chapter", "\u987B\u5B8C\u6210\u4E0A\u4E00\u7AE0");
-        if (unlocked) button2(id, rect, "", action(`challenge:${entry.id}`), { normal: "", background: best !== void 0 ? mobileSelection : mobileCard });
-        else spawn(`${id}:locked`, "node", "root", { ...position(rect), background: [0.11, 0.13, 0.16, 1], borderRadius: 6 });
-        text(`${id}:name`, name, local(left + 2, y + cardHeight * 0.06, cardWidth - 4, cardHeight * 0.49), caption, unlocked ? mobileText : [0.68, 0.72, 0.77, 1]);
-        text(
-          `${id}:state`,
-          state,
-          local(left + 2, y + cardHeight * 0.52, cardWidth - 4, cardHeight * 0.4),
-          Math.max(11, 14 * scale),
-          best !== void 0 ? gold2 : [0.68, 0.76, 0.83, 1]
-        );
-      });
-      if (session2.storySaveFailed) {
-        text("story-save-warning", tr("Could not save story progress.", "\u672A\u80FD\u4FDD\u5B58\u6545\u4E8B\u8FDB\u5EA6\u3002"), local(12, r.height - 46, r.width * 0.58, 42), caption, gold2, "left");
-        button2("story-save", local(r.width * 0.62, r.height - 46, r.width * 0.36, 42), tr("Retry Save", "\u91CD\u8BD5\u4FDD\u5B58"), action("story-save"), { normal: "", background: mobileCard, textColor: mobileText });
-      }
-      host.focus(`story-chapter:${next.id}`);
-    }
-    function drawMobilePage(r) {
-      if (!["karts", "race_setup", "tracks_and_gp", "track_info", "gp_info", "touch_controls"].includes(page)) return false;
-      const rect = (x, y, width, height) => ({ x: r.x + x, y: r.y + y, width, height });
-      const gp = menuData.grandPrix.find((entry) => entry.id === m.grandPrix);
-      const title = page === "gp_info" ? sourceText(gp?.name ?? "Grand Prix") : page === "touch_controls" ? tr("Touch Controls", "\u89E6\u63A7\u64CD\u4F5C") : page === "karts" ? tr("Choose a Kart", "\u9009\u62E9\u8D5B\u8F66") : page === "race_setup" ? sourceText("Race Setup") : page === "tracks_and_gp" ? tr("Choose a Track", "\u9009\u62E9\u8D5B\u9053") : sourceText(m.selectedTrack.name);
-      spawn("mobile-page-surface", "node", "root", { ...position(rect(0, 0, r.width, page === "karts" ? 48 : r.height)), background: mobileSurface, borderRadius: 10 });
-      text("mobile-page-title", title, rect(56, 0, r.width - 112, 42), 24, mobileText);
-      button2(menuWidgetId(page, "back"), rect(0, 0, 48, 44), "", action("back"), { image: "gui/icons/back.png", normal: "", background: mobileCard });
-      const card = (item, bounds2) => button2(menuWidgetId(page, item.id), bounds2, item.text, action(item.id), {
-        image: item.image,
-        normal: "",
-        background: item.selected ? mobileSelection : mobileCard,
-        textColor: mobileText
-      });
-      if (page === "touch_controls") {
-        button2(menuWidgetId(page, "steering-assist"), rect(18, 60, Math.min(360, r.width - 36), 44), session2.settings.steeringAssist ? tr("Steering assist: On", "\u8F85\u52A9\u8F6C\u5411\uFF1A\u5F00\u542F") : tr("Steering assist: Off", "\u8F85\u52A9\u8F6C\u5411\uFF1A\u5173\u95ED"), action("steering-assist"), { selected: session2.settings.steeringAssist });
-        const rules = [tr("Automatic acceleration. Hold an arrow to steer, or slide between arrows.", "\u81EA\u52A8\u52A0\u901F\uFF1B\u6309\u4F4F\u5DE6\u53F3\u952E\u8F6C\u5411\uFF0C\u53EF\u5728\u4E24\u952E\u95F4\u6ED1\u52A8\u3002"), tr("Hold Drift while turning; press it on a straight to brake without reversing.", "\u8F6C\u5F2F\u65F6\u6309\u4F4F\u6F02\u79FB\uFF1B\u76F4\u7EBF\u65F6\u6309\u4E0B\u5239\u8F66\uFF0C\u505C\u8F66\u540E\u4E0D\u4F1A\u5012\u8F66\u3002"), tr("Release a charged drift for a boost. Hold Nitro to accelerate further.", "\u677E\u5F00\u5DF2\u84C4\u529B\u7684\u6F02\u79FB\u53EF\u52A0\u901F\uFF1B\u6309\u4F4F\u6C2E\u6C14\u6301\u7EED\u52A0\u901F\u3002"), tr("Tap Fire or Rescue once; hold Rear. Manual steering overrides assist.", "\u70B9\u51FB\u9053\u5177\u6216\u6551\u63F4\u89E6\u53D1\u4E00\u6B21\uFF0C\u6309\u4F4F\u56DE\u770B\uFF1B\u624B\u52A8\u8F6C\u5411\u4F18\u5148\u4E8E\u8F85\u52A9\u3002"), tr("Pause stops the race. Release your fingers before resuming.", "\u6682\u505C\u4F1A\u505C\u6B62\u6BD4\u8D5B\uFF0C\u6062\u590D\u524D\u8BF7\u5148\u677E\u5F00\u624B\u6307\u3002")];
-        rules.forEach((rule, index) => {
-          text(`touch-control-rule-${index}`, rule, rect(18, 112 + index * (r.height - 120) / rules.length, r.width - 36, (r.height - 120) / rules.length), 17, mobileText, "left");
-        });
-      } else if (page === "karts") {
-        const height = Math.min(112, r.height * 0.33), width = Math.min(150, r.width / 5);
-        items("karts", page).forEach((item, index) => {
-          card(item, rect((r.width - width * 4) / 2 + index * width, r.height - height, width - 8, height));
-        });
-        button2(menuWidgetId(page, "continue"), rect(r.width - 110, 0, 110, 44), tr("Continue", "\u7EE7\u7EED"), action("continue"));
-        host.focus(menuWidgetId(page, "continue"));
-      } else if (page === "race_setup") {
-        const names = ["Novice", "Intermediate", "Expert", "SuperTux"], ids = ["novice", "intermediate", "expert", "best"], icons = ["easy", "medium", "hard", "best"];
-        const difficultyHeight = Math.min(92, r.height * 0.27);
-        names.forEach((name, index) => {
-          card({ id: ids[index], text: sourceText(name), image: `gui/icons/difficulty_${icons[index]}.png`, selected: session2.settings.difficulty === index }, rect(r.width / 4 * index + 4, 46, r.width / 4 - 8, difficultyHeight));
-        });
-        const y = 52 + difficultyHeight, height = (r.height - y) / 2;
-        items("gamemode", page).forEach((item, index) => {
-          const mode = modeChoices[index][0];
-          const name = mode === "follow" ? tr("Follow the Leader", "\u8DDF\u968F\u9886\u8DD1\u8005") : mode === "ghost" ? tr("Ghost Replay", "\u5E7D\u7075\u56DE\u653E") : item.text;
-          const label2 = mode === "normal" || mode === "time-trial" ? name : name + tr(" \xB7 Preview", " \xB7 \u9884\u89C8");
-          card({ ...item, text: label2 }, rect(r.width / 4 * (index % 4) + 4, y + Math.floor(index / 4) * height, r.width / 4 - 8, height - 4));
-        });
-        host.focus(menuWidgetId(page, `mode-${session2.settings.mode}`));
-      } else if (page === "tracks_and_gp") {
-        const labels2 = [tr("Race Tracks", "\u6BD4\u8D5B\u8D5B\u9053"), tr("3D Scenes", "3D \u573A\u666F"), tr("Grand Prix", "\u5927\u5956\u8D5B")];
-        const sectionWidth = Math.min(190, (r.width - 24) / 3), sectionLeft = (r.width - sectionWidth * 3) / 2;
-        trackSections.forEach((section, index) => {
-          button2(menuWidgetId(page, `track-section:${section}`), rect(sectionLeft + index * sectionWidth + 4, 49, sectionWidth - 8, 44), labels2[index], action(`track-section:${section}`), {
-            normal: "",
-            background: m.trackSection === section ? mobileSelection : mobileCard,
-            textColor: mobileText
-          });
-        });
-        const isGp = m.trackSection === "grand-prix";
-        const list = isGp ? items("gps", page) : items("tracks", page).filter((item) => !!courseFor(item.id.slice(6)) === (m.trackSection === "races"));
-        const columns = isGp ? 4 : Math.max(3, Math.min(5, Math.floor(r.width / 154)));
-        const rows2 = isGp || r.height < 248 ? 1 : 2, capacity = columns * rows2;
-        const key = `mobile-tracks:${m.trackSection}`;
-        const total = Math.max(1, Math.ceil(list.length / capacity)), number = Math.min(m.listPages[key] ?? 0, total - 1);
-        m.listPages[key] = number;
-        const showRandom = m.trackSection === "races";
-        const y = 101, height = Math.max(49, (r.height - y - (showRandom || total > 1 ? 49 : 4)) / rows2);
-        const visible = list.slice(number * capacity, (number + 1) * capacity);
-        visible.forEach((item, index) => {
-          card(item, rect(index % columns * r.width / columns + 4, y + Math.floor(index / columns) * height, r.width / columns - 8, height - 5));
-        });
-        if (showRandom) button2(menuWidgetId(page, "random_track"), rect(4, r.height - 44, 156, 44), tr("Random Track", "\u968F\u673A\u8D5B\u9053"), action("random_track"), { normal: "", background: mobileCard, textColor: mobileText });
-        if (total > 1) pagination(key, r, total);
-        host.focus(menuWidgetId(page, visible.find((item) => item.selected)?.id ?? visible[0]?.id ?? `track-section:${m.trackSection}`));
-      } else if (page === "gp_info") {
-        const tracks = (gp?.tracks ?? []).map((id) => menuData.tracks.find((track) => track.id === id)).filter((track) => !!track);
-        const playable = m.players === 1 && grandPrixCourses(m.grandPrix).length >= 2;
-        const left = r.width * 0.48, right = left + 16, column = r.width - right, footer = r.height - 52;
-        if (tracks[0]) picture("gp-preview", tracks[0].image, rect(0, 50, left, footer - 58));
-        text("gp-tracks", tracks.map((track, index) => `${index + 1}. ${sourceText(track.name)}`).join("\n"), rect(right, 52, column, footer - 106), 16, mobileText, "left");
-        button2(menuWidgetId(page, "single-race"), rect(0, footer, left, 48), singleRaceLabel, action("single-race"));
-        if (playable) {
-          const laps = m.grandPrixSprint ? tr("Format \xB7 One Lap", "\u8D5B\u5236 \xB7 \u6BCF\u7AD9\u4E00\u5708") : tr("Format \xB7 Track Defaults", "\u8D5B\u5236 \xB7 \u8D5B\u9053\u9ED8\u8BA4\u5708\u6570");
-          button2(menuWidgetId(page, "sprint"), rect(right, footer - 48, column, 44), laps, action("sprint"));
-          button2(menuWidgetId(page, "start"), rect(right, footer, column, 48), tr("Start Grand Prix", "\u5F00\u59CB\u5927\u5956\u8D5B"), action("start"));
-          host.focus(menuWidgetId(page, "start"));
-        }
-      } else {
-        const left = r.width * 0.43, right = left + 20, column = r.width - right;
-        const compact = playableTrack && r.height < 294, rowPitch = compact ? 46 : 52;
-        picture("mobile-track-preview", m.selectedTrack.image, rect(0, 56, left, Math.max(70, r.height - (compact ? 138 : 110))));
-        if (!playableTrack) {
-          if (viewableScene) {
-            host.resourceStatus(rect(right, r.height - 88, column, 32));
-            button2(menuWidgetId(page, "view-scene"), rect(right, r.height - 52, column, 48), viewSceneLabel, host.viewScene);
-          } else text("mobile-track-preview-note", previewNote, rect(right, 56, column, Math.max(70, r.height - 110)), 16, mobileText);
-          return true;
-        }
-        text("mobile-track-best", session2.best > 0 ? `${tr("Best time", "\u6700\u4F73\u6210\u7EE9")}  ${formatTime(session2.best)}` : tr("No high score yet", "\u6682\u65E0\u6700\u9AD8\u6210\u7EE9"), rect(0, r.height - (compact ? 78 : 48), left, 40), 16, mobileText);
-        const spinner = (id, label2, y) => {
-          text(`mobile-${id}-label`, label2, rect(right, y, column * 0.48, 44), 16, mobileText, "left");
-          drawSpinner(menuWidgetId(page, id), id, { tag: "spinner", attributes: { min_value: "0", max_value: id === "ai-spinner" ? "3" : "20" }, children: [] }, rect(right + column * 0.48, y, column * 0.52, 44));
-        };
-        spinner("target-value-spinner", tr("Number of laps", "\u5708\u6570"), 54);
-        if (m.raceMode !== "time-trial") spinner("ai-spinner", tr("AI karts", "AI \u8D5B\u8F66"), 54 + rowPitch);
-        button2(menuWidgetId(page, "option"), rect(right, 54 + rowPitch * (m.raceMode === "time-trial" ? 1 : 2), column, 44), session2.settings.reverse ? tr("Reverse track \xB7 On", "\u53CD\u5411\u8D5B\u9053 \xB7 \u5F00") : tr("Reverse track \xB7 Off", "\u53CD\u5411\u8D5B\u9053 \xB7 \u5173"), () => {
-          session2.settings.reverse = !session2.settings.reverse;
-          changed();
-        });
-        host.resourceStatus(compact ? rect(0, r.height - 37, left, 32) : rect(right, r.height - 88, column, 32));
-        button2(menuWidgetId(page, "start"), rect(right, r.height - 52, column, 48), tr("Start Race", "\u5F00\u59CB\u6BD4\u8D5B"), action("start"));
-      }
-      return true;
-    }
-    function drawTouchKeyboard(r) {
-      host.modal();
-      const field = m.editing, rows2 = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm@._-"], height = 248;
-      const top = Math.max(r.y, r.y + r.height - height);
-      spawn("touch-keyboard", "node", "root", { position: "absolute", left: r.x, top, width: r.width, height, background: [0.08, 0.1, 0.13, 0.98] });
-      const value = m.text(field), masked = field.includes("password") ? "\u25CF".repeat(value.length) : value;
-      text("touch-keyboard-value", `${masked}|`, { x: r.x + 8, y: top, width: r.width - 16, height: 28 }, 17, [1, 1, 1, 1]);
-      rows2.forEach((row2, index) => {
-        const width = r.width / row2.length;
-        [...row2].forEach((key, column) => {
-          button2(`touch-key:${key}`, { x: r.x + column * width + 2, y: top + 28 + index * 44, width: width - 4, height: 42 }, key, () => {
-            m.setText(field, m.text(field) + key);
-            changed();
-          });
-        });
-      });
-      const tools = [tr("Delete", "\u5220\u9664"), tr("Space", "\u7A7A\u683C"), tr("Done", "\u5B8C\u6210")];
-      tools.forEach((name, index) => {
-        button2(`touch-key-tool:${index}`, { x: r.x + index * r.width / 3 + 2, y: top + 204, width: r.width / 3 - 4, height: 44 }, name, () => {
-          if (index === 0) m.setText(field, m.text(field).slice(0, -1));
-          else if (index === 1) m.setText(field, `${m.text(field)} `);
-          else m.editing = "";
-          changed();
-        });
-      });
-    }
-    function drawMobileSettingsDialog(currentPage, r) {
-      const options = /* @__PURE__ */ new Map();
-      const collect = ({ children }) => {
-        children.forEach((node2, index) => {
-          if (["checkbox", "gauge", "spinner"].includes(node2.tag)) {
-            const label2 = node2.tag === "checkbox" ? children.slice(index + 1).find((child) => child.tag === "label") : children.slice(0, index).findLast((child) => child.tag === "label");
-            options.set(node2.attributes.id, { node: node2, label: label2?.attributes.text ?? "" });
-          }
-          collect(node2);
-        });
-      };
-      collect(menuData.pages[currentPage]);
-      const id = (key) => menuWidgetId(currentPage, key);
-      const rect = (x, y, width2, height) => ({ x: r.x + x, y: r.y + y, width: width2, height });
-      const labels2 = {
-        speedstreaks: tr("Speed streaks", "\u901F\u5EA6\u7EBF"),
-        ssr: tr("Screen space reflection", "\u5C4F\u5E55\u7A7A\u95F4\u53CD\u5C04"),
-        render_driver: tr("Render driver", "\u6E32\u67D3\u9A71\u52A8"),
-        fov: tr("FOV", "\u89C6\u91CE"),
-        camera_angle: tr("Pitch", "\u4FEF\u4EF0\u89D2"),
-        smooth_rotation: tr("Pitch", "\u4FEF\u4EF0\u89D2"),
-        backward_camera_angle: tr("Pitch", "\u4FEF\u4EF0\u89D2")
-      };
-      const setting = (key, bounds2) => {
-        const option = options.get(key);
-        if (!option) throw new Error(`Missing setting ${id(key)}`);
-        const label2 = labels2[key] ?? sourceText(option.label);
-        if (option.node.tag === "checkbox") {
-          const checked = m.checked(key, session2);
-          button2(
-            id(key),
-            bounds2,
-            label2,
-            () => {
-              m.toggle(key, session2);
-              changed();
-            },
-            {
-              image: skin(checked ? "glasscheckbox_checked" : "glasscheckbox"),
-              horizontal: true,
-              normal: "",
-              background: checked ? mobileSelection : mobileCard,
-              textColor: mobileText
-            }
-          );
-          return;
-        }
-        const labelWidth = Math.min(160, bounds2.width * 0.44);
-        text(`${id(key)}:label`, label2, { ...bounds2, width: labelWidth - 5 }, Math.max(13, 16 * scale), ink, "left");
-        drawSpinner(id(key), key, option.node, { ...bounds2, x: bounds2.x + labelWidth, width: bounds2.width - labelWidth });
-      };
-      const gap = 8, footer = r.height - 44;
-      text(id("title"), m.dialog?.title ?? "", rect(0, 0, r.width, 34), 23);
-      const graphics = currentPage === "custom_video_settings";
-      const actions2 = graphics ? [["cancel", tr("Cancel", "\u53D6\u6D88")], ["apply", tr("Apply", "\u5E94\u7528")]] : [["reset", tr("Reset", "\u91CD\u7F6E")], ["cancel", tr("Cancel", "\u53D6\u6D88")], ["apply", tr("Apply", "\u5E94\u7528")]];
-      const actionWidth = Math.min(160, (r.width - gap * (actions2.length - 1)) / actions2.length);
-      const actionX = r.width - actions2.length * actionWidth - gap * (actions2.length - 1);
-      actions2.forEach(([key, label2], index) => {
-        button2(
-          id(key),
-          rect(actionX + index * (actionWidth + gap), footer, actionWidth, 44),
-          label2,
-          action(key),
-          { normal: "", background: key === "apply" ? mobileSelection : mobileCard, textColor: mobileText }
-        );
-      });
-      if (graphics) {
-        const tabKey = id("section"), section = m.listPages[tabKey] ?? 0;
-        const sections = [
-          { key: "quality", label: tr("Quality", "\u753B\u8D28"), ids: ["shadows", "particles_effects", "image_quality", "geometry_detail", "render_driver", "dynamiclight"], columns: 2 },
-          { key: "lighting", label: tr("Lighting", "\u5149\u7167"), ids: ["lightscattering", "glow", "ssr", "ibl", "lightshaft", "bloom", "ssao"], columns: 3 },
-          { key: "effects", label: tr("Effects", "\u7279\u6548"), ids: ["mlaa", "speedstreaks", "motionblur", "dof", "animated_characters", "texture_compression"], columns: 3 }
-        ];
-        const tabWidth = Math.min(174, (r.width - gap * (sections.length - 1)) / sections.length);
-        sections.forEach(({ key, label: label2 }, index) => {
-          button2(id(key), rect(index * (tabWidth + gap), 36, tabWidth, 40), label2, () => {
-            m.listPages[tabKey] = index;
-            changed();
-          }, { normal: "", background: section === index ? mobileSelection : mobileCard, textColor: mobileText });
-        });
-        const { ids, columns } = sections[section];
-        const top2 = 82, rows2 = Math.ceil(ids.length / columns);
-        const pitch2 = Math.min(58, (footer - top2 - 4) / rows2), width2 = (r.width - (columns - 1) * gap) / columns;
-        ids.forEach((key, index) => {
-          setting(key, rect(index % columns * (width2 + gap), top2 + Math.floor(index / columns) * pitch2, width2, pitch2 - 3));
-        });
-        host.focus(id(sections[section].key));
-        return;
-      }
-      const groups2 = [
-        { key: "player", label: tr("Player camera", "\u73A9\u5BB6\u76F8\u673A"), ids: ["fov", "camera_distance", "camera_angle"] },
-        { key: "smoothing", label: tr("Smoothing", "\u76F8\u673A\u5E73\u6ED1"), ids: ["smooth_position", "smooth_rotation"] },
-        { key: "rear", label: tr("Rear camera", "\u540E\u89C6\u76F8\u673A"), ids: ["backward_camera_distance", "backward_camera_angle"] }
-      ];
-      const top = 68, toggleTop = footer - 43, pitch = (toggleTop - top - 4) / 3;
-      const width = (r.width - gap * (groups2.length - 1)) / groups2.length;
-      groups2.forEach(({ key, label: label2, ids }, index) => {
-        const x = index * (width + gap);
-        spawn(id(key), "node", "root", { ...position(rect(x, 36, width, toggleTop - 40)), background: mobileSetting, borderRadius: 8 });
-        text(`${id(key)}:label`, label2, rect(x + 6, 37, width - 12, 25), 16);
-        ids.forEach((entry, row2) => {
-          setting(entry, rect(x + 8, top + row2 * pitch, width - 16, pitch - 2));
-        });
-      });
-      setting("use_soccer_camera", rect(0, toggleTop, Math.min(310, r.width), 36));
-      host.focus(`${id("fov")}:down`);
-    }
-    if (page === "story" || page === "story-challenge") drawStory(safeRect);
-    else if (session2.screen !== "main" && !((mobile2 || page === "gp_info") && drawMobilePage(safeRect))) drawPage(page, safeRect);
-    if (playableTrack) host.focus(menuWidgetId(page, "start"));
-    else if (viewableScene) host.focus(menuWidgetId(page, "view-scene"));
-    if (m.dialog) {
-      spawn("menu-dialog-shade", "node", "root", { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", background: [0, 0, 0, 0.55] });
-      host.modal();
-      if (mobile2 && m.dialog.purpose === "preview") {
-        const width = Math.min(420, safeRect.width - 24), height = 150;
-        const x = safeRect.x + (safeRect.width - width) / 2, y = safeRect.y + (safeRect.height - height) / 2;
-        spawn("menu-dialog-frame", "node", "root", { ...position({ x, y, width, height }), background: mobileSurface, borderRadius: 12 });
-        text("menu-dialog-message", m.dialog.title, { x: x + 16, y: y + 12, width: width - 32, height: 74 }, 18, mobileText);
-        const id = menuWidgetId(m.dialog.page, "ok");
-        button2(id, { x: x + width / 2 - 76, y: y + 92, width: 152, height: 44 }, tr("OK", "\u77E5\u9053\u4E86"), action("ok"));
-        host.focus(id);
-        return true;
-      }
-      const settingsDialog = ["custom_video_settings", "custom_camera_settings"].includes(m.dialog.page);
-      const large = settingsDialog || m.dialog.page === "select_challenge";
-      const marginX = mobile2 ? settingsDialog ? 0.015 : 0.03 : large ? 0.1 : 0.2;
-      const marginY = mobile2 ? settingsDialog ? 0.015 : 0.03 : large ? 0.1 : 0.18;
-      const r = { x: safeRect.x + safeRect.width * marginX, y: safeRect.y + safeRect.height * marginY, width: safeRect.width * (1 - marginX * 2), height: safeRect.height * (1 - marginY * 2) };
-      if (mobile2) spawn("menu-dialog-frame", "node", "root", { ...position(r), background: mobileDialogSurface, borderRadius: 12 });
-      else picture("menu-dialog-frame", skin("dialog"), r, true);
-      if (mobile2 && settingsDialog) drawMobileSettingsDialog(m.dialog.page, { x: r.x + 12, y: r.y + 8, width: r.width - 24, height: r.height - 16 });
-      else drawPage(m.dialog.page, { x: r.x + 18 * scale, y: r.y + 15 * scale, width: r.width - 36 * scale, height: r.height - 30 * scale });
-    }
-    if (m.status) text("menu-status", m.status, { x: layout2.width * 0.22, y: layout2.height * 0.94, width: layout2.width * 0.75, height: layout2.height * 0.05 }, 15 * scale, [0.55, 0.05, 0, 1]);
-    if (mobile2 && m.editing) drawTouchKeyboard(safeRect);
-    return true;
-  }
-
-  // modules/stk-car/game/src/hud-layout.ts
-  function raceHudLayout(layout2) {
-    const mobile2 = !!layout2.mobile, unit = Math.max(0.6, Math.min(1.5, layout2.height / 720));
-    const mapSize = Math.round((mobile2 ? 100 : 180) * (mobile2 ? Math.max(0.85, unit) : unit));
-    const mapBottom = mobile2 ? layout2.bottom + layout2.controlSize + 22 : layout2.bottom;
-    const speedUnit = mobile2 ? 0.65 : unit;
-    const speedBottom = mobile2 ? layout2.bottom + layout2.controlSize + Math.max(44, Math.min(60, layout2.controlSize * 0.68)) + 32 : layout2.bottom;
-    return { mapSize, mapBottom, speedUnit, speedBottom };
-  }
-
-  // modules/stk-car/game/src/home-layout.ts
-  function row(x, y, width, height, count, gap) {
-    const tile = (width - (count - 1) * gap) / count;
-    return Array.from({ length: count }, (_, index) => ({ x: x + (tile + gap) * index, y, width: tile, height }));
-  }
-  function homeMenuLayout(layout2) {
-    const { left, top } = layout2;
-    const width = layout2.width - left - layout2.right, height = layout2.height - top - layout2.bottom;
-    const gap = clamp(width * 0.012, 6, 16), toolGap = Math.min(10, gap);
-    const header = clamp(height * 0.14, 44, 72);
-    const toolColumns = width < 570 && height >= 290 ? 4 : 8;
-    const toolRows = 8 / toolColumns, toolHeight = clamp(height * 0.14, 46, 62);
-    const footer = top + height - toolRows * toolHeight - (toolRows - 1) * toolGap;
-    const bodyTop = top + header + gap, bodyHeight = footer - gap - bodyTop;
-    const featureSize = width >= 700 && bodyHeight >= 172 ? Math.min(Math.round(width * 0.4), bodyHeight) : 0;
-    const actionWidth = width - (featureSize ? featureSize + gap : 0);
-    const previewHeight = clamp(bodyHeight * 0.31, 44, 88);
-    const brandWidth = clamp(width * 0.3, 120, 300), profileWidth = clamp(width * 0.21, 90, 190);
-    return {
-      logo: { x: left, y: top, width: brandWidth, height: header },
-      status: { x: left + brandWidth + gap, y: top, width: Math.max(1, width - brandWidth - profileWidth - gap * 2), height: header },
-      profile: { x: left + width - profileWidth, y: top, width: profileWidth, height: header },
-      primary: row(left, bodyTop, actionWidth, bodyHeight - previewHeight - gap, 2, gap),
-      secondary: row(left, footer - gap - previewHeight, actionWidth, previewHeight, 3, gap),
-      tools: Array.from({ length: toolRows }, (_, i) => row(left, footer + i * (toolHeight + toolGap), width, toolHeight, toolColumns, toolGap)).flat(),
-      feature: featureSize ? { x: left + width - featureSize, y: bodyTop + (bodyHeight - featureSize) / 2, width: featureSize, height: featureSize } : void 0
-    };
-  }
-
-  // modules/stk-car/game/src/hud.ts
-  var labels = /* @__PURE__ */ new Map();
-  var buttons = [];
-  var panel = [0.09, 0.055, 0.025, 0.86];
-  var cream = [1, 0.93, 0.7, 1];
-  var focus = 0;
-  var previousScreen = "";
-  var pointerPosition = "";
-  var focused = () => {
-  };
-  var dimensions;
-  var menuSession;
-  var menuChanged = () => {
-  };
-  var touchState = "";
-  function touchBackground(id, active = false) {
-    if (id === "boost") return active ? [0.1, 0.7, 1, 0.95] : [0.04, 0.24, 0.38, 0.85];
-    if (id === "drift") return active ? [0.95, 0.5, 0.08, 0.95] : [0.2, 0.13, 0.06, 0.8];
-    return active ? [0.1, 0.65, 0.75, 0.9] : [0.04, 0.08, 0.12, 0.65];
-  }
-  var style = (id, value) => {
-    ui_set_style(id, JSON.stringify(value));
-  };
-  function node(id, parent, spec, kind = "node") {
-    if (!ui_spawn(id, parent, kind)) throw new Error(`Cannot create UI ${id}`);
-    style(id, spec);
-  }
-  function label(id, parent, value, size = 20, spec = {}, color = cream) {
-    if (!ui_spawn(id, parent, "text")) throw new Error(`Cannot create label ${id}`);
-    style(id, spec);
-    ui_set_text(id, value, size, color[0], color[1], color[2], color[3]);
-    ui_set_font(id, isChinese() ? "fonts/wqy-microhei.ttf" : size >= 29 ? "fonts/SigmarOne.otf" : "fonts/Cantarell-Regular.otf");
-    labels.set(id, value);
-  }
-  function image(id, parent, path, spec) {
-    if (!ui_spawn(id, parent, "image") || !ui_set_image(id, path)) throw new Error(`Cannot create image ${id}`);
-    style(id, spec);
-  }
-  function setLabel(id, value, size = 20) {
-    if (labels.get(id) === value) return;
-    ui_set_text(id, value, size, cream[0], cream[1], cream[2], 1);
-    labels.set(id, value);
-  }
-  function button(id, parent, value, action, spec = {}, icon) {
-    node(id, parent, { background: panel, borderRadius: 12, padding: 12, gap: 8, flexDirection: icon && typeof spec.height === "number" && spec.height < 100 ? "row" : "column", alignItems: "center", justifyContent: "center", ...spec }, "button");
-    if (icon) image(`${id}-icon`, id, icon, { width: typeof spec.height === "number" && spec.height < 100 ? 30 : 78, height: typeof spec.height === "number" && spec.height < 100 ? 30 : 78 });
-    label(`${id}-label`, id, value, 20);
-    buttons.push({ id, action, base: panel });
-  }
-  function setRowBounds(first, row2, width) {
-    const count = buttons.length - first;
-    const gap = (row2.width - width * count) / Math.max(1, count - 1);
-    for (let i = 0; i < count; i++) buttons[first + i].bounds = { ...row2, x: row2.x + (width + gap) * i, width };
-  }
-  var homeInk = [0.96, 0.97, 0.99, 1];
-  var homeMuted = [0.72, 0.78, 0.84, 1];
-  var homeSurface = [0.09, 0.13, 0.18, 1];
-  var homeFocus = [0.18, 0.26, 0.35, 1];
-  var gold = [1, 0.72, 0.32, 1];
-  function absolute(rect) {
-    return { position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height };
-  }
-  function homeButton(id, rect, action, spec = {}, base = homeSurface, focusColor = homeFocus) {
-    node(id, "main-surface", { ...absolute(rect), alignItems: "center", justifyContent: "center", borderRadius: 10, background: base, ...spec }, "button");
-    buttons.push({ id, action, base, focusColor, bounds: rect });
-  }
-  function mountMainMenu(session2, act, layout2, retryResources) {
-    const parent = "main-surface", bounds2 = homeMenuLayout(layout2);
-    node(parent, "root", { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", background: [0.035, 0.055, 0.08, 1] });
-    const open = (page) => act(() => session2.openMenu(page));
-    const chooseKarts = (players) => act(() => {
-      session2.menu.players = players;
-      session2.menu.raceMode = "normal";
-      session2.settings.mode = "normal";
-      session2.openMenu("karts", "kart");
-      if (players > 1) session2.menu.popup("splitscreen_player_dialog", tr("Splitscreen Multiplayer", "\u5206\u5C4F\u591A\u4EBA\u6E38\u620F"), "splitscreen");
-    });
-    node("logo", parent, { ...absolute(bounds2.logo), flexDirection: "column", justifyContent: "center", alignItems: "start" });
-    label("logo:text", "logo", appTitle, Math.min(bounds2.logo.width * 0.18, bounds2.logo.height * 0.75), {}, gold);
-    ui_set_font("logo:text", "fonts/SigmarOne.otf");
-    const failure = resources.status(courseModelPaths(session2.course)).error;
-    const retryWidth = failure && failure !== "runtime_update_required" ? clamp(bounds2.status.width * 0.3, 44, 116) : 0;
-    const statusWidth = retryWidth ? bounds2.status.width - retryWidth - 6 : bounds2.status.width;
-    node("resource-status-row", parent, { ...absolute({ ...bounds2.status, width: statusWidth }), padding: 5, justifyContent: "center", alignItems: "center", display: "none" });
-    label("resource-status", "resource-status-row", "", layout2.mobile ? 12 : 15, { maxWidth: "100%" }, homeMuted);
-    if (retryWidth) {
-      const rect = { ...bounds2.status, x: bounds2.status.x + statusWidth + 6, width: retryWidth };
-      homeButton("retry-home-resources", rect, retryResources, { padding: 4 }, [0.43, 0.25, 0.09, 1], [0.56, 0.35, 0.15, 1]);
-      label("retry-home-resources-label", "retry-home-resources", tr("Retry", "\u91CD\u8BD5"), layout2.mobile ? 13 : 17, {}, homeInk);
-    }
-    const primary = (id, value, subtitle, r, action, icon) => {
-      const amber = id === "singleplayer", ink2 = amber ? [0.12, 0.09, 0.05, 1] : homeInk;
-      const size = clamp(r.height * 0.43, 28, 70), padding = clamp(r.width * 0.06, 8, 22);
-      homeButton(
-        id,
-        r,
-        action,
-        { flexDirection: "row", padding, gap: padding * 0.6, justifyContent: "start", borderRadius: 14 },
-        amber ? [0.94, 0.63, 0.24, 1] : [0.11, 0.18, 0.25, 1],
-        amber ? gold : homeFocus
-      );
-      if (icon) image(`${id}-icon`, id, icon, { width: size, height: size, flexShrink: 0 });
-      else {
-        node(`${id}-icon`, id, { width: size, height: size, flexShrink: 0 });
-        mountStoryIcon(`${id}-book`, `${id}-icon`, { x: 0, y: 0, width: size, height: size });
-      }
-      node(`${id}-copy`, id, { width: r.width - size - padding * 2.6, flexDirection: "column", gap: 3 });
-      label(`${id}-label`, `${id}-copy`, value, clamp(r.height * 0.22, 16, 27), { maxWidth: "100%" }, ink2);
-      label(`${id}-detail`, `${id}-copy`, subtitle, clamp(r.height * 0.11, 11, 16), { maxWidth: "100%" }, amber ? [0.26, 0.17, 0.08, 1] : homeMuted);
-    };
-    primary("singleplayer", tr("Singleplayer", "\u5355\u4EBA\u6E38\u620F"), tr("Race or time trial", "\u6B63\u5E38\u6BD4\u8D5B \xB7 \u7ADE\u901F\u6A21\u5F0F"), bounds2.primary[0], chooseKarts(1), "ui/source/gui/icons/karts.png");
-    const trophies = Object.keys(session2.storyProgress).length;
-    primary("story", tr("Story Mode", "\u6545\u4E8B\u6A21\u5F0F"), tr(`${trophies} / ${storyChapters.length} trophies`, `${trophies} / ${storyChapters.length} \u5EA7\u5956\u676F`), bounds2.primary[1], open("story"));
-    const secondary = [
-      ["multiplayer", tr("Split Screen", "\u5206\u5C4F\u591A\u4EBA"), "menu_multi", chooseKarts(2)],
-      ["online", tr("Online", "\u8054\u673A"), "menu_online", open("online")],
-      ["addons", tr("Add-ons", "\u9644\u52A0\u7EC4\u4EF6"), "menu_addons", open("addons_screen")]
-    ];
-    secondary.forEach(([id, value, icon, action], index) => {
-      const r = bounds2.secondary[index], size = clamp(r.height * 0.44, 19, 36);
-      homeButton(id, r, action, { flexDirection: "row", gap: 7, padding: 6 }, [0.075, 0.105, 0.145, 1]);
-      image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
-      node(`${id}-copy`, id, { maxWidth: r.width - size - 19, flexDirection: "column" });
-      label(`${id}-label`, `${id}-copy`, value, clamp(r.height * 0.21, 12, 18), {}, homeInk);
-      label(`${id}-availability`, `${id}-copy`, tr("Preview", "\u9884\u89C8"), 11, {}, homeMuted);
-    });
-    if (bounds2.feature) {
-      const r = bounds2.feature, caption = Math.min(40, r.height * 0.17);
-      image("home-track-image", parent, "branding/lighthouse.jpg", { ...absolute(r), borderRadius: 14, imageMode: "stretch" });
-      node("home-track-caption", parent, {
-        ...absolute({ x: r.x, y: r.y + r.height - caption, width: r.width, height: caption }),
-        justifyContent: "center",
-        padding: 9,
-        borderRadius: 8,
-        background: [0.035, 0.055, 0.08, 0.87]
-      });
-      label("home-track-name", "home-track-caption", sourceText("Around the Lighthouse"), 14, {}, homeInk);
-    }
-    homeButton("profile", bounds2.profile, open("user_screen"), { flexDirection: "row", gap: 7, padding: 5 });
-    const profileName = session2.menu.profiles[session2.menu.player], kart = trackData.karts.find((entry) => entry.id === session2.settings.kartId);
-    const avatar = Math.min(32, bounds2.profile.height * 0.6);
-    image("profile-icon", "profile", kart.icon, { width: avatar, height: avatar, flexShrink: 0 });
-    label(
-      "profile-name",
-      "profile",
-      profileName === "Player" ? tr("Player", "\u73A9\u5BB6") : profileName,
-      clamp(bounds2.profile.height * 0.31, 13, 19),
-      { maxWidth: bounds2.profile.width - avatar - 17 },
-      homeInk
-    );
-    const tools = [
-      ["options", tr("Options", "\u9009\u9879"), "main_options", act(() => session2.open("options"))],
-      ["help", tr("Help", "\u5E2E\u52A9"), "main_help", act(() => session2.open("help"))],
-      ["tutorial", tr("Tutorial", "\u6559\u7A0B"), "tutorial", act(() => session2.open("help"))],
-      ["highscores", tr("Scores", "\u6700\u9AD8\u6210\u7EE9"), "crown", act(() => session2.openScores())],
-      ["achievements", tr("Awards", "\u6210\u5C31"), "gp_copy", open("profile_achievements")],
-      ["gpeditor", tr("GP Editor", "\u7F16\u8F91\u8D5B\u7A0B"), "gpeditor", open("grand_prix_editor")],
-      ["about", tr("About", "\u5173\u4E8E"), "main_about", open("credits")],
-      ["quit", tr("Quit", "\u9000\u51FA"), "main_quit", act(() => session2.menu.popup("confirm_dialog", tr(`Quit ${appTitle}?`, `\u9000\u51FA ${appTitle}\uFF1F`), "quit"))]
-    ];
-    tools.forEach(([id, name, icon, action], index) => {
-      const r = bounds2.tools[index], size = clamp(r.height * 0.39, 18, 26);
-      homeButton(id, r, action, { flexDirection: "column", gap: 2, padding: 2 }, [0.065, 0.095, 0.13, 1]);
-      image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
-      label(`${id}-label`, id, name, r.width < 65 ? 11 : 13, { maxWidth: "100%" }, homeInk);
-    });
-  }
-  function heading(title, subtitle) {
-    label("title", "root", title, dimensions.mobile ? 26 : 38, { position: "absolute", top: dimensions.top, left: "16%" });
-    label("subtitle", "root", subtitle, dimensions.mobile ? 16 : 18, { position: "absolute", top: dimensions.top + (dimensions.mobile ? 34 : 58), left: "16%" });
-  }
-  function centeredPanel(id, spec = {}) {
-    node(id, "root", { position: "absolute", left: "14%", top: "23%", width: "72%", height: "62%", padding: 22, gap: 16, background: panel, borderRadius: 18, flexDirection: "column", ...spec });
-  }
-  function mountPauseMenu(session2, layout2, changed, start) {
-    const { mobile: mobile2 } = layout2, gp = session2.grandPrix, story = session2.storyChapter;
-    const actions2 = [];
-    const add = (id, title, icon, run) => actions2.push({ id, title, icon, run });
-    const refresh = (run) => () => {
-      run();
-      changed();
-    };
-    heading(tr("Paused", "\u5DF2\u6682\u505C"), tr("Race clock is stopped", "\u6BD4\u8D5B\u8BA1\u65F6\u5DF2\u6682\u505C"));
-    add("resume", mobile2 ? tr("Resume Race", "\u7EE7\u7EED\u6BD4\u8D5B") : tr("Resume", "\u7EE7\u7EED\u6BD4\u8D5B"), "ui/back.png", refresh(() => {
-      session2.screen = "race";
-    }));
-    if (mobile2 || !gp) add("restart-race", mobile2 ? tr("Restart Race", "\u91CD\u65B0\u6BD4\u8D5B") : tr("Restart", "\u91CD\u65B0\u6BD4\u8D5B"), "ui/restart.png", start);
-    if (!gp && !story) add("new-race", tr("New Race", "\u65B0\u7684\u6BD4\u8D5B"), "ui/menu_race.png", refresh(() => session2.chooseNewRace(mobile2)));
-    if (session2.canEndRaceEarly) add("end-race", gp ? tr("End Round", "\u7ED3\u675F\u672C\u7AD9") : tr("End Race", "\u7ED3\u675F\u6BD4\u8D5B"), "ui/green_check.png", refresh(() => session2.endRaceEarly()));
-    if (!mobile2) {
-      add("pause-options", tr("Options", "\u9009\u9879"), "ui/main_options.png", refresh(() => session2.open("options")));
-      add("pause-help", tr("Help", "\u5E2E\u52A9"), "ui/main_help.png", refresh(() => session2.open("help")));
-    }
-    const exit = story ? tr("Chapters", "\u8FD4\u56DE\u7AE0\u8282") : gp ? tr("Leave Grand Prix", "\u9000\u51FA\u5927\u5956\u8D5B") : mobile2 ? tr("Exit to Menu", "\u8FD4\u56DE\u4E3B\u83DC\u5355") : tr("Main Menu", "\u4E3B\u83DC\u5355");
-    add("leave-race", exit, "ui/main_quit.png", refresh(() => {
-      if (story) session2.returnToStory();
-      else if (gp) session2.leaveGrandPrix();
-      else session2.screen = "main";
-    }));
-    if (mobile2) {
-      centeredPanel("pause-panel", { flexDirection: "row", alignItems: "center", height: "50%", top: "30%", justifyContent: "space-between" });
-      for (const action of actions2) button(action.id, "pause-panel", action.title, action.run, { width: `${96 / actions2.length}%` }, action.icon);
-      return;
-    }
-    const x = layout2.width * 0.1, y = layout2.height * 0.3, width = layout2.width * 0.8, height = layout2.height * 0.54;
-    node("pause-panel", "root", { ...absolute({ x, y, width, height }), background: panel, borderRadius: 18 });
-    const columns = Math.ceil(actions2.length / 2), padding = 12, gap = 8;
-    const tileWidth = (width - padding * 2 - gap * (columns - 1)) / columns, tileHeight = (height - padding * 2 - gap) / 2;
-    actions2.forEach((action, index) => {
-      const bounds2 = {
-        x: padding + index % columns * (tileWidth + gap),
-        y: padding + Math.floor(index / columns) * (tileHeight + gap),
-        width: tileWidth,
-        height: tileHeight
-      };
-      button(action.id, "pause-panel", action.title, action.run, { ...absolute(bounds2), padding: 8 }, tileWidth >= 130 ? action.icon : void 0);
-      buttons[buttons.length - 1].bounds = { ...bounds2, x: x + bounds2.x, y: y + bounds2.y };
-    });
-  }
-  function mountRaceResults(session2, layout2, changed, start) {
-    const { race } = session2, { mobile: mobile2 } = layout2;
-    const inset = mobile2 ? 0 : Math.min(84, layout2.width * 0.06);
-    const left = layout2.left + inset, top = layout2.top + inset * 0.5;
-    const width = layout2.width - layout2.left - layout2.right - inset * 2, height = layout2.height - layout2.top - layout2.bottom - inset;
-    const gap = 10, standingsWidth = Math.floor((width - gap) * 0.55), lapsWidth = width - gap - standingsWidth;
-    const bodyHeight = height - 108;
-    node("results-panel", "root", { position: "absolute", left, top, width, height });
-    const surface = [0.05, 0.09, 0.14, 0.94];
-    node("result-header", "results-panel", { width, height: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 10, background: surface, borderRadius: 10 });
-    label("title", "result-header", tr("Race Results", "\u6BD4\u8D5B\u7ED3\u679C"), 23);
-    label("result-track", "result-header", sourceText(session2.course.name), 17);
-    node("result-body", "results-panel", { position: "absolute", top: 52, width, height: bodyHeight, flexDirection: "row", gap });
-    const card = { height: bodyHeight, padding: 10, borderRadius: 10, background: surface, flexDirection: "column" };
-    node("result-standings", "result-body", { ...card, width: standingsWidth });
-    label("result-standings-title", "result-standings", tr("Standings", "\u6BD4\u8D5B\u6392\u540D"), 19, { margin: 2 });
-    const rowHeight = Math.min(32, Math.floor((bodyHeight - 48) / 4));
-    for (const [index, racer] of race.ranking.entries()) {
-      const kart = trackData.karts.find((kart2) => kart2.id === racer.kartId);
-      const id = `result-row-${index}`, player = racer === race.player;
-      node(id, "result-standings", {
-        width: "100%",
-        height: rowHeight,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        padding: 2,
-        borderRadius: 5,
-        background: player ? [0.46, 0.28, 0.06, 0.9] : [0, 0, 0, 0]
-      });
-      label(`result-${index}`, id, `${index + 1}.  ${kart?.name ?? racer.kartId}${player ? tr(" (You)", "\uFF08\u4F60\uFF09") : ""}`, 16);
-      const time = racer.finishedAt !== null ? formatTime(racer.finishedAt) : mobile2 ? tr("Racing", "\u6BD4\u8D5B\u4E2D") : player && race.endedEarly ? tr("DNF", "\u672A\u5B8C\u8D5B") : `\u2248 ${formatTime(race.resultTime(racer, index))}`;
-      label(`result-time-${index}`, id, time, 16);
-    }
-    if (!mobile2 && !race.endedEarly && session2.best > 0) {
-      label("result-best", "result-standings", tr(`Personal best \xB7 ${formatTime(session2.best)}`, `\u4E2A\u4EBA\u6700\u4F73 \xB7 ${formatTime(session2.best)}`), 16, { margin: 5 });
-    }
-    if (session2.scoreSaveFailed) label("result-score-error", "result-standings", tr("Could not save the score", "\u6210\u7EE9\u4FDD\u5B58\u5931\u8D25"), 16, { margin: 5 });
-    else if (session2.scoreRank) label("result-score-rank", "result-standings", tr(`Leaderboard \xB7 #${session2.scoreRank}`, `\u6392\u884C\u699C \xB7 \u7B2C ${session2.scoreRank} \u540D`), 16, { margin: 5 });
-    node("result-laps", "result-body", { ...card, width: lapsWidth });
-    const fastest = Math.min(...race.lapTimes), pageSize = Math.max(1, Math.floor((bodyHeight - 90) / 23));
-    const lapTitle = mobile2 || !Number.isFinite(fastest) ? tr("Lap Times", "\u5206\u5708\u7528\u65F6") : tr(`Fastest lap \xB7 ${formatTime(fastest)}`, `\u6700\u5FEB\u5708 \xB7 ${formatTime(fastest)}`);
-    label("result-laps-title", "result-laps", lapTitle, 19, { margin: 2 });
-    if (!mobile2 && !race.lapTimes.length) label("result-laps-empty", "result-laps", tr("No completed laps", "\u6CA1\u6709\u5B8C\u6210\u7684\u5708"), 16);
-    const pages = Math.max(1, Math.ceil(race.lapTimes.length / pageSize));
-    const page = Math.min(session2.resultLapPage, pages - 1);
-    session2.resultLapPage = page;
-    race.lapTimes.slice(page * pageSize, (page + 1) * pageSize).forEach((time, row2) => {
-      const index = page * pageSize + row2, id = `result-lap-${index}`;
-      node(id, "result-laps", { width: "100%", height: 23, flexDirection: "row", alignItems: "center", justifyContent: "space-between" });
-      label(`${id}-name`, id, tr(`Lap ${index + 1}`, `\u7B2C ${index + 1} \u5708`), 16);
-      label(`${id}-time`, id, formatTime(time), 16, {}, time === fastest ? [1, 0.76, 0.26, 1] : cream);
-    });
-    if (pages > 1) {
-      node("result-lap-pages", "result-laps", { position: "absolute", right: 10, bottom: 6, flexDirection: "row", alignItems: "center", gap: 8 });
-      const turnPage = (direction) => () => {
-        session2.resultLapPage = (page + direction + pages) % pages;
-        changed();
-      };
-      button("result-laps-prev", "result-lap-pages", "\u2039", turnPage(-1), { width: 44, height: 44, padding: 0 });
-      label("result-page", "result-lap-pages", `${page + 1}/${pages}`, 15);
-      button("result-laps-next", "result-lap-pages", "\u203A", turnPage(1), { width: 44, height: 44, padding: 0 });
-    }
-    node("result-actions", "results-panel", { position: "absolute", bottom: 0, width, height: 48, flexDirection: "row", gap });
-    const firstAction = buttons.length, buttonWidth = Math.floor((width - gap * 3) / 4);
-    const actionStyle = { width: buttonWidth, height: 48, padding: 4 };
-    button("race-again", "result-actions", tr("Race Again", "\u518D\u6765\u4E00\u5C40"), start, actionStyle);
-    button("change-track", "result-actions", tr("Change Track", "\u66F4\u6362\u8D5B\u9053"), () => {
-      session2.chooseRaceTrack(mobile2);
-      changed();
-    }, actionStyle);
-    button("choose-new-race", "result-actions", tr("New Race", "\u65B0\u7684\u6BD4\u8D5B"), () => {
-      session2.chooseNewRace(mobile2);
-      changed();
-    }, actionStyle);
-    button("result-menu", "result-actions", tr("Main Menu", "\u4E3B\u83DC\u5355"), () => {
-      session2.screen = "main";
-      changed();
-    }, actionStyle);
-    if (!mobile2) setRowBounds(firstAction, { x: left, y: top + height - 48, width, height: 48 }, buttonWidth);
-  }
-  function mountGrandPrix(session2, layout2, changed, start) {
-    const gp = session2.grandPrix;
-    const width = layout2.width - layout2.left - layout2.right, height = layout2.height - layout2.top - layout2.bottom;
-    const ready = session2.screen === "gp-ready";
-    const completed = gp.finished;
-    const surface = [0.05, 0.09, 0.14, 0.96];
-    node("gp-panel", "root", { position: "absolute", left: layout2.left, top: layout2.top, width, height, background: surface, borderRadius: 12 });
-    label("gp-title", "gp-panel", sourceText(gp.name), 23, { position: "absolute", top: 10, left: 12 });
-    const progress = `${gp.roundIndex + 1} / ${gp.rounds.length}`;
-    const early = !ready && session2.race.endedEarly ? tr(" \xB7 Round ended early", " \xB7 \u63D0\u524D\u7ED3\u675F\u672C\u7AD9") : "";
-    label("gp-round", "gp-panel", `${tr("Round", "\u7AD9\u6B21")} ${progress} \xB7 ${sourceText(gp.course.name)}${early}`, 16, { position: "absolute", top: 42, left: 12 });
-    const tableWidth = width - 24;
-    const tableHeight = Math.max(100, height - 136);
-    node("gp-table", "gp-panel", { position: "absolute", left: 12, top: 70, width: tableWidth, height: tableHeight, flexDirection: "column" });
-    const rowHeight = Math.min(36, Math.floor(tableHeight / 5));
-    const standings = gp.standings;
-    const row2 = (id, kart, round, total, time, player = false) => {
-      node(id, "gp-table", { width: tableWidth, height: rowHeight, flexDirection: "row", alignItems: "center", padding: 2, borderRadius: 5, background: player ? [0.46, 0.28, 0.06, 0.9] : surface });
-      label(`${id}-kart`, id, kart, 16, { width: gp.desktopRules ? "40%" : "50%" });
-      label(`${id}-round`, id, round, 16, { width: gp.desktopRules ? "20%" : "25%" });
-      label(`${id}-points`, id, total, 16, { width: gp.desktopRules ? "20%" : "25%" });
-      if (gp.desktopRules) label(`${id}-time`, id, time, 16, { width: "20%" });
-    };
-    if (standings.length) {
-      row2("gp-columns", completed ? tr("Final Standings", "\u6700\u7EC8\u6392\u540D") : tr("Standings", "\u603B\u6392\u540D"), tr("Last Round", "\u4E0A\u4E00\u7AD9"), tr("Total Points", "\u603B\u79EF\u5206"), tr("Overall Time", "\u7D2F\u8BA1\u7528\u65F6"));
-      let rank = 1;
-      standings.forEach((standing, index) => {
-        const prior = standings[index - 1];
-        if (prior && (prior.points !== standing.points || (gp.desktopRules ? prior.totalTime !== standing.totalTime : prior.wins !== standing.wins))) rank = index + 1;
-        const kart = trackData.karts.find((entry) => entry.id === standing.kartId);
-        const player = standing.id === session2.race.player.id;
-        row2(`gp-standing-${index}`, `${rank}. ${kart.name}${player ? tr(" (You)", "\uFF08\u4F60\uFF09") : ""}`, `+${standing.lastPoints}`, `${standing.points}`, formatTime(standing.totalTime), player);
-      });
-    }
-    if (ready) label("resource-status", "gp-panel", session2.resourceText, 14, { position: "absolute", left: 12, bottom: 58 });
-    if (!ready && session2.scoreSaveFailed) label("gp-score-error", "gp-panel", tr("Could not save the score", "\u6210\u7EE9\u4FDD\u5B58\u5931\u8D25"), 16, { position: "absolute", left: 12, bottom: 58 });
-    else if (completed && session2.scoreRank) label("gp-score-rank", "gp-panel", tr(`Leaderboard \xB7 #${session2.scoreRank}`, `\u6392\u884C\u699C \xB7 \u7B2C ${session2.scoreRank} \u540D`), 16, { position: "absolute", left: 12, bottom: 58 });
-    const leave = () => {
-      session2.leaveGrandPrix();
-      changed();
-    };
-    const footer = { position: "absolute", bottom: 8, width: Math.floor((width - 34) / 2), height: 44, padding: 4 };
-    button("gp-exit", "gp-panel", completed ? tr("Back to Grand Prix", "\u8FD4\u56DE\u5927\u5956\u8D5B") : tr("Leave Grand Prix", "\u9000\u51FA\u5927\u5956\u8D5B"), leave, { ...footer, left: 12 });
-    if (completed) return "gp-exit";
-    button("gp-continue", "gp-panel", ready ? tr("Start Round", "\u5F00\u59CB\u672C\u7AD9") : tr("Next Round", "\u4E0B\u4E00\u7AD9"), () => {
-      if (!ready) gp.nextRound();
-      session2.screen = "gp-ready";
-      start();
-    }, { ...footer, right: 12 });
-    return "gp-continue";
-  }
-  function mountStoryResult(session2, layout2, changed, start) {
-    const chapter = session2.storyChapter, result = session2.storyResult, next = session2.nextStoryChapter;
-    const width = layout2.width - layout2.left - layout2.right, height = layout2.height - layout2.top - layout2.bottom;
-    const complete = result?.passed && !next;
-    const title = complete ? tr("Season complete", "\u8D5B\u5B63\u5B8C\u6210") : result?.passed ? tr("Challenge complete", "\u6311\u6218\u6210\u529F") : tr("Challenge not completed", "\u6311\u6218\u672A\u5B8C\u6210");
-    node("story-result", "root", {
-      position: "absolute",
-      left: layout2.left,
-      top: layout2.top,
-      width,
-      height,
-      padding: 12,
-      background: [0.06, 0.09, 0.14, 0.96],
-      borderRadius: 14,
-      flexDirection: "column",
-      alignItems: "center",
-      justifyContent: "space-between"
-    });
-    label("story-result-title", "story-result", title, layout2.mobile ? 25 : 36);
-    label("story-result-chapter", "story-result", tr(...chapter.title), 21);
-    label("story-result-goal", "story-result", storyGoal(chapter), 18);
-    if (result) {
-      const time = formatTime(result.seconds);
-      const outcome = chapter.goal.mode === "time-trial" ? time : tr(`Place ${result.position} \xB7 ${time}`, `\u7B2C ${result.position} \u540D \xB7 ${time}`);
-      label("story-result-outcome", "story-result", outcome, 23);
-    }
-    if (session2.storySaveFailed) label(
-      "story-result-save-warning",
-      "story-result",
-      tr("Story progress could not be saved.", "\u672A\u80FD\u4FDD\u5B58\u6545\u4E8B\u8FDB\u5EA6\u3002"),
-      14
-    );
-    node("story-result-actions", "story-result", { width: "100%", height: 50, flexDirection: "row", gap: 8 });
-    const count = 2 + Number(!!next) + Number(session2.storySaveFailed);
-    const spec = { width: (width - 24 - (count - 1) * 8) / count, height: 48, padding: 4 };
-    button("story-result-retry", "story-result-actions", tr("Retry Challenge", "\u91CD\u8BD5\u6311\u6218"), start, spec);
-    button("story-result-back", "story-result-actions", tr("Chapters", "\u8FD4\u56DE\u7AE0\u8282"), () => {
-      session2.returnToStory();
-      changed();
-    }, spec);
-    if (next) button("story-result-next", "story-result-actions", tr("Next Chapter", "\u4E0B\u4E00\u7AE0"), () => {
-      session2.selectStoryChapter(next.id);
-      changed();
-    }, spec);
-    if (session2.storySaveFailed) button("story-result-save", "story-result-actions", tr("Retry Save", "\u91CD\u8BD5\u4FDD\u5B58"), () => {
-      session2.saveStoryProgress();
-      changed();
-    }, spec);
-    if (!layout2.mobile) setRowBounds(0, { x: layout2.left + 12, y: layout2.top + height - 62, width: width - 24, height: 48 }, spec.width);
-    return session2.storySaveFailed ? "story-result-save" : next ? "story-result-next" : result?.passed ? "story-result-back" : "story-result-retry";
-  }
-  function highlight() {
-    for (let i = 0; i < buttons.length; i++) {
-      const button2 = buttons[i];
-      if (button2.field) {
-        const active = i === focus || button2.field.editing;
-        style(button2.id, { background: active ? textFieldColors.focus : textFieldColors.border });
-        style(button2.field.inner, { background: active ? textFieldColors.editing : textFieldColors.background });
-      } else if (button2.face) {
-        const active = i === focus || button2.face.selected;
-        if (button2.face.slices) for (const slice of button2.face.slices) ui_set_image(slice.id, active ? slice.focused : slice.normal);
-        else ui_set_image(button2.face.id, active ? button2.face.focused || button2.face.normal : button2.face.normal);
-        if (button2.caption) {
-          const c = button2.caption, channel = active && !dimensions.mobile ? 1 : 0;
-          ui_set_text(c.id, c.text, c.size, channel, channel, channel, 1);
-        }
-      } else style(button2.id, { background: i === focus ? button2.focusColor ?? [0.52, 0.3, 0.045, 0.95] : button2.base });
-    }
-  }
-  function moveFocus(next) {
-    if (next === focus) return;
-    focus = next;
-    highlight();
-    menuSound("plopp");
-    focused(buttons[focus].id);
-  }
-  function advanceFocus(direction) {
-    moveFocus((focus + direction + buttons.length) % buttons.length);
-  }
-  function navigate(horizontal, direction) {
-    const current = buttons[focus], origin = current.bounds;
-    if (horizontal && current.adjust) {
-      current.adjust(direction);
-      return;
-    }
-    if (!origin) {
-      advanceFocus(direction);
-      return;
-    }
-    const axis = horizontal ? "x" : "y", size = horizontal ? "width" : "height";
-    const cross = horizontal ? "y" : "x", crossSize = horizontal ? "height" : "width";
-    let nearest = focus, wrap = focus, distance = Infinity, wrapDistance = Infinity;
-    for (const [index, button2] of buttons.entries()) {
-      const target = button2.bounds;
-      if (index === focus || !target || current.adjust && current.adjust === button2.adjust) continue;
-      const gap = direction > 0 ? target[axis] - origin[axis] - origin[size] : origin[axis] - target[axis] - target[size];
-      const overlap = Math.min(origin[cross] + origin[crossSize], target[cross] + target[crossSize]) - Math.max(origin[cross], target[cross]);
-      if (horizontal && overlap <= 0) continue;
-      const offset = Math.abs(origin[cross] + origin[crossSize] / 2 - target[cross] - target[crossSize] / 2);
-      const score = gap * (horizontal ? 1 : 10) + offset;
-      if (gap >= -0.01 && score < distance) {
-        nearest = index;
-        distance = score;
-      }
-      if (score < wrapDistance) {
-        wrap = index;
-        wrapDistance = score;
-      }
-    }
-    moveFocus(nearest === focus ? wrap : nearest);
-  }
-  function pollButtons() {
-    if (!buttons.length) return;
-    const pointer = input_primary_pointer(), position2 = `${pointer.x}:${pointer.y}`;
-    if (position2 !== pointerPosition && !dimensions.mobile && typeof ui_button_hovered === "function") {
-      pointerPosition = position2;
-      const hovered = buttons.findIndex((button2) => ui_button_hovered(button2.id));
-      if (hovered >= 0) moveFocus(hovered);
-    }
-    for (let i = 0; i < buttons.length; i++) if (ui_button_just_pressed(buttons[i].id)) {
-      focus = i;
-      menuSound("appear");
-      buttons[i].action();
-      return;
-    }
-    if (pollMenuText(menuSession, menuChanged)) return;
-    if (!dimensions.mobile) {
-      if (pollMenuBinding(menuSession, menuChanged)) return;
-      const action = pressedMenuAction(menuSession.settings.keyboard);
-      switch (action) {
-        case "menuUp":
-          navigate(false, -1);
-          break;
-        case "menuDown":
-          navigate(false, 1);
-          break;
-        case "menuLeft":
-          navigate(true, -1);
-          break;
-        case "menuRight":
-          navigate(true, 1);
-          break;
-        case "menuSelect":
-          menuSound("appear");
-          buttons[focus]?.action();
-          break;
-        case "menuCancel":
-          if (menuSession.screen === "main" && !menuSession.menu.dialog) buttons.find((button2) => button2.id === "quit")?.action();
-          else {
-            menuSession.back();
-            menuChanged();
-          }
-          break;
-        default:
-          if (input_key_just_pressed("Tab")) advanceFocus(input_key_pressed("ShiftLeft") || input_key_pressed("ShiftRight") ? -1 : 1);
-      }
-      return;
-    }
-    const previous = input_key_just_pressed("ArrowLeft") || input_key_just_pressed("ArrowUp");
-    const next = input_key_just_pressed("ArrowRight") || input_key_just_pressed("ArrowDown") || input_key_just_pressed("Tab");
-    if (previous || next) advanceFocus(previous ? -1 : 1);
-    if (input_key_just_pressed("Enter")) {
-      menuSound("appear");
-      buttons[focus]?.action();
-    }
-  }
-  function readLayout(mobile2 = false) {
-    const size = window_metrics(), safe = window_safe_area(), pointer = input_primary_pointer();
-    const factor = size.height / Math.max(1, pointer.viewportHeight);
-    return makeLayout(size.width, size.height, { left: safe.leftInset * factor, right: safe.rightInset * factor, top: safe.topInset * factor, bottom: safe.bottomInset * factor }, mobile2);
-  }
-  function mountHud(session2, layout2, changed, start, viewScene2, mobile2 = false, focusChanged = () => {
-  }, retryResources = () => {
-  }) {
-    const screenKey = `${session2.screen}:${session2.menu.page}:${session2.menu.dialog?.page ?? ""}`;
-    const focusedId = previousScreen === screenKey ? buttons[focus]?.id : void 0;
-    ui_clear();
-    labels.clear();
-    buttons.length = 0;
-    focus = 0;
-    dimensions = layout2;
-    touchState = "";
-    focused = focusChanged;
-    menuSession = session2;
-    menuChanged = changed;
-    const screen = session2.screen;
-    let preferredFocus = "";
-    const host = {
-      register: (button2) => buttons.push(button2),
-      modal: () => {
-        buttons.length = 0;
-        focus = 0;
-        preferredFocus = "";
-      },
-      focus: (id) => {
-        preferredFocus = id;
-      },
-      viewScene: viewScene2,
-      resourceStatus: ({ x, y, width, height }) => {
-        node("track-resource-status", "root", { position: "absolute", left: x, top: y, width, height, alignItems: "center", justifyContent: "center" });
-        label("resource-status", "track-resource-status", session2.resourceText, mobile2 ? 12 : 15, { maxWidth: "100%", background: [0, 0, 0, 0.6], borderRadius: 5, padding: 3 });
-      }
-    };
-    const finish = () => {
-      const wanted = focusedId ?? preferredFocus, index = buttons.findIndex((button2) => button2.id === wanted);
-      if (index >= 0) focus = index;
-      previousScreen = `${session2.screen}:${session2.menu.page}:${session2.menu.dialog?.page ?? ""}`;
-      highlight();
-      performanceLabel();
-    };
-    node("root", "", { width: "100%", height: "100%", position: "absolute" });
-    const act = (action) => () => {
-      action();
-      changed();
-    };
-    const back = act(() => session2.back());
-    if (screen === "downloading") {
-      image("menu-background", "root", "ui/background.jpg", { position: "absolute", width: "100%", height: "100%", imageMode: "stretch" });
-      heading(tr("Preparing game resources", "\u6B63\u5728\u51C6\u5907\u6E38\u620F\u8D44\u6E90"), "");
-      centeredPanel("download-panel");
-      label("resource-status", "download-panel", session2.resourceText, 20);
-      button("download-retry", "download-panel", tr("Retry", "\u91CD\u8BD5"), start, { height: 48 });
-      button("download-back", "download-panel", tr("Back", "\u8FD4\u56DE"), back, { height: 48 });
-      finish();
-      return;
-    }
-    if (screen === "scene-loading") {
-      node("scene-loading-cover", "root", { position: "absolute", width: "100%", height: "100%", background: [0.05, 0.09, 0.14, 1] });
-      heading(tr("Loading Track", "\u6B63\u5728\u52A0\u8F7D\u5730\u56FE"), "");
-      button("scene-loading-back", "root", tr("Back", "\u8FD4\u56DE"), back, { position: "absolute", left: layout2.left, bottom: layout2.bottom, width: 110, height: 48 });
-      finish();
-      return;
-    }
-    if (screen === "scene-preview") {
-      button("scene-back", "root", tr("Back", "\u8FD4\u56DE"), back, { position: "absolute", left: layout2.left, top: layout2.top, height: 48 });
-      label("scene-name", "root", sourceText(session2.menu.selectedTrack.name), 20, { position: "absolute", top: layout2.top, right: layout2.right, padding: 8, borderRadius: 8, background: panel });
-      finish();
-      return;
-    }
-    const racing = screen === "race" || screen === "paused" || screen === "finished" || (screen === "options" || screen === "help") && session2.returnScreen === "paused";
-    if (!racing && screen !== "kart" && screen !== "main") {
-      if (screen === "track-info") node("track-detail-cover", "root", { position: "absolute", width: "100%", height: "100%", background: [0.05, 0.09, 0.14, 1] });
-      image("menu-background", "root", "ui/background.jpg", { position: "absolute", width: "100%", height: "100%", imageMode: "stretch" });
-    } else if (racing && (!mobile2 || screen === "race")) mountRaceHud(session2, layout2, mobile2, changed);
-    if (screen === "race") {
-      performanceLabel();
-      updateHud(session2);
-      return;
-    }
-    if (racing) node("shade", "root", { position: "absolute", width: "100%", height: "100%", background: [0, 0.01, 0.02, 0.65] });
-    if (screen !== "main" && mountSourceMenu(session2, layout2, host, changed, start)) {
-      finish();
-      return;
-    }
-    if (screen === "main") {
-      mountMainMenu(session2, act, layout2, retryResources);
-      preferredFocus = "singleplayer";
-      if (session2.menu.dialog) mountSourceMenu(session2, layout2, host, changed, start);
-    } else if (screen === "paused") {
-      mountPauseMenu(session2, layout2, changed, start);
-    } else if (session2.storyChapter && screen === "finished") {
-      preferredFocus = mountStoryResult(session2, layout2, changed, start);
-    } else if (session2.grandPrix && (screen === "finished" || screen === "gp-ready")) {
-      preferredFocus = mountGrandPrix(session2, layout2, changed, start);
-    } else if (screen === "finished") {
-      mountRaceResults(session2, layout2, changed, start);
-      preferredFocus = "race-again";
-    } else if (screen === "notice") {
-      heading(session2.noticeTitle, "");
-      centeredPanel("notice-panel");
-      label("notice-text", "notice-panel", session2.noticeText, 22);
-      button("notice-done", "notice-panel", tr("Back", "\u8FD4\u56DE"), back, { height: 48 });
-    }
-    if (!["main", "paused", "finished", "gp-ready"].includes(screen)) button("back", "root", tr("Back", "\u8FD4\u56DE"), back, { position: "absolute", left: 18, top: 18, width: 110, height: 60 });
-    finish();
-  }
-  function performanceLabel() {
-    const placement = menuSession.screen === "kart" ? { left: "55%", top: "14%" } : { left: "40%", bottom: 6 };
-    label("performance", "root", "", 14, { position: "absolute", ...placement, display: "none", background: [0, 0, 0, 0.65] });
-  }
-  function updateResourceStatus(value, homeStatus = "") {
-    if (menuSession.screen === "main") {
-      const state = homeStatus || "ready";
-      if (labels.get("resource-status-row") !== state) {
-        style("resource-status-row", { display: homeStatus ? "flex" : "none", background: homeStatus === "error" ? [0.3, 0.13, 0.1, 1] : homeSurface, borderRadius: 8 });
-        labels.set("resource-status-row", state);
-      }
-    }
-    setLabel("resource-status", value, menuSession.screen === "downloading" ? 20 : dimensions.mobile ? 12 : 15);
-  }
-  function updatePerformance(metrics, visible) {
-    style("performance", { display: visible && metrics ? "flex" : "none" });
-    if (metrics) setLabel("performance", `FPS ${metrics.fps.toFixed(1)}  |  ${tr("Script", "\u811A\u672C")} ${metrics.scriptMeanMs.toFixed(1)} ms  |  P95 ${metrics.frameP95Ms.toFixed(0)} ms  [F3]`, 14);
-  }
-  function mountRaceHud(session2, layout2, mobile2, changed) {
-    const { mapSize, mapBottom, speedUnit: unit, speedBottom } = raceHudLayout(layout2);
-    label("time", "root", "", 25, { position: "absolute", top: layout2.top, left: "45%" });
-    if (session2.grandPrix) label("gp-race-round", "root", `${tr("Round", "\u7AD9\u6B21")} ${session2.grandPrix.roundIndex + 1} / ${session2.grandPrix.rounds.length}`, 14, { position: "absolute", top: layout2.top + 31, left: "45%" });
-    if (session2.storyChapter) label(
-      "story-race-goal",
-      "root",
-      storyGoal(session2.storyChapter),
-      14,
-      { position: "absolute", top: layout2.top + 29, left: "45%", background: [0.03, 0.04, 0.07, 0.8], padding: 3, borderRadius: 4 }
-    );
-    image("lap-flag", "root", "ui/lap_flag.png", { position: "absolute", top: layout2.top, right: layout2.right + 115, width: 42, height: 42 });
-    label("lap", "root", "", 30, { position: "absolute", top: layout2.top + 3, right: layout2.right });
-    label("status", "root", "", 48, { position: "absolute", top: "30%", left: "43%" });
-    if (session2.race.options.desktopStart) label(
-      "start-penalty",
-      "root",
-      "",
-      24,
-      { position: "absolute", top: "41%", left: "43%" }
-    );
-    image("item-icon", "root", "ui/power.png", { position: "absolute", top: layout2.top, left: "34%", width: 48, height: 48 });
-    label("item-hint", "root", "", 16, { position: "absolute", top: layout2.top + 50, left: "32%" });
-    if (session2.race.powerups) label("powerup-effect", "root", "", 15, { position: "absolute", top: layout2.top + 75, left: "32%" });
-    node("positions", "root", { position: "absolute", top: layout2.top + (mobile2 ? 0 : 12), left: layout2.left, flexDirection: mobile2 ? "row" : "column", gap: mobile2 ? 4 : 8 });
-    for (let i = 0; i < session2.race.racers.length; i++) {
-      node(`position-${i}`, "positions", { flexDirection: "row", alignItems: "center", gap: 8, padding: 5, borderRadius: 10, background: [0, 0.01, 0.02, 0.5] });
-      label(`position-number-${i}`, `position-${i}`, `${i + 1}`, mobile2 ? 16 : 23);
-      image(`position-icon-${i}`, `position-${i}`, trackData.karts[0].icon, { width: mobile2 ? 26 : 36, height: mobile2 ? 26 : 36 });
-      if (!mobile2) label(`position-name-${i}`, `position-${i}`, "", 17);
-    }
-    image("map", "root", resources.path(session2.course.minimap.image), { position: "absolute", left: layout2.left, bottom: mapBottom, width: mapSize, height: mapSize });
-    for (const racer of session2.race.racers) image(`map-${racer.id}`, "root", trackData.karts.find((kart) => kart.id === racer.kartId).icon, { position: "absolute", width: racer === session2.race.player ? 22 : 16, height: racer === session2.race.player ? 22 : 16 });
-    image("speed-meter", "root", "ui/speedback.png", { position: "absolute", right: layout2.right + 28, bottom: speedBottom, width: 145 * unit, height: 145 * unit });
-    label("speed", "root", "", 29, { position: "absolute", right: layout2.right + 57 * unit, bottom: speedBottom + 52 * unit });
-    label("speed-unit", "root", "km/h", 14, { position: "absolute", right: layout2.right + 60 * unit, bottom: speedBottom + 30 * unit });
-    image("nitro-bottle", "root", "ui/nitro.png", { position: "absolute", right: layout2.right + 5, bottom: speedBottom + 13, width: 29 * unit, height: 40 * unit });
-    node("nitro-bar", "root", { position: "absolute", right: layout2.right + 5, bottom: speedBottom + 62 * unit, width: 16 * unit, height: 90 * unit, background: [0, 0.03, 0.06, 0.8], borderRadius: 6 });
-    node("nitro-fill", "nitro-bar", { position: "absolute", bottom: 0, width: "100%", height: "0%", background: [0.2, 0.75, 1, 1], borderRadius: 6 });
-    if (mobile2 && session2.screen === "race") {
-      const rects = touchControlRects(layout2);
-      for (const [id, name] of [["left", "\u2190"], ["right", "\u2192"], ["boost", tr("Nitro", "\u6C2E\u6C14")], ["drift", tr("Drift / Brake", "\u6F02\u79FB/\u5239\u8F66")], ["item", tr("Fire", "\u9053\u5177")], ["rescue", tr("Rescue", "\u6551\u63F4")], ["look-back", tr("Rear", "\u56DE\u770B")]]) {
-        const r = rects[id];
-        const steering = id === "left" || id === "right", secondary = id === "rescue" || id === "look-back";
-        node(id, "root", { position: "absolute", left: r.x, top: r.y, width: r.width, height: r.height, borderRadius: steering ? 14 : r.width / 2, background: touchBackground(id), alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 2 });
-        if (id === "boost") image("touch-nitro-icon", id, "ui/nitro.png", { width: r.width * 0.26, height: r.height * 0.35 });
-        label(`${id}-label`, id, name, steering ? 34 : secondary ? 11 : id === "drift" ? 12 : 15, { maxWidth: "95%" });
-      }
-      node("drift-charge", "drift", { position: "absolute", left: "15%", bottom: 8, width: "70%", height: 4, background: [0.1, 0.08, 0.04, 0.8], borderRadius: 2 });
-      node("drift-charge-fill", "drift-charge", { width: "0%", height: "100%", background: [1, 0.68, 0.15, 1], borderRadius: 2 });
-      button("pause", "root", "\u2161", () => {
-        session2.screen = "paused";
-        changed();
-      }, { position: "absolute", left: layout2.left, top: layout2.top + 44, width: 44, height: 44 });
-      const hintLeft = rects.right.x + rects.right.width + 12;
-      label("touch-hint", "root", session2.settings.steeringAssist ? tr("Auto accelerate \xB7 Steering assist", "\u81EA\u52A8\u52A0\u901F \xB7 \u8F85\u52A9\u8F6C\u5411") : tr("Auto accelerate \xB7 Tap to steer", "\u81EA\u52A8\u52A0\u901F \xB7 \u70B9\u6309\u8F6C\u5411"), 13, { position: "absolute", left: hintLeft, bottom: layout2.bottom, maxWidth: Math.max(0, rects.drift.x - hintLeft - 12) });
-    }
-  }
-  function updateTouchControls(touch2, layout2) {
-    const state = `${touch2.braking}:${touch2.drifting}:${[...touch2.active].sort().join(",")}`;
-    if (state === touchState) return;
-    touchState = state;
-    for (const id of Object.keys(touchControlRects(layout2))) style(id, { background: touchBackground(id, touch2.active.has(id)) });
-    setLabel("drift-label", touch2.braking ? tr("Brake", "\u5239\u8F66") : touch2.drifting ? tr("Drift", "\u6F02\u79FB") : tr("Drift / Brake", "\u6F02\u79FB/\u5239\u8F66"), touch2.braking || touch2.drifting ? 15 : 12);
-  }
-  function updateHud(session2) {
-    const race = session2.race, player = race.player;
-    const signal = race.startSignal;
-    const signalText = signal === "ready" ? tr("Ready!", "\u9884\u5907\uFF01") : signal === "set" ? tr("Set!", "\u51C6\u5907\uFF01") : signal === "go" ? tr("GO!", "\u5F00\u59CB\uFF01") : "";
-    setLabel("lap", `${Math.min(race.laps, Math.floor(Math.max(0, player.progress) / race.circuit.length) + 1)} / ${race.laps}`, 30);
-    setLabel("time", formatTime(race.elapsed), 25);
-    setLabel("speed", `${Math.round(Math.abs(player.speed) * 3.6)}`, 29);
-    setLabel("status", race.phase === "countdown" || signal === "go" && race.options.desktopStart ? signalText : !race.options.desktopStart && player.falseStart && race.elapsed < 1 ? tr("False start!", "\u62A2\u8DD1\uFF01") : player.offRoad > 0.3 ? tr("Off Road", "\u9A76\u79BB\u8D5B\u9053") : player.driftCharge >= 1 ? tr("Turbo Ready", "\u52A0\u901F\u5C31\u7EEA") : signalText, 48);
-    if (race.options.desktopStart) {
-      const penalty = player.falseStart && (race.phase === "countdown" || race.startPenaltyActive);
-      setLabel("start-penalty", penalty ? tr("False start \xB7 1 s penalty", "\u62A2\u8DD1 \xB7 \u7F5A\u65F6 1 \u79D2") : "", 24);
-    }
-    const item = player.powerup?.kind ?? (player.zipperCount > 0 ? "zipper" : player.item ? "banana" : void 0);
-    const count = player.powerup?.count ?? player.zipperCount;
-    const itemLabels = {
-      zipper: tr("Zipper", "\u52A0\u901F"),
-      banana: tr("Banana", "\u9999\u8549"),
-      bowling: tr("Bowling ball", "\u4FDD\u9F84\u7403"),
-      bubblegum: tr("Bubblegum", "\u6CE1\u6CE1\u7CD6"),
-      parachute: tr("Parachute", "\u964D\u843D\u4F1E")
-    };
-    const itemIcons = {
-      zipper: "ui/zipper_collect.png",
-      banana: "ui/banana.png",
-      bowling: "ui/source/gui/icons/bowling-icon.png",
-      bubblegum: "ui/source/gui/icons/bubblegum-icon.png",
-      parachute: "ui/source/gui/icons/parachute-icon.png"
-    };
-    const fire = keyboardKeyLabel(session2.settings.keyboard.fire);
-    const itemName = item === "banana" ? tr("Drop banana", "\u653E\u7F6E\u9999\u8549") : item ? itemLabels[item] : "";
-    const hint = dimensions.mobile ? player.zipperCount > 0 ? `${tr("Fire: zipper", "\u9053\u5177\uFF1A\u52A0\u901F")} \xD7${player.zipperCount}` : player.item ? tr("Fire: banana", "\u9053\u5177\uFF1A\u9999\u8549") : "" : item ? `${fire}: ${itemName}${count ? ` \xD7${count}` : ""}` : "";
-    setLabel("item-hint", hint, 16);
-    style("item-icon", { display: item ? "flex" : "none" });
-    const itemPath = item ? itemIcons[item] : "ui/power.png";
-    if (labels.get("item-icon") !== itemPath) {
-      ui_set_image("item-icon", itemPath);
-      labels.set("item-icon", itemPath);
-    }
-    if (race.powerups) setLabel("powerup-effect", [
-      player.shieldTime > 0 ? tr(`Shield \xB7 ${Math.ceil(player.shieldTime)} s`, `\u62A4\u76FE \xB7 ${Math.ceil(player.shieldTime)} \u79D2`) : "",
-      player.gumTime > 0 || player.parachuteTime > 0 ? tr("Slowed", "\u51CF\u901F\u4E2D") : ""
-    ].filter(Boolean).join(" \xB7 "), 15);
-    style("nitro-fill", { height: `${player.nitro / nitroCapacity * 100}%` });
-    if (dimensions.mobile && session2.screen === "race") {
-      style("drift-charge-fill", { width: `${Math.min(1, player.driftCharge / 3) * 100}%`, background: player.driftCharge >= 1 ? [1, 0.85, 0.2, 1] : [1, 0.5, 0.15, 1] });
-    }
-    const ranking = race.ranking;
-    for (let i = 0; i < ranking.length; i++) {
-      const kart = trackData.karts.find((kart2) => kart2.id === ranking[i].kartId);
-      if (!dimensions.mobile) setLabel(`position-name-${i}`, `${kart.name}${ranking[i] === player ? tr(" \xB7 You", " \xB7 \u4F60") : ""}`, 17);
-      const key = `position-icon-${i}`;
-      if (labels.get(key) !== kart.icon) {
-        ui_set_image(key, kart.icon);
-        labels.set(key, kart.icon);
-      }
-    }
-    const { mapSize: size, mapBottom } = raceHudLayout(dimensions);
-    for (const racer of race.racers) {
-      const iconSize = racer === player ? 22 : 16;
-      const left = dimensions.left + (racer.x - session2.course.minimap.minX) / session2.course.minimap.size * size - iconSize / 2;
-      const bottom = mapBottom + (1 - (racer.z - session2.course.minimap.minZ) / session2.course.minimap.size) * size - iconSize / 2;
-      style(`map-${racer.id}`, { left, bottom });
-    }
-  }
-
-  // modules/stk-car/game/src/performance.ts
-  var FrameProfiler = class {
-    previous = 0;
-    windowStart = null;
-    frameStart = 0;
-    scriptTime = 0;
-    frames = 0;
-    intervals = [];
-    begin(now) {
-      if (this.windowStart === null || now < this.previous) {
-        this.windowStart = now;
-        this.previous = now;
-        this.frames = 0;
-        this.scriptTime = 0;
-        this.intervals = [];
-      }
-      if (now > this.previous) this.intervals.push(now - this.previous);
-      this.previous = now;
-      this.frameStart = now;
-    }
-    end(now) {
-      this.scriptTime += Math.max(0, now - this.frameStart);
-      this.frames++;
-      const elapsed = now - (this.windowStart ?? now);
-      if (elapsed < 2e3) return null;
-      const sorted = this.intervals.sort((a, b) => a - b);
-      const metrics = {
-        fps: this.frames * 1e3 / elapsed,
-        frameMedianMs: sorted[Math.floor(sorted.length / 2)] ?? elapsed,
-        frameP95Ms: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? elapsed,
-        scriptMeanMs: this.scriptTime / this.frames
-      };
-      this.windowStart = now;
-      this.frames = 0;
-      this.scriptTime = 0;
-      this.intervals = [];
-      return metrics;
     }
   };
 
@@ -4242,6 +2228,86 @@
     return cached.walls;
   }
 
+  // modules/stk-car/game/src/story.ts
+  var storyStorageKey = "supercar-story-v1";
+  var chapters = [
+    {
+      id: "first-lap",
+      track: "hacienda",
+      title: ["The First Lap", "\u521D\u767B\u8D5B\u9053"],
+      briefing: ["Your crew has rebuilt an old kart. Bring it back to the garage with a full lap on the clock.", "\u8F66\u961F\u521A\u4FEE\u597D\u4E00\u8F86\u65E7\u5361\u4E01\u8F66\u3002\u8DD1\u5B8C\u5E84\u56ED\u7684\u4E00\u5708\uFF0C\u628A\u7B2C\u4E00\u4EFD\u6210\u7EE9\u5E26\u56DE\u8F66\u5E93\u3002"],
+      goal: { mode: "time-trial", seconds: 120 },
+      difficulty: 0
+    },
+    {
+      id: "coast-rivals",
+      track: "lighthouse",
+      title: ["Rivals on the Coast", "\u6D77\u5CB8\u5BF9\u624B"],
+      briefing: ["Two local drivers meet you at the lighthouse. Hold your line in the rain and finish ahead of at least one of them.", "\u4E24\u540D\u5F53\u5730\u8F66\u624B\u5728\u706F\u5854\u7B49\u4F60\u3002\u96E8\u4E2D\u5B88\u4F4F\u8DEF\u7EBF\uFF0C\u81F3\u5C11\u9886\u5148\u5176\u4E2D\u4E00\u4EBA\u51B2\u7EBF\u3002"],
+      goal: { mode: "normal", position: 2, aiCount: 2 },
+      difficulty: 0
+    },
+    {
+      id: "mountain-clock",
+      track: "olivermath",
+      title: ["Against the Clock", "\u5C71\u8DEF\u4E89\u5206"],
+      briefing: ["The road gets narrow above the valley. Keep your speed through the bends and reach the finish before the clock runs out.", "\u5C71\u8C37\u4E0A\u65B9\u7684\u9053\u8DEF\u8D8A\u6765\u8D8A\u7A84\u3002\u8FC7\u5F2F\u65F6\u4FDD\u6301\u901F\u5EA6\uFF0C\u5728\u9650\u65F6\u5185\u62B5\u8FBE\u7EC8\u70B9\u3002"],
+      goal: { mode: "time-trial", seconds: 105 },
+      difficulty: 1
+    },
+    {
+      id: "reverse-route",
+      track: "cornfield_crossing",
+      title: ["The Way Back", "\u9006\u5411\u5F52\u9014"],
+      briefing: ["The crew has marked a return route through the fields. Follow the course in reverse and make it back in time.", "\u8F66\u961F\u6807\u51FA\u4E86\u7A7F\u8FC7\u7530\u91CE\u7684\u56DE\u7A0B\u8DEF\u7EBF\u3002\u6CBF\u53CD\u5411\u8D5B\u9053\u51FA\u53D1\uFF0C\u6309\u65F6\u8FD4\u56DE\u3002"],
+      goal: { mode: "time-trial", seconds: 130 },
+      difficulty: 1,
+      reverse: true
+    },
+    {
+      id: "fort-final",
+      track: "fortmagma",
+      title: ["The Fort Final", "\u5821\u5792\u51B3\u8D5B"],
+      briefing: ["The season ends at the fort. Keep clear of the lava and cross the line first to win the final trophy.", "\u8D5B\u5B63\u6700\u540E\u4E00\u573A\u5728\u5821\u5792\u4E3E\u884C\u3002\u907F\u5F00\u7194\u5CA9\uFF0C\u7387\u5148\u51B2\u7EBF\u8D62\u4E0B\u6700\u540E\u4E00\u5EA7\u5956\u676F\u3002"],
+      goal: { mode: "normal", position: 1, aiCount: 2 },
+      difficulty: 0
+    }
+  ];
+  var storyChapters = chapters.map(({ track, ...chapter }) => {
+    const course = courseFor(track);
+    if (!course) throw new Error(`Unknown story course ${track}`);
+    return { ...chapter, course };
+  });
+  function parseStoryProgress(value) {
+    const progress = {};
+    try {
+      const data = JSON.parse(value);
+      if (!data || typeof data !== "object" || Array.isArray(data)) return progress;
+      for (const chapter of storyChapters) {
+        const seconds = data[chapter.id];
+        if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0 || chapter.goal.mode === "time-trial" && seconds > chapter.goal.seconds) break;
+        progress[chapter.id] = seconds;
+      }
+    } catch {
+    }
+    return progress;
+  }
+  function storyUnlocked(chapter, progress) {
+    const index = storyChapters.indexOf(chapter);
+    return index === 0 || index > 0 && progress[storyChapters[index - 1].id] !== void 0;
+  }
+  function storyGoal(chapter) {
+    const goal = chapter.goal;
+    if (goal.mode === "time-trial") return tr(`Finish within ${goal.seconds}s`, `${goal.seconds} \u79D2\u5185\u5B8C\u8D5B`);
+    return goal.position === 1 ? tr("Finish in first place", "\u7B2C 1 \u540D\u5B8C\u8D5B") : tr(`Finish in the top ${goal.position}`, `\u8FDB\u5165\u524D ${goal.position} \u540D`);
+  }
+  function evaluateStoryRace(chapter, race) {
+    const seconds = race.player.finishedAt;
+    if (race.phase !== "finished" || seconds === null || !Number.isFinite(seconds) || seconds <= 0) return;
+    const position2 = race.rank, goal = chapter.goal;
+    return { passed: goal.mode === "time-trial" ? seconds <= goal.seconds : position2 <= goal.position, seconds, position: position2 };
+  }
+
   // modules/stk-car/game/src/scores.ts
   var nativeStorage = {
     read: (key) => storage_read(key),
@@ -4253,7 +2319,7 @@
   var scoreLimit = 5;
   var kartIds = new Set(trackData.karts.map((kart) => kart.id));
   var groupKey = (group) => `scores-v1-${group.mode}-${group.id}-${group.difficulty}${group.mode === "grand-prix" ? "" : group.reverse ? "-r" : "-f"}`;
-  var variantFor = (rules) => rules.mode === "grand-prix" ? (rules.aiCount - 1) * 2 + Number(rules.sprint) : (rules.laps - 1) * 4 + rules.aiCount;
+  var variantFor = (rules) => rules.mode === "grand-prix" ? (rules.raceMode === "time-trial" ? 6 + rules.aiCount * 2 : (rules.aiCount - 1) * 2) + Number(rules.sprint) : (rules.laps - 1) * 4 + rules.aiCount;
   var boardId = (group, variant) => `${groupKey(group)}-${variant}`;
   var validInt = (value, min, max) => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
   function groups(mode) {
@@ -4262,11 +2328,16 @@
   }
   function rulesFor(group, variant) {
     if (group.mode === "grand-prix") {
-      if (validInt(variant, 0, 5)) return { ...group, aiCount: Math.floor(variant / 2) + 1, sprint: variant % 2 === 1 };
-    } else if (validInt(variant, 0, 79) && (group.mode !== "time-trial" || variant % 4 === 0)) {
+      if (validInt(variant, 0, 5)) return { ...group, raceMode: "normal", aiCount: Math.floor(variant / 2) + 1, sprint: variant % 2 === 1 };
+      if (validInt(variant, 6, 13)) return { ...group, raceMode: "time-trial", aiCount: Math.floor((variant - 6) / 2), sprint: variant % 2 === 1 };
+    } else if (validInt(variant, 0, 79)) {
       return { ...group, laps: Math.floor(variant / 4) + 1, aiCount: variant % 4 };
     }
     return void 0;
+  }
+  function validField(rules) {
+    const minimum = rules.mode === "grand-prix" && rules.raceMode !== "time-trial" ? 1 : 0;
+    return validInt(rules.aiCount, minimum, 3) && (rules.mode === "grand-prix" || validInt(rules.laps, 1, 20));
   }
   function displayName(value) {
     return value.replace(/[\p{Cc}\p{Cs}]/gu, "").trim().slice(0, 32).replace(/\p{Cs}$/u, "");
@@ -4312,12 +2383,14 @@
       return this.storage.write(groupKey(group), JSON.stringify(rows)).state === "ok";
     }
     entries(rules) {
+      if (!validField(rules)) return [];
       return this.readGroup(rules)?.find((board) => board.id === boardId(rules, variantFor(rules)))?.entries ?? [];
     }
     list(mode) {
       return groups(mode).flatMap((group) => this.readGroup(group) ?? []);
     }
     record(rules, entry) {
+      if (!validField(rules)) return { best: 0, rank: 0, saved: false };
       const group = this.readGroup(rules);
       if (!group) return { best: 0, rank: 0, saved: false };
       const id = boardId(rules, variantFor(rules)), board = group.find((board2) => board2.id === id);
@@ -4345,8 +2418,34 @@
     }
   };
 
+  // modules/stk-car/game/src/profiles.ts
+  var profileStorageKey = "supercar-profiles-v1";
+  var maxProfiles = 64;
+  function parseProfiles(value) {
+    try {
+      const save = JSON.parse(value);
+      if (!save || typeof save !== "object" || !("profiles" in save) || !("player" in save)) return void 0;
+      const { profiles, player } = save;
+      if (!Array.isArray(profiles) || profiles.length < 1 || profiles.length > maxProfiles || typeof player !== "number" || !Number.isInteger(player) || player < 0 || player >= profiles.length) return void 0;
+      const parsed = [];
+      for (const profile of profiles) {
+        if (typeof profile?.name !== "string" || !profile.name.trim() || profile.name.length > 32) return void 0;
+        parsed.push({ name: profile.name, story: parseStoryProgress(JSON.stringify(profile.story ?? {})) });
+      }
+      return { profiles: parsed, player };
+    } catch {
+      return void 0;
+    }
+  }
+
   // modules/stk-car/game/src/session.ts
-  var defaultSettings = () => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings(), camera: defaultCameraSettings() });
+  var windowSizes = ["1280 \xD7 720", "1600 \xD7 900", "1920 \xD7 1080"];
+  function applyWindowSize(size) {
+    if (typeof window_set_size !== "function") return false;
+    const [width, height] = size.split(" \xD7 ").map(Number);
+    return window_set_size(width, height);
+  }
+  var defaultSettings = () => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings(), camera: defaultCameraSettings(), minimap: "bottom-left" });
   function parseSettings(value) {
     const defaults2 = defaultSettings();
     try {
@@ -4364,6 +2463,9 @@
       if (typeof data.wasd === "boolean") defaults2.wasd = data.wasd;
       defaults2.keyboard = parseBindings(data.keyboard);
       defaults2.camera = parseCameraSettings(data.camera);
+      if (data.minimap === "bottom-left" || data.minimap === "right" || data.minimap === "hidden" || data.minimap === "center") defaults2.minimap = data.minimap;
+      const size = windowSizes.find((candidate) => candidate === data.windowSize);
+      if (size) defaults2.windowSize = size;
       if (typeof data.steeringAssist === "boolean") defaults2.steeringAssist = data.steeringAssist;
       for (const key of ["musicVolume", "sfxVolume"]) if (typeof data[key] === "number" && Number.isFinite(data[key])) defaults2[key] = clamp(data[key], 0, 1);
       if (["system", "zh-CN", "en-US"].includes(data.language)) defaults2.language = data.language;
@@ -4391,12 +2493,42 @@
     resourceFailed = false;
     resultLapPage = 0;
     grandPrix;
-    storyProgress = {};
+    mobileStoryProgress = {};
     storyChapter;
     storyResult;
     storySaveFailed = false;
     menu = new MenuState();
     menuHistory = [];
+    get storyProgress() {
+      return this.mobile ? this.mobileStoryProgress : this.menu.profile.story;
+    }
+    loadProfiles() {
+      this.storySaveFailed = false;
+      if (!this.mobile) {
+        const saved = storage_read(profileStorageKey);
+        const roster = saved.state === "ok" ? parseProfiles(saved.value) : void 0;
+        if (roster) {
+          this.menu.profiles = roster.profiles;
+          this.menu.player = roster.player;
+          return;
+        }
+      }
+      const legacy = storage_read(storyStorageKey);
+      const story = parseStoryProgress(legacy.state === "ok" ? legacy.value : "{}");
+      if (this.mobile) this.mobileStoryProgress = story;
+      else {
+        this.menu.profiles = [{ name: "Player", story }];
+        this.menu.player = 0;
+      }
+    }
+    updateProfiles(profiles, player) {
+      if (!profiles[player]) return false;
+      if (!this.mobile && storage_write(profileStorageKey, JSON.stringify({ profiles, player })).state !== "ok") return false;
+      this.menu.profiles = profiles;
+      this.menu.player = player;
+      if (!this.mobile) this.storySaveFailed = false;
+      return true;
+    }
     get course() {
       return this.storyChapter?.course ?? this.grandPrix?.course ?? courseFor(this.settings.trackId) ?? defaultCourse;
     }
@@ -4408,7 +2540,7 @@
     }
     get trackScoreRules() {
       const { trackId, mode, laps, difficulty, reverse, aiCount } = this.settings;
-      return { id: trackId, mode, laps, difficulty, reverse, aiCount: mode === "time-trial" ? 0 : aiCount };
+      return { id: trackId, mode, laps, difficulty, reverse, aiCount: this.mobile && mode === "time-trial" ? 0 : aiCount };
     }
     openScores() {
       this.openMenu("high_score_selection");
@@ -4430,7 +2562,7 @@
       if (rules.mode === "grand-prix") {
         this.menu.grandPrix = rules.id;
         this.menu.grandPrixSprint = rules.sprint;
-        this.settings.mode = this.menu.raceMode = "normal";
+        this.settings.mode = this.menu.raceMode = rules.raceMode ?? "normal";
         return this.beginGrandPrix();
       }
       this.settings.trackId = this.menu.track = rules.id;
@@ -4455,7 +2587,7 @@
         }, walls);
       }
       const laps = gp ? gp.sprint ? 1 : course.defaultLaps : this.settings.laps;
-      const options = gp ? { ...this.settings, mode: "normal", aiCount: Math.max(1, this.settings.aiCount) } : this.settings;
+      const options = gp ? { ...this.settings, mode: gp.mode, aiCount: gp.mode === "normal" ? Math.max(1, this.settings.aiCount) : this.settings.aiCount } : this.settings;
       return new Race(new Circuit(route), course.pickups, laps, { ...options, desktopStart, desktopItems: !this.mobile }, walls);
     }
     start() {
@@ -4495,14 +2627,14 @@
     }
     recordDesktopScores(seconds) {
       const { race, grandPrix: gp } = this, { difficulty, mode, kartId } = race.options;
-      const aiCount = race.racers.length - 1, player = this.menu.profiles[this.menu.player];
+      const aiCount = race.racers.length - 1, player = this.menu.profile.name;
       const result = this.scores.record({ id: this.course.id, mode, laps: race.laps, difficulty, aiCount, reverse: this.raceReverse }, { seconds, kartId, player });
       this.best = result.best;
       this.scoreRank = gp ? 0 : result.rank;
       this.scoreSaveFailed = !result.saved;
-      if (gp?.finished && gp.skippedRounds === 0) {
+      if (gp?.finished && gp.id !== randomGrandPrixId && gp.skippedRounds === 0) {
         const total = gp.standings.find((standing) => standing.id === race.player.id).totalTime;
-        const cup = this.scores.record({ id: gp.id, mode: "grand-prix", sprint: gp.sprint, difficulty, aiCount }, { seconds: total, kartId, player });
+        const cup = this.scores.record({ id: gp.id, mode: "grand-prix", raceMode: gp.mode, sprint: gp.sprint, difficulty, aiCount }, { seconds: total, kartId, player });
         this.scoreRank = cup.rank;
         this.scoreSaveFailed ||= !cup.saved;
       }
@@ -4572,13 +2704,18 @@
       } else if (this.storySaveFailed) this.saveStoryProgress();
     }
     saveStoryProgress() {
-      this.storySaveFailed = storage_write(storyStorageKey, JSON.stringify(this.storyProgress)).state !== "ok";
+      this.storySaveFailed = this.mobile ? storage_write(storyStorageKey, JSON.stringify(this.storyProgress)).state !== "ok" : !this.updateProfiles(this.menu.profiles, this.menu.player);
     }
     beginGrandPrix() {
-      const event = menuData.grandPrix.find((entry) => entry.id === this.menu.grandPrix);
-      const rounds = event ? grandPrixCourses(event.id) : [];
-      if (!event || rounds.length < 2 || this.menu.players !== 1) return false;
-      this.grandPrix = new GrandPrix(event.name, rounds, this.menu.grandPrixSprint, !this.mobile, event.id);
+      const mode = this.menu.raceMode;
+      if (!this.mobile && mode !== "normal" && mode !== "time-trial") return false;
+      const id = this.menu.grandPrix;
+      const event = menuData.grandPrix.find((entry) => entry.id === id);
+      const random = !this.mobile && id === randomGrandPrixId;
+      const rounds = random ? [...this.menu.randomTracks] : grandPrixCourses(id);
+      if (rounds.length < 2 || this.menu.players !== 1 || !random && !event) return false;
+      const raceMode = !this.mobile && mode === "time-trial" ? "time-trial" : "normal";
+      this.grandPrix = new GrandPrix(event?.name ?? tr("Random Grand Prix", "\u968F\u673A\u5927\u5956\u8D5B"), rounds, this.menu.grandPrixSprint, !this.mobile, id, raceMode);
       this.screen = "gp-ready";
       return true;
     }
@@ -4616,6 +2753,2071 @@
       this.noticeTitle = title;
       this.noticeText = text2;
       this.screen = "notice";
+    }
+  };
+
+  // modules/stk-car/game/src/menu-actions.ts
+  function bindingAction(session2) {
+    const dialog = session2.menu.dialog;
+    if (dialog?.page !== "press_a_key_dialog" || !dialog.purpose?.startsWith("binding:")) return void 0;
+    const action = dialog.purpose.slice("binding:".length);
+    return isKeyAction(action) ? action : void 0;
+  }
+  function assignBinding(session2, key) {
+    const action = bindingAction(session2);
+    if (!action) return;
+    session2.menu.bindingKey = void 0;
+    if (key && bindingConflict(session2.settings.keyboard, action, key)) {
+      session2.menu.status = tr("This key is already assigned in this section. Try another key.", "\u6B64\u952E\u5DF2\u7ED1\u5B9A\u5230\u672C\u7EC4\u7684\u5176\u4ED6\u64CD\u4F5C\uFF0C\u8BF7\u6309\u53E6\u4E00\u4E2A\u952E\u3002");
+      return;
+    }
+    session2.settings.keyboard[action] = key;
+    session2.menu.close();
+  }
+  function menuPageFor(session2) {
+    const pages = { kart: "karts", setup: "race_setup", tracks: "tracks_and_gp", "track-info": "track_info" };
+    return pages[session2.screen] ?? session2.menu.page;
+  }
+  function menuAction(session2, id, changed, start, mobile2 = false) {
+    const m = session2.menu, page = m.activePage;
+    const go = (target, screen = "menu") => session2.openMenu(target, screen);
+    const popup = (target, title, purpose = "") => m.popup(target, title, purpose);
+    const selectTrack = (trackId) => {
+      const course = courseFor(trackId);
+      m.track = trackId;
+      if (course && session2.settings.trackId !== trackId) {
+        session2.settings.trackId = trackId;
+        session2.settings.laps = course.defaultLaps;
+      }
+      if (page !== "edit_track") go("track_info", "track-info");
+    };
+    if (id === "back" || id === "cancel" || id === "backbtn" || id === "back_to_device_list") {
+      if (id === "back_to_device_list") m.show("options_input");
+      else session2.back();
+    } else if (page === "story" && id.startsWith("challenge:")) {
+      session2.selectStoryChapter(id.slice("challenge:".length));
+    } else if (page === "story" && id === "story-save") {
+      session2.saveStoryProgress();
+    } else if (page === "story-challenge" && id === "story-start" && session2.storyChapter) {
+      start();
+      return;
+    } else if (id.startsWith("page") && /^page[1-7]$/.test(id)) m.show(`help${id.slice(4)}`);
+    else if (optionTabs.includes(id)) m.show(optionPages[optionTabs.indexOf(id)]);
+    else if (id === "tab_achievements") m.show("profile_achievements");
+    else if (id === "tab_friends") m.show("profile_friends");
+    else if (id === "tab_settings") m.show("profile_settings");
+    else if (id.startsWith("choose-")) {
+      const kart = id.slice(7);
+      if (!mobile2 && session2.settings.kartId === kart) go("race_setup", "setup");
+      else session2.settings.kartId = kart;
+    } else if (page === "karts" && id === "continue") go("race_setup", "setup");
+    else if (["novice", "intermediate", "expert", "best", "supertux"].includes(id)) session2.settings.difficulty = Math.min(3, ["novice", "intermediate", "expert", "best", "supertux"].indexOf(id));
+    else if (id.startsWith("mode-")) {
+      const mode = id.slice(5);
+      const playable = mode === "normal" || mode === "time-trial";
+      if (mobile2 && !playable) {
+        popup("confirm_dialog", tr("This mode is a preview. Normal Race and Time Trial are available.", "\u6B64\u6A21\u5F0F\u6682\u4F9B\u9884\u89C8\u3002\u53EF\u9009\u62E9\u6B63\u5E38\u6BD4\u8D5B\u6216\u7ADE\u901F\u6A21\u5F0F\u3002"), "preview");
+      } else {
+        m.raceMode = mode;
+        if (playable) session2.settings.mode = mode;
+        m.trackSection = "races";
+        go("tracks_and_gp", "tracks");
+      }
+    } else if (page === "tracks_and_gp" && id.startsWith("track-section:")) {
+      const section = trackSections.find((section2) => section2 === id.slice(14));
+      if (section) m.trackSection = section;
+    } else if (id.startsWith("track:")) selectTrack(id.slice(6));
+    else if (id.startsWith("gp:")) {
+      m.grandPrix = id.slice(3);
+      if (page !== "grand_prix_editor") go("gp_info");
+    } else if (page === "gp_info" && id === "single-race") {
+      m.trackSection = "races";
+      session2.back();
+    } else if (page === "gp_info" && id === "reroll") {
+      m.randomTracks = drawGrandPrixTracks(m.randomTracks.length);
+    } else if (page === "gp_info" && id === "sprint") {
+      m.grandPrixSprint = !m.grandPrixSprint;
+    } else if (page === "gp_info" && id === "start") {
+      if (!mobile2 && !["normal", "time-trial"].includes(m.raceMode)) popup("confirm_dialog", tr("Choose Normal Race or Time Trial for a Grand Prix.", "\u8BF7\u5148\u4E3A\u5927\u5956\u8D5B\u9009\u62E9\u666E\u901A\u8D5B\u6216\u8BA1\u65F6\u8D5B\u3002"), "preview");
+      else if (session2.beginGrandPrix()) start();
+      else popup("confirm_dialog", tr("This Grand Prix needs one local player and playable tracks.", "\u5927\u5956\u8D5B\u9700\u8981\u4E00\u540D\u672C\u5730\u73A9\u5BB6\uFF0C\u4E14\u5168\u90E8\u8D5B\u9053\u987B\u53EF\u6BD4\u8D5B\u3002"), "preview");
+    } else if (id === "start" && page === "track_info") {
+      if (courseFor(m.track)) {
+        if (m.players !== 1 || !["normal", "time-trial"].includes(m.raceMode)) popup("confirm_dialog", tr("Choose Singleplayer and select Normal Race or Time Trial.", "\u8BF7\u9009\u62E9\u5355\u4EBA\u6E38\u620F\uFF0C\u518D\u9009\u62E9\u6B63\u5E38\u6BD4\u8D5B\u6216\u7ADE\u901F\u6A21\u5F0F\u3002"), "preview");
+        else if ((!mobile2 || m.raceMode === "normal") && m.number("ai-spinner", session2) > 3) popup("confirm_dialog", tr("Set AI karts to three or fewer to start the race.", "\u8BF7\u5C06 AI \u8D5B\u8F66\u6570\u91CF\u8BBE\u4E3A 3 \u6216\u66F4\u5C11\uFF0C\u518D\u5F00\u59CB\u6BD4\u8D5B\u3002"), "preview");
+        else {
+          session2.settings.trackId = m.track;
+          start();
+        }
+      }
+    } else if (id === "random_track") selectTrack(courses[Math.floor(Math.random() * courses.length)].id);
+    else if (id === "rand-gp") {
+      m.grandPrix = mobile2 ? menuData.grandPrix[0].id : randomGrandPrixId;
+      if (!mobile2) m.randomTracks = drawGrandPrixTracks(m.randomTracks.length || 4);
+      go("gp_info");
+    } else if (id.startsWith("group:") || id.startsWith("filter:")) {
+      m.values[m.key("group")] = id.split(":")[1];
+      m.listPages = {};
+    } else if (id.startsWith("score-mode:")) {
+      m.scoreMode = id.slice(11);
+    } else if (id.startsWith("tab_") && page === "high_score_selection") {
+      m.scoreMode = id;
+      if (!mobile2) {
+        session2.refreshScores();
+        m.status = "";
+      }
+    } else if (id.startsWith("tab_") && page === "addons_screen") {
+      m.values["addon-category"] = id;
+    } else if (page === "options_display" && id.startsWith("resolution:")) {
+      m.values.resolution = id.slice(11);
+      if (mobile2) m.preview();
+      else m.status = "";
+    } else if (!mobile2 && page === "options_display" && id === "apply_resolution") {
+      const size = windowSizes.find((candidate) => candidate === (m.values.resolution ?? session2.settings.windowSize ?? windowSizes[0]));
+      if (size && applyWindowSize(size)) {
+        session2.settings.windowSize = size;
+        m.status = tr("Window size applied.", "\u5DF2\u5E94\u7528\u7A97\u53E3\u5C3A\u5BF8\u3002");
+      } else m.status = tr("The runtime could not change the window size.", "\u8FD0\u884C\u65F6\u672A\u80FD\u8C03\u6574\u7A97\u53E3\u5C3A\u5BF8\u3002");
+    } else if (id.startsWith("score:")) {
+      if (mobile2) popup("high_score_info_dialog", sourceText(m.selectedTrack.name));
+      else {
+        const board = m.scoreBoards.find((board2) => board2.id === id.slice(6));
+        if (board) popup("high_score_info_dialog", tr("High Scores", "\u6700\u9AD8\u6210\u7EE9"), board.id);
+      }
+    } else if (!mobile2 && page === "high_score_info_dialog" && m.selectedScoreBoard && id === "start") {
+      if (session2.prepareScoreRace(m.selectedScoreBoard.rules)) {
+        start();
+        return;
+      }
+    } else if (!mobile2 && page === "high_score_info_dialog" && m.selectedScoreBoard && id === "remove") {
+      popup("confirm_dialog", tr("Remove the scores for this race setup?", "\u5220\u9664\u8BE5\u6BD4\u8D5B\u8BBE\u7F6E\u4E0B\u7684\u6210\u7EE9\uFF1F"), m.selectedScoreBoard.id);
+    } else if (id === "remove-all") popup("confirm_dialog", mobile2 ? tr("Clear high scores?", "\u6E05\u7A7A\u6700\u9AD8\u6210\u7EE9\uFF1F") : tr("Clear the PC leaderboards?", "\u6E05\u7A7A PC \u6392\u884C\u699C\uFF1F"), "clear-scores");
+    else if (id.startsWith("achievement:")) {
+      m.achievement = Number(id.slice(12));
+      popup("achievement_progress_dialog", sourceText(menuData.achievements[m.achievement]?.name ?? "Achievements"));
+    } else if (id.startsWith("language:")) {
+      session2.settings.language = id.slice(9);
+      setUiLanguage(session2.settings.language);
+    } else if (id.startsWith("profile:")) {
+      const player = Number(id.slice(8));
+      if (m.profiles[player] && player !== m.player && !session2.updateProfiles(m.profiles, player))
+        m.status = tr("Could not save the selected player.", "\u672A\u80FD\u4FDD\u5B58\u5F53\u524D\u73A9\u5BB6\u3002");
+      else m.status = "";
+    } else if (id === "new_user" || id === "rename" && ["user_screen", "user_screen_tab"].includes(page)) {
+      popup("general_text_field_dialog", sourceText(id === "new_user" ? "Add player" : "Rename"), id === "new_user" ? "new-player" : "rename-player");
+      m.setText("textfield", id === "new_user" ? `${tr("Player", "\u73A9\u5BB6")} ${m.profiles.length + 1}` : m.profile.name);
+    } else if (id === "delete" && ["user_screen", "user_screen_tab"].includes(page)) {
+      if (m.profiles.length > 1) popup("confirm_dialog", mobile2 ? tr("Remove this local player from the menu?", "\u4ECE\u83DC\u5355\u4E2D\u79FB\u9664\u6B64\u672C\u5730\u73A9\u5BB6\uFF1F") : tr("Delete this player and their story trophies?", "\u5220\u9664\u8BE5\u73A9\u5BB6\u53CA\u5176\u6545\u4E8B\u5956\u676F\uFF1F"), "delete-player");
+      else m.status = tr("Keep at least one local player.", "\u81F3\u5C11\u4FDD\u7559\u4E00\u540D\u672C\u5730\u73A9\u5BB6\u3002");
+    } else if (id === "default_kart_color") {
+      popup("custom_camera_settings", sourceText("Kart color"), "kart-color");
+      m.preview();
+    } else if (id === "ok" && page === "user_screen") session2.back();
+    else if (id === "password_reset") popup("recovery_input", sourceText("Account Recovery"));
+    else if (id === "user-id") go("user_screen");
+    else if (id === "register" || id === "register_button") go("register");
+    else if (id === "lan") go("lan");
+    else if (id === "wan") go("profile_servers");
+    else if (id === "online") go("profile_friends");
+    else if (id === "find_lan_server" || id === "find_wan_server") go("server_selection");
+    else if (id === "create_lan_server" || id === "create_wan_server") go("create_server");
+    else if (id === "quick_wan_play") {
+      go("server_selection");
+      m.preview();
+    } else if (id === "enter-address") popup("enter_address_dialog", sourceText("Enter server address"));
+    else if (id === "create" && page === "create_server") {
+      go("networking_lobby");
+      m.preview();
+    } else if (id === "join" || id === "ok" && page === "enter_address_dialog") {
+      m.close();
+      go("networking_lobby");
+      m.preview();
+    } else if (id === "change_password_button") popup("change_password", sourceText("Password Change"));
+    else if (id === "change_email_button") {
+      popup("general_text_field_dialog", sourceText("Email Address"), "email");
+    } else if (id === "search_button") go("user_search");
+    else if (id.startsWith("tab_new_") || id === "tab_existing_online" || id === "tab_offline") m.values["account-mode"] = id;
+    else if (id === "next" && page === "register") popup("registration_terms", sourceText("Terms and Agreement"));
+    else if (id === "custom" && page === "options_video") popup("custom_video_settings", sourceText("Graphics Settings"));
+    else if (id === "custom_camera") {
+      popup("custom_camera_settings", sourceText("Camera Settings"));
+      const camera2 = session2.settings.camera;
+      if (!mobile2) m.cameraDraft = { ...camera2.profiles[camera2.preset] };
+    } else if (page === "custom_camera_settings" && m.cameraDraft && id === "reset") {
+      m.cameraDraft = resetCameraProfile(session2.settings.camera);
+    } else if (page === "custom_camera_settings" && m.cameraDraft && id === "apply") {
+      const camera2 = session2.settings.camera;
+      camera2.profiles[camera2.preset] = m.cameraDraft;
+      m.close();
+    } else if (id === "device:keyboard") m.show("options_device");
+    else if (id === "device:touch") go("touch_controls");
+    else if (page === "touch_controls" && id === "steering-assist") session2.settings.steeringAssist = !session2.settings.steeringAssist;
+    else if (id === "add_device" || id.startsWith("binding:")) popup("press_a_key_dialog", sourceText("Press fully and release..."), id);
+    else if (id === "startTutorial") {
+      go("help1", "help");
+      m.status = tr("Tutorial interface preview. Driving instructions are shown below.", "\u6559\u7A0B\u754C\u9762\u9884\u89C8\uFF0C\u9A7E\u9A76\u8BF4\u660E\u89C1\u4E0B\u65B9\u3002");
+    } else if (page === "splitscreen_player_dialog" && id === "add") {
+      m.players = Math.min(4, m.players + 1);
+      m.status = tr(`${m.players} local players (preview)`, `${m.players} \u540D\u672C\u5730\u73A9\u5BB6\uFF08\u9884\u89C8\uFF09`);
+    } else if (page === "splitscreen_player_dialog" && id === "reset") {
+      m.players = 2;
+      m.preview();
+    } else if (page === "splitscreen_player_dialog" && id === "connect") {
+      m.close();
+      m.preview();
+    } else if (id === "selectkart") go("karts", "kart");
+    else if (id === "options") session2.open("options");
+    else if (id === "help") session2.open("help");
+    else if (id === "exit") {
+      session2.screen = "main";
+      m.close();
+    } else if (id === "new" && page === "grand_prix_editor" || id === "rename" && page === "grand_prix_editor") {
+      popup("general_text_field_dialog", sourceText(id === "new" ? "New Grand Prix" : "Rename"), "gp-name");
+      m.setText("textfield", m.draftName || sourceText("New Grand Prix"));
+    } else if (id === "edit" && page === "grand_prix_editor" || id === "copy" && page === "grand_prix_editor") {
+      const gp = menuData.grandPrix.find((gp2) => gp2.id === m.grandPrix);
+      m.draftTracks = [...gp.tracks];
+      m.draftName = sourceText(gp.name);
+      go("edit_gp");
+    } else if (page === "edit_gp" && id === "add") go("edit_track");
+    else if (page === "edit_gp" && id === "edit") go("edit_track");
+    else if (page === "edit_gp" && id === "remove") {
+      m.draftTracks.splice(m.selectedRow, 1);
+      m.selectedRow = Math.max(0, m.selectedRow - 1);
+    } else if (page === "edit_gp" && (id === "up" || id === "down")) {
+      const next = Math.max(0, Math.min(m.draftTracks.length - 1, m.selectedRow + (id === "up" ? -1 : 1)));
+      [m.draftTracks[m.selectedRow], m.draftTracks[next]] = [m.draftTracks[next], m.draftTracks[m.selectedRow]];
+      m.selectedRow = next;
+    } else if (id.startsWith("draft-row:")) m.selectedRow = Number(id.slice(10));
+    else if (page === "edit_track" && id === "ok") {
+      m.draftTracks.push(m.track);
+      session2.back();
+    } else if (page === "edit_gp" && id === "save") {
+      m.status = tr("Draft updated for this session. Playable series use the preset track lists.", "\u8349\u7A3F\u5DF2\u5728\u672C\u6B21\u4F1A\u8BDD\u66F4\u65B0\u3002\u53EF\u53C2\u8D5B\u7684\u5927\u5956\u8D5B\u4F7F\u7528\u9884\u8BBE\u8D5B\u9053\u5217\u8868\u3002");
+    } else if (m.dialog && id === "ok" && page === "general_text_field_dialog") {
+      const name = m.text("textfield").trim().slice(0, 32), purpose = m.dialog.purpose;
+      if (!name) m.status = tr("Please enter a name.", "\u8BF7\u8F93\u5165\u540D\u79F0\u3002");
+      else if (purpose === "new-player" || purpose === "rename-player") {
+        const creating = purpose === "new-player", profiles = [...m.profiles];
+        const index = creating ? profiles.length : m.player;
+        if (creating && index >= maxProfiles) m.status = tr("The player list is full.", "\u672C\u5730\u73A9\u5BB6\u5217\u8868\u5DF2\u6EE1\u3002");
+        else {
+          profiles[index] = { name, story: creating ? {} : m.profile.story };
+          if (session2.updateProfiles(profiles, index)) m.close();
+          else m.status = tr("Could not save this player.", "\u672A\u80FD\u4FDD\u5B58\u6B64\u73A9\u5BB6\u3002");
+        }
+      } else if (purpose === "gp-name") {
+        m.draftName = name;
+        m.draftTracks = [];
+        m.close();
+        go("edit_gp");
+      } else m.close();
+    } else if (m.dialog && id === "confirm") {
+      const purpose = m.dialog.purpose;
+      if (purpose === "quit") {
+        app_request_exit();
+        m.close();
+      } else if (!mobile2 && m.page === "high_score_selection" && (purpose === "clear-scores" || m.selectedScoreBoard)) {
+        const saved = purpose === "clear-scores" ? session2.scores.clear() : session2.scores.remove(m.selectedScoreBoard);
+        m.close();
+        session2.refreshScores();
+        if (!saved) m.status = tr("Some scores could not be removed. Try again.", "\u90E8\u5206\u6210\u7EE9\u5220\u9664\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+      } else if (purpose === "delete-player" && m.profiles.length > 1) {
+        const saved = session2.updateProfiles(m.profiles.filter((_, index) => index !== m.player), 0);
+        m.close();
+        if (!saved) m.status = tr("Could not delete this player.", "\u672A\u80FD\u5220\u9664\u6B64\u73A9\u5BB6\u3002");
+      } else {
+        m.close();
+        m.preview();
+      }
+    } else if (!mobile2 && bindingAction(session2) && (id === "assignEsc" || id === "assignNone")) assignBinding(session2, id === "assignEsc" ? "Escape" : null);
+    else if (m.dialog && ["apply", "accept", "assignEsc", "assignNone", "ok"].includes(id)) {
+      m.close();
+    } else m.preview();
+    changed();
+  }
+  function pollMenuBinding(session2, changed) {
+    if (!bindingAction(session2)) return false;
+    const m = session2.menu;
+    if (input_key_just_pressed("Escape")) {
+      m.close();
+      changed();
+      return true;
+    }
+    m.bindingKey ??= sensedKey();
+    if (m.bindingKey && !input_key_pressed(m.bindingKey)) {
+      assignBinding(session2, m.bindingKey);
+      changed();
+    }
+    return true;
+  }
+  function pollMenuText(session2, changed) {
+    const m = session2.menu;
+    if (!m.editing) return false;
+    if (input_key_just_pressed("Enter") || input_key_just_pressed("Escape")) {
+      m.editing = "";
+      changed();
+      return true;
+    }
+    let value = m.text(m.editing), next = value;
+    if (input_key_just_pressed("Backspace")) next = value.slice(0, -1);
+    const shift = input_key_pressed("ShiftLeft") || input_key_pressed("ShiftRight");
+    for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") if (input_key_just_pressed(`Key${letter}`)) next += shift ? letter : letter.toLowerCase();
+    for (const digit of "0123456789") if (input_key_just_pressed(`Digit${digit}`)) next += shift ? ")!@#$%^&*("[Number(digit)] : digit;
+    for (const [code, character] of [["Space", " "], ["Period", "."], ["Minus", shift ? "_" : "-"], ["Semicolon", shift ? ":" : ";"], ["Slash", "/"]]) {
+      if (input_key_just_pressed(code)) next += character;
+    }
+    if (next !== value) {
+      m.setText(m.editing, next);
+      changed();
+    }
+    return true;
+  }
+
+  // modules/stk-car/game/src/kart-layout.ts
+  function menuGeometry(layout2) {
+    const rect = layout2.mobile ? { x: layout2.left, y: layout2.top, width: layout2.width - layout2.left - layout2.right, height: layout2.height - layout2.top - layout2.bottom } : { x: 0, y: 0, width: layout2.width, height: layout2.height };
+    return { rect, scale: Math.max(layout2.mobile ? 0.85 : 0.5, Math.min(1.4, rect.width / 1280, rect.height / 720)) };
+  }
+  function kartMenuSource() {
+    const filter = (node2) => ({ ...node2, children: node2.children.filter((child, index, children) => child.attributes.id !== "continue" && !(child.tag === "spacer" && children[index + 1]?.attributes.id === "continue")).map(filter) });
+    return filter(menuData.pages.karts);
+  }
+  function playerKartRects(area, scale) {
+    const line = Math.min(28 * scale, area.height / 4), side = Math.max(1, Math.min(area.width / 2, area.height - line * 2));
+    return {
+      player: { x: area.x + area.width / 2 - 120 * scale, y: area.y, width: 240 * scale, height: line },
+      model: { x: area.x + area.width / 4 - side / 2, y: area.y + (area.height - side) / 2, width: side, height: side },
+      name: { x: area.x, y: area.y + area.height - line, width: area.width, height: line }
+    };
+  }
+  function kartPreviewRect(layout2) {
+    if (layout2.mobile) return { x: layout2.left, y: layout2.top + 48, width: layout2.width - layout2.left - layout2.right, height: Math.max(1, layout2.height - layout2.top - layout2.bottom - 160) };
+    const { rect, scale } = menuGeometry(layout2);
+    const find = (box) => box.node.attributes.id === "playerskarts" ? box : box.children.map(find).find(Boolean);
+    return playerKartRects(find(guiLayout(kartMenuSource(), rect, scale)).rect, scale).model;
+  }
+  function kartPreviewBasis() {
+    const direction = [2.5, 1, 3.6], length = Math.hypot(...direction), horizontal = Math.hypot(direction[0], direction[2]);
+    const right = [direction[2] / horizontal, 0, -direction[0] / horizontal];
+    const up = [-direction[0] * direction[1] / (horizontal * length), horizontal / length, -direction[2] * direction[1] / (horizontal * length)];
+    return { forward: direction.map((value) => -value / length), right, up };
+  }
+  function kartPreviewCamera(layout2) {
+    const rect = kartPreviewRect(layout2), fov = 32, distance = 4.2 * layout2.height / Math.max(1, rect.height);
+    const { forward, right, up } = kartPreviewBasis();
+    const units = 2 * distance * Math.tan(fov * Math.PI / 360) / layout2.height;
+    const dx = (layout2.width / 2 - rect.x - rect.width / 2) * units, dy = (rect.y + rect.height / 2 - layout2.height / 2) * units;
+    const target = right.map((value, axis) => value * dx + up[axis] * dy + (axis === 1 ? 0.45 : 0));
+    return [...target.map((value, axis) => value - forward[axis] * distance), ...target, fov];
+  }
+  function kartBackdropTransform(layout2, camera2) {
+    const { forward } = kartPreviewBasis(), depth = 100;
+    const height = 2 * depth * Math.tan(camera2[6] * Math.PI / 360);
+    return [...forward.map((value, axis) => camera2[axis] + value * depth), 0, 0, 0, height * Math.max(1, layout2.width / layout2.height / 2)];
+  }
+
+  // modules/stk-car/game/src/menu-view.ts
+  var menuWidgetId = (page, id) => `gui:${page}:${id}`;
+  var transparent = [0, 0, 0, 0];
+  var ink = [0, 0, 0, 1];
+  var blue = [0, 0, 0.7, 1];
+  var mobileText = [0.96, 0.96, 0.92, 1];
+  var mobileSurface = [0.06, 0.09, 0.13, 0.97];
+  var mobileCard = [0.11, 0.16, 0.22, 0.95];
+  var mobileSelection = [0.19, 0.33, 0.4, 0.98];
+  var mobileDialogSurface = [0.96, 0.96, 0.95, 1];
+  var mobileSetting = [0.85, 0.88, 0.91, 1];
+  var textFieldColors = { border: [138 / 255, 138 / 255, 138 / 255, 1], focus: [243 / 255, 164 / 255, 80 / 255, 1], background: [200 / 255, 200 / 255, 200 / 255, 1], editing: [236 / 255, 226 / 255, 201 / 255, 1] };
+  var containerTags = /* @__PURE__ */ new Set(["stkgui", "div", "box", "bottombar"]);
+  var gridTags = /* @__PURE__ */ new Set(["ribbon_grid", "scrollable_ribbon", "scrollable_toolbar", "ribbon", "buttonbar", "tabs", "vertical-tabs"]);
+  function sourceImage(name) {
+    const path = menuData.images[name]?.path ?? name;
+    resources.ensure([path], 10);
+    return resources.path(path) || "ui/background.jpg";
+  }
+  function skin(name) {
+    return menuData.images[`skins/classic/${name}.png`] ? `skins/classic/${name}.png` : `skins/common/${name}.png`;
+  }
+  function spawn(id, kind, parent, style2) {
+    if (!ui_spawn(id, parent, kind) || !ui_set_style(id, JSON.stringify(style2))) throw new Error(`Cannot create menu widget ${id}`);
+  }
+  function position(rect) {
+    return { position: "absolute", left: rect.x, top: rect.y, width: Math.max(0, rect.width), height: Math.max(0, rect.height) };
+  }
+  function picture(id, path, rect, stretch = false, parent = "root") {
+    if (isSourceStoryIcon(path)) {
+      mountStoryIcon(id, parent, rect);
+      return;
+    }
+    const image2 = menuData.images[path];
+    if (!stretch) {
+      const aspect = image2 ? image2.width / image2.height : trackData.karts.some((kart) => kart.icon === path) ? 1 : void 0;
+      if (aspect) {
+        const width = Math.min(rect.width, rect.height * aspect), height = width / aspect;
+        rect = { x: rect.x + (rect.width - width) / 2, y: rect.y + (rect.height - height) / 2, width, height };
+      }
+    }
+    spawn(id, "image", parent, { ...position(rect), imageMode: "stretch" });
+    if (!ui_set_image(id, sourceImage(path))) throw new Error(`Missing menu image ${path}`);
+  }
+  function skinPicture(id, path, rect, scale, parent = "root") {
+    const image2 = menuData.images[path];
+    if (!image2?.borders || !image2.slices) {
+      picture(id, path, rect, true, parent);
+      return;
+    }
+    spawn(id, "node", parent, position(rect));
+    const [left, right, top, bottom] = image2.borders;
+    const vertical = Math.min(scale, rect.height / image2.height);
+    const horizontal = Math.min(image2.preserveHorizontal ? rect.height / image2.height : vertical, rect.width / Math.max(1, left + right));
+    const xs = [0, left * horizontal, rect.width - right * horizontal, rect.width], ys = [0, top * vertical, rect.height - bottom * vertical, rect.height];
+    image2.slices.forEach((slice, index) => {
+      if (!slice) return;
+      const x = index % 3, y = Math.floor(index / 3);
+      picture(`${id}:slice-${index}`, slice, { x: xs[x], y: ys[y], width: xs[x + 1] - xs[x], height: ys[y + 1] - ys[y] }, true, id);
+    });
+  }
+  function text(id, value, rect, size, color = ink, align = "center", parent = "root") {
+    spawn(id, "node", parent, { ...position(rect), flexDirection: "column", alignItems: align === "left" ? "start" : "center", justifyContent: "center" });
+    spawn(`${id}:text`, "text", id, { maxWidth: "100%", flexShrink: 1 });
+    ui_set_text(`${id}:text`, value, size, color[0], color[1], color[2], color[3]);
+    ui_set_font(`${id}:text`, isChinese() ? "fonts/wqy-microhei.ttf" : "fonts/Cantarell-Regular.otf");
+  }
+  function mountWordmark(id, parent, rect) {
+    const size = Math.min(rect.width * 0.17, rect.height * 0.62);
+    text(id, appTitle, rect, size, [1, 0.89, 0.62, 1], "center", parent);
+    ui_set_style(id, JSON.stringify({ background: [0.055, 0.075, 0.105, 0.94], borderRadius: size * 0.28 }));
+    if (!ui_set_font(`${id}:text`, "fonts/SigmarOne.otf")) throw new Error(`Cannot set wordmark font for ${id}`);
+  }
+  function mountStoryIcon(id, parent, rect) {
+    const size = Math.min(rect.width, rect.height);
+    const cover = {
+      x: rect.x + (rect.width - size) / 2 + size * 0.11,
+      y: rect.y + (rect.height - size) / 2 + size * 0.16,
+      width: size * 0.78,
+      height: size * 0.68
+    };
+    spawn(id, "node", parent, { ...position(cover), background: [0.44, 0.15, 0.09, 1], borderRadius: size * 0.07 });
+    for (const [side, x] of [["left", 0.045], ["right", 0.405]]) {
+      const page = { x: size * x, y: size * 0.045, width: size * 0.33, height: size * 0.55 };
+      spawn(`${id}:${side}`, "node", id, { ...position(page), background: [1, 0.9, 0.68, 1], borderRadius: size * 0.04 });
+    }
+  }
+  function scoreCourseName(rules) {
+    const name = rules.mode === "grand-prix" ? menuData.grandPrix.find((event) => event.id === rules.id)?.name : courseFor(rules.id)?.name;
+    return sourceText(name ?? rules.id);
+  }
+  function scoreDifficulty(difficulty) {
+    return tr(["Novice", "Intermediate", "Expert", "SuperTux"][difficulty], ["\u65B0\u624B", "\u4E2D\u7EA7", "\u4E13\u5BB6", "\u8D85\u7EA7"][difficulty]);
+  }
+  function scoreFormat(rules) {
+    if (rules.mode === "grand-prix") {
+      const laps = rules.sprint ? tr("One lap per race", "\u6BCF\u7AD9\u4E00\u5708") : tr("Track laps", "\u8D5B\u9053\u9ED8\u8BA4\u5708\u6570");
+      const mode = rules.raceMode === "time-trial" ? tr("Time Trial", "\u8BA1\u65F6\u8D5B") : tr("Normal Race", "\u666E\u901A\u8D5B");
+      return `${mode} \xB7 ${laps}`;
+    }
+    return tr(`${rules.laps} laps \xB7 ${rules.reverse ? "Reverse" : "Forward"}`, `${rules.laps} \u5708 \xB7 ${rules.reverse ? "\u53CD\u5411" : "\u6B63\u5411"}`);
+  }
+  function scoreRows(entries) {
+    return entries.map((entry, index) => {
+      const kart = trackData.karts.find((kart2) => kart2.id === entry.kartId);
+      const name = !entry.player || entry.player === "Player" ? tr("Player", "\u73A9\u5BB6") : entry.player;
+      return { id: `rank:${index + 1}`, text: `${index + 1}.  ${name} \xB7 ${kart.name} \xB7 ${formatTime(entry.seconds)}`, image: kart.icon };
+    });
+  }
+  function mountSourceMenu(session2, layout2, host, changed, start) {
+    if (!["kart", "setup", "tracks", "track-info", "menu", "options", "help"].includes(session2.screen) && !(session2.screen === "main" && session2.menu.dialog)) return false;
+    const m = session2.menu, page = menuPageFor(session2);
+    m.page = page;
+    const mobile2 = !!layout2.mobile;
+    const playableTrack = page === "track_info" && !!courseFor(m.track);
+    const viewableScene = page === "track_info" && !!sceneFor(m.track)?.view;
+    const previewNote = tr("Preview only. This track has no race available.", "\u4EC5\u4F9B\u9884\u89C8\uFF0C\u5F53\u524D\u8D5B\u9053\u6682\u672A\u5F00\u653E\u6BD4\u8D5B\u3002");
+    const viewSceneLabel = tr("View 3D Scene", "\u67E5\u770B 3D \u573A\u666F");
+    const singleRaceLabel = tr("Choose a Single Race Track", "\u9009\u62E9\u5355\u573A\u6BD4\u8D5B\u8D5B\u9053");
+    const { rect: safeRect, scale } = menuGeometry(layout2);
+    const counts = /* @__PURE__ */ new Map();
+    const uid = (key) => {
+      const count = counts.get(key) ?? 0;
+      counts.set(key, count + 1);
+      return count ? `${key}:${count}` : key;
+    };
+    const action = (id) => () => {
+      m.editing = "";
+      menuAction(session2, id, changed, start, mobile2);
+    };
+    function button2(id, rect, label2, click, options = {}) {
+      spawn(id, "button", "root", { ...position(rect), background: transparent });
+      const raceStart = id === menuWidgetId("track_info", "start") || id === menuWidgetId("gp_info", "start");
+      const background = raceStart ? [0.43, 0.24, 0.04, 1] : options.background;
+      const normal = raceStart ? "" : options.normal ?? skin("glassbutton");
+      const focused2 = options.focused ?? skin("glassbutton_focused");
+      if (normal) skinPicture(`${id}:face`, normal, { x: 0, y: 0, width: rect.width, height: rect.height }, scale, id);
+      const captionHeight = label2 ? options.background && options.image ? Math.min(rect.height * 0.44, Math.max(32, 42 * scale)) : Math.min(rect.height * (options.image && !options.horizontal ? 0.31 : 1), 42 * scale) : 0;
+      if (options.image) {
+        const imageRect = options.horizontal ? { x: 6 * scale, y: 3 * scale, width: Math.min(rect.height - 6 * scale, rect.width * 0.28), height: rect.height - 6 * scale } : { x: 4 * scale, y: 2 * scale, width: rect.width - 8 * scale, height: rect.height - captionHeight - 4 * scale };
+        picture(`${id}:icon`, options.image, imageRect, false, id);
+      }
+      if (label2) text(`${id}:label`, label2, options.horizontal && options.image ? { x: rect.width * 0.25, y: 0, width: rect.width * 0.74, height: rect.height } : { x: 4 * scale, y: options.image ? rect.height - captionHeight : (rect.height - captionHeight) / 2, width: rect.width - 8 * scale, height: captionHeight }, Math.max(13, 18 * scale), raceStart ? mobileText : options.textColor ?? ink, "center", id);
+      const base = background ?? (options.selected && !normal ? [0, 0.65, 0.7, 0.32] : transparent);
+      if (!normal && (background || options.selected)) ui_set_style(id, JSON.stringify({ background: base, ...background ? { borderRadius: 6 } : {} }));
+      const slices = menuData.images[normal]?.slices?.flatMap((path, index) => path ? [{ id: `${id}:face:slice-${index}`, normal: path, focused: menuData.images[focused2]?.slices?.[index] || path }] : []);
+      host.register({
+        id,
+        action: click,
+        base,
+        bounds: rect,
+        adjust: options.adjust,
+        face: normal ? { id: `${id}:face`, normal: sourceImage(normal), focused: sourceImage(focused2), selected: !!options.selected, slices } : void 0,
+        caption: label2 ? { id: `${id}:label:text`, text: label2, size: Math.max(13, 18 * scale) } : void 0
+      });
+    }
+    function items(id, currentPage) {
+      if (id === "karts") return trackData.karts.map((kart) => ({ id: `choose-${kart.id}`, text: kart.name, image: kart.icon, selected: session2.settings.kartId === kart.id }));
+      if (id === "gamemode") return modeChoices.map(([mode, name, icon]) => ({ id: `mode-${mode}`, text: sourceText(name), image: `gui/icons/${icon}.png`, selected: m.raceMode === mode }));
+      if (id === "kartgroups") return ["All", "Standard", "Favorites"].map((name) => ({ id: `group:${name}`, text: sourceText(name) }));
+      if (id === "trackgroups" || id === "gpgroups") return ["All", "Standard", "Favorites"].map((name) => ({ id: `group:${name}`, text: sourceText(name) }));
+      if (id === "gps" || id === "gplist") return menuData.grandPrix.map((gp) => ({ id: `gp:${gp.id}`, text: sourceText(gp.name), image: menuData.tracks.find((track) => track.id === gp.tracks[0])?.image, selected: gp.id === m.grandPrix }));
+      if (id === "tracks" && currentPage !== "edit_gp") {
+        const gp = currentPage === "grand_prix_editor" || currentPage === "gp_info" ? menuData.grandPrix.find((gp2) => gp2.id === m.grandPrix) : void 0;
+        const query = m.fields[`${currentPage}:search`]?.toLocaleLowerCase() ?? "";
+        const priority = (id2) => {
+          const index = courses.findIndex((course) => course.id === id2);
+          return index < 0 ? courses.length : index;
+        };
+        return menuData.tracks.filter((track) => (currentPage === "tracks_and_gp" ? sceneFor(track.id) : !track.internal && track.id !== "overworld") && (gp ? gp.tracks.includes(track.id) : true) && (!query || `${track.name} ${sourceText(track.name)}`.toLocaleLowerCase().includes(query))).sort((a, b) => priority(a.id) - priority(b.id)).map((track) => ({ id: `track:${track.id}`, text: sourceText(track.name) + (!mobile2 && currentPage === "tracks_and_gp" && !courseFor(track.id) ? tr(" \xB7 3D Scene", " \xB7 3D \u573A\u666F") : ""), image: track.image, selected: track.id === m.track }));
+      }
+      if (id === "players") return m.profiles.map(({ name }, index) => ({ id: `profile:${index}`, text: name === "Player" ? tr("Player", "\u73A9\u5BB6") : name, image: trackData.karts[index % trackData.karts.length].icon, selected: m.player === index }));
+      if (id === "resolutions") return windowSizes.map((label2) => ({ id: `resolution:${label2}`, text: label2, selected: label2 === (m.values.resolution ?? session2.settings.windowSize ?? windowSizes[0]) }));
+      return [];
+    }
+    function rows(id, currentPage) {
+      if (id === "language") return [{ id: "language:system", text: tr("System Language (default)", "\u7CFB\u7EDF\u8BED\u8A00\uFF08\u9ED8\u8BA4\uFF09"), selected: session2.settings.language === "system" }, { id: "language:en-US", text: "English", selected: session2.settings.language === "en-US" }, { id: "language:zh-CN", text: "\u7B80\u4F53\u4E2D\u6587", selected: session2.settings.language === "zh-CN" }];
+      if (id === "devices") return [...mobile2 ? [{ id: "device:touch", text: tr("Touchscreen \xB7 Driving controls", "\u89E6\u6478\u5C4F \xB7 \u9A7E\u9A76\u63A7\u5236"), image: "gui/icons/options_input.png" }] : [], { id: "device:keyboard", text: tr("Keyboard 0", "\u952E\u76D8 0"), image: "gui/icons/options_input.png" }];
+      if (id === "actions") return bindingRows(session2.settings.keyboard, mobile2);
+      if (id === "achievements_list") return menuData.achievements.map((item, index) => ({ id: `achievement:${index}`, text: `${sourceText(item.name)}                           0%` }));
+      if (id === "tracks" && currentPage === "edit_gp") return m.draftTracks.map((id2, index) => ({ id: `draft-row:${index}`, text: `${index + 1}.  ${sourceText(menuData.tracks.find((track) => track.id === id2)?.name ?? id2)}`, selected: m.selectedRow === index }));
+      if (!mobile2 && id === "high_scores_list") return m.scoreBoards.map(({ id: id2, entries, rules }) => ({
+        id: `score:${id2}`,
+        text: [
+          scoreCourseName(rules),
+          scoreDifficulty(rules.difficulty),
+          tr(`${rules.aiCount + 1} karts`, `${rules.aiCount + 1} \u8F86\u8F66`),
+          scoreFormat(rules),
+          formatTime(entries[0].seconds)
+        ].join(" \xB7 ")
+      }));
+      if (!mobile2 && id === "high_score_list") return scoreRows(m.selectedScoreBoard?.entries ?? []);
+      if (!mobile2 && id === "highscore_entries") {
+        if (!playableTrack || !["normal", "time-trial"].includes(m.raceMode)) return [];
+        const entries = m.number("ai-spinner", session2) > 3 ? [] : scoreRows(session2.scores.entries(session2.trackScoreRules));
+        const legacy = storage_read(session2.bestKey), seconds = legacy.state === "ok" ? Number(legacy.value) : 0;
+        if (Number.isFinite(seconds) && seconds > 0) entries.push({ id: "legacy-score", text: tr(`Legacy best \xB7 ${formatTime(seconds)}`, `\u65E7\u7248\u6700\u4F73 \xB7 ${formatTime(seconds)}`) });
+        return entries;
+      }
+      if (["high_scores_list", "highscore_entries", "high_score_list"].includes(id)) {
+        const stored = storage_read(session2.bestKey), best = stored.state === "ok" ? Number(stored.value) : 0;
+        return Number.isFinite(best) && best > 0 ? [{ id: `score:${session2.course.id}`, text: `${sourceText(session2.course.name)}     ${sourceText(session2.settings.mode === "normal" ? "Normal Race" : "Time Trial")}     ${formatTime(best)}` }] : [];
+      }
+      if (id === "player-list" || id === "players-list") return [{ id: "local-player", text: tr("Local interface preview \u2014 not connected", "\u672C\u5730\u754C\u9762\u9884\u89C8\u2014\u2014\u5C1A\u672A\u8FDE\u63A5") }];
+      return [];
+    }
+    function labelValue(id, fallback, currentPage) {
+      if (m.cameraDraft && id === "camera_name") return cameraPresetLabel(session2.settings.camera.preset);
+      if (mobile2 && currentPage === "options_input" && id === "help1") return tr("Tap a device to view its controls.", "\u70B9\u51FB\u8BBE\u5907\u67E5\u770B\u64CD\u4F5C\u65B9\u5F0F\u3002");
+      if (mobile2 && currentPage === "options_input" && id === "help2") return tr("Hold either arrow to steer. Use another finger for the action buttons.", "\u6309\u4F4F\u5DE6\u53F3\u65B9\u5411\u952E\u8F6C\u5411\uFF0C\u53E6\u4E00\u6839\u624B\u6307\u53EF\u540C\u65F6\u64CD\u4F5C\u6280\u80FD\u6309\u94AE\u3002");
+      if (m.dialog && id === "title") return m.dialog.title;
+      const score = currentPage === "high_score_info_dialog" ? m.selectedScoreBoard?.rules : void 0;
+      if (score) {
+        const labels2 = {
+          name: scoreCourseName(score),
+          "track-name": score.mode === "grand-prix" ? tr("Grand Prix", "\u5927\u5956\u8D5B") : score.mode === "time-trial" ? tr("Time Trial", "\u8BA1\u65F6\u8D5B") : tr("Normal Race", "\u666E\u901A\u8D5B"),
+          difficulty: tr(`Difficulty \xB7 ${scoreDifficulty(score.difficulty)}`, `\u96BE\u5EA6 \xB7 ${scoreDifficulty(score.difficulty)}`),
+          "num-karts": tr(`Karts \xB7 ${score.aiCount + 1}`, `\u8D5B\u8F66\u6570 \xB7 ${score.aiCount + 1}`),
+          "num-laps": scoreFormat(score),
+          reverse: ""
+        };
+        return labels2[id] ?? sourceText(fallback);
+      }
+      if (id === "name" && currentPage === "track_info" || id === "selected_track") return sourceText(m.selectedTrack.name);
+      if (id === "author") return m.selectedTrack.designer;
+      if (id === "title" && currentPage === "options_device") return tr("Keyboard 0", "\u952E\u76D8 0");
+      if (id === "title" && ["profile_friends", "profile_settings", "profile_achievements"].includes(currentPage)) return `${sourceText(currentPage === "profile_friends" ? "Friends" : currentPage === "profile_settings" ? "Account Settings" : "Achievements")} \u2014 ${m.profile.name}`;
+      if (id === "highscores") return sourceText("High Scores");
+      if (id === "target-type-text") return sourceText("Race target");
+      if (id === "option-text") return sourceText("Reverse");
+      if (id === "gpname") return m.draftName || sourceText(menuData.grandPrix.find((gp) => gp.id === m.grandPrix)?.name ?? "Grand Prix");
+      const achievement = menuData.achievements[m.achievement];
+      if (currentPage === "achievement_progress_dialog") {
+        if (id === "description" || id === "main-goal-description") return sourceText(achievement?.description ?? "");
+        if (id === "main-goal-progress") return tr("Not tracked in this preview", "\u6B64\u9884\u89C8\u5C1A\u672A\u8BB0\u5F55\u8FDB\u5EA6");
+      }
+      if (id === "message" || id === "info") return m.status;
+      if (id === "terms") return tr("Account registration is not connected. No account or password will be sent from this interface preview.", "\u8D26\u53F7\u6CE8\u518C\u5C1A\u672A\u63A5\u5165\uFF0C\u6B64\u754C\u9762\u9884\u89C8\u4E0D\u4F1A\u53D1\u9001\u8D26\u53F7\u6216\u5BC6\u7801\u3002");
+      return sourceText(fallback);
+    }
+    function drawPage(currentPage, rect) {
+      const source = menuData.pages[currentPage];
+      if (!source) return;
+      const draw = (box) => {
+        const { node: node2, path } = box, a = node2.attributes, logical = a.id ?? `node-${path}`, r = box.rect;
+        if (r.width < 1 || r.height < 1 || node2.tag === "spacer" || logical.startsWith("test_")) return;
+        if (mobile2 && currentPage === "credits" && logical === "stk-website") return;
+        if (m.cameraDraft && node2.children.some((child) => child.attributes.id === "use_soccer_camera")) return;
+        const id = uid(menuWidgetId(currentPage, logical));
+        if (currentPage === "track_info") {
+          if (!playableTrack && logical === "race-options-box") return;
+          if (!playableTrack && logical === "buttons") {
+            if (viewableScene) button2(menuWidgetId(currentPage, "view-scene"), r, viewSceneLabel, host.viewScene);
+            return;
+          }
+          if (logical === "max-arena-players") {
+            if (playableTrack || viewableScene) host.resourceStatus(r);
+            else text(id, previewNote, r, Math.max(12, 15 * scale));
+            return;
+          }
+        }
+        if (containerTags.has(node2.tag)) {
+          if (node2.tag === "box") skinPicture(`${id}:box`, skin("glass_section"), r, scale);
+          if (logical === "animated_area") {
+            drawCredits(id, r);
+            return;
+          }
+          box.children.forEach(draw);
+          return;
+        }
+        if (gridTags.has(node2.tag)) {
+          let list = items(logical, currentPage);
+          if (!list.length && node2.children.length) list = node2.children.map((child, index) => ({ id: child.attributes.id ?? `item-${index}`, text: sourceText(child.attributes.text ?? ""), image: child.attributes.icon, selected: selected(child.attributes.id ?? "", currentPage) }));
+          if (currentPage === "race_setup" && logical === "difficulty") list = list.map((item, index) => ({ ...item, selected: session2.settings.difficulty === index }));
+          drawItems(id, logical, list, node2, r, currentPage);
+          return;
+        }
+        if (node2.tag === "list") {
+          drawList(id, logical, rows(logical, currentPage), r, currentPage);
+          return;
+        }
+        if (node2.tag === "placeholder") {
+          const kart = trackData.karts.find((kart2) => kart2.id === session2.settings.kartId);
+          const areas = playerKartRects(r, scale);
+          const player = m.profile.name === "Player" ? tr("Player", "\u73A9\u5BB6") : m.profile.name;
+          button2(`${id}:player`, areas.player, player, action("user-id"), { normal: skin("glassspinner"), focused: skin("glassspinner_focus") });
+          text(`${id}:name`, kart.name, areas.name, 22 * scale, blue);
+          return;
+        }
+        if (node2.tag === "checkbox") {
+          const checked = m.checked(logical, session2), side = Math.min(r.height, r.width, 30 * scale), square = { x: r.x, y: r.y + (r.height - side) / 2, width: side, height: side };
+          button2(id, square, "", () => {
+            m.editing = "";
+            m.toggle(logical, session2);
+            changed();
+          }, { normal: skin(checked ? "glasscheckbox_checked" : "glasscheckbox"), focused: skin(checked ? "glasscheckbox_checked_focus" : "glasscheckbox_focus") });
+          return;
+        }
+        if (node2.tag === "gauge" || node2.tag === "spinner") {
+          drawSpinner(id, logical, node2, r);
+          return;
+        }
+        if (node2.tag === "progressbar" || node2.tag === "ratingbar") {
+          picture(id, skin("glassspinner"), r, true);
+          text(`${id}:value`, node2.tag === "ratingbar" ? "\u2606\u2606\u2606\u2606\u2606" : "0%", r, 17 * scale);
+          return;
+        }
+        if (node2.tag === "textbox") {
+          const value = m.text(logical), display = logical.includes("password") ? "\u25CF".repeat(value.length) : value;
+          const border = Math.min(3 * scale, r.width / 2, r.height / 2), inner = `${id}:inner`;
+          spawn(id, "button", "root", { ...position(r), background: textFieldColors.border });
+          spawn(inner, "node", id, { ...position({ x: border, y: border, width: r.width - border * 2, height: r.height - border * 2 }), background: textFieldColors.background });
+          text(`${id}:value`, `${display}${m.editing === logical ? "|" : ""}`, { x: border + 3 * scale, y: border, width: r.width - border * 2 - 6 * scale, height: r.height - border * 2 }, 18 * scale, ink, "left", id);
+          host.register({ id, action: () => {
+            m.editing = logical;
+            changed();
+          }, base: textFieldColors.border, bounds: r, field: { inner, editing: m.editing === logical } });
+          return;
+        }
+        if (node2.tag === "icon" || node2.tag === "icon-button") {
+          let icon = a.icon;
+          if (currentPage === "high_score_info_dialog" && logical === "track_screenshot" && m.selectedScoreBoard) {
+            const rules = m.selectedScoreBoard.rules;
+            const trackId = rules.mode === "grand-prix" ? menuData.grandPrix.find((event) => event.id === rules.id)?.tracks[0] : rules.id;
+            const preview = menuData.tracks.find((track) => track.id === trackId)?.image;
+            if (preview) picture(id, preview, r);
+            return;
+          }
+          if (!icon && ["screenshot", "track_screenshot"].includes(logical)) icon = m.selectedTrack.image;
+          if (node2.tag === "icon" && icon) {
+            if (isSourceWordmark(icon)) {
+              const width = Math.min(r.width, r.height * 3.6);
+              mountWordmark(id, "root", { ...r, x: r.x + (r.width - width) / 2, width });
+            } else picture(id, icon, r);
+          }
+          if (node2.tag === "icon-button") button2(id, r, sourceText(a.text ?? ""), action(logical), { image: icon, normal: "", focused: "" });
+          return;
+        }
+        if (node2.tag === "button") {
+          button2(id, r, logical === "user-id" ? m.profile.name : sourceText(a.text ?? ""), action(logical));
+          return;
+        }
+        if (node2.tag === "bubble") picture(`${id}:bubble`, skin("textbubble"), r, true);
+        const header = ["header", "small-header", "tiny-header"].includes(node2.tag);
+        const size = (node2.tag === "header" ? 32 : node2.tag === "small-header" ? 24 : node2.tag === "bubble" ? 15.5 : 18) * scale;
+        text(id, labelValue(logical, a.text ?? "", currentPage), r, Math.max(12, size), header ? blue : ink, a.text_align ?? (node2.tag === "bubble" ? "left" : "center"));
+      };
+      const filtered = (node2) => {
+        const attributes = mobile2 && currentPage === "high_score_selection" && node2.attributes.id === "race_mode" ? { ...node2.attributes, height: `${44 / scale + 10}` } : node2.attributes;
+        const children = node2.children.filter((child) => {
+          if (currentPage === "track_info" && child.attributes.id === "ai-blue-div" && m.raceMode !== "soccer") return false;
+          return mobile2 || currentPage !== "high_score_selection" || !["tab_egg_hunt", "tab_lap_trial"].includes(child.attributes.id);
+        });
+        return { ...node2, attributes, children: children.map(filtered) };
+      };
+      draw(guiLayout(filtered(currentPage === "karts" && !mobile2 ? kartMenuSource() : source), rect, scale));
+    }
+    function selected(id, currentPage) {
+      const index = optionTabs.indexOf(id);
+      if (index >= 0) return optionPages[index] === currentPage;
+      if (/page[1-7]/.test(id)) return currentPage === `help${id.slice(4)}`;
+      if (currentPage === "addons_screen") return id === (m.values["addon-category"] ?? "tab_kart");
+      if (currentPage === "high_score_selection") return id === (m.scoreMode === "normal" ? "tab_normal_race" : m.scoreMode);
+      return false;
+    }
+    function drawSpinner(id, logical, node2, r) {
+      const range = m.range(logical, node2.attributes);
+      const adjust = (direction) => {
+        m.editing = "";
+        m.adjust(logical, direction, session2, range, mobile2);
+        changed();
+      };
+      if (node2.tag === "gauge" && !m.choices(logical).length) {
+        const height = Math.min(r.height, mobile2 ? 44 : 36 * scale);
+        const y2 = r.y + (r.height - height) / 2;
+        const arrow2 = Math.min(mobile2 ? 44 : height, r.width * 0.23);
+        const gap = Math.min(6 * scale, r.width * 0.04);
+        const x = r.x + arrow2 + gap;
+        const width = r.width - 2 * (arrow2 + gap);
+        const inline = height < 24 * scale;
+        const inlineWidth = inline ? Math.min(width * 0.46, 62 * scale) : 0;
+        const trackHeight = Math.min(8 * scale, height * 0.23);
+        const track = {
+          x,
+          y: y2 + (inline ? (height - trackHeight) / 2 : height - trackHeight),
+          width: inline ? width - inlineWidth - gap : width,
+          height: trackHeight
+        };
+        const valueRect = inline ? { x: x + width - inlineWidth, y: y2, width: inlineWidth, height } : { x, y: y2, width, height: height - trackHeight - Math.min(2 * scale, height * 0.06) };
+        const label2 = m.display(logical, session2, mobile2);
+        const labelSize = Math.min(17 * scale, valueRect.height * 0.8, valueRect.width / (label2.length * 0.65));
+        const fraction = range.max > range.min ? (m.number(logical, session2) - range.min) / (range.max - range.min) : 0;
+        const filled = track.width * Math.max(0, Math.min(1, fraction));
+        spawn(`${id}:track`, "node", "root", { ...position(track), background: [0.24, 0.28, 0.34, 1], borderRadius: trackHeight / 2 });
+        if (filled > 0) spawn(`${id}:fill`, "node", "root", {
+          ...position({ ...track, width: filled }),
+          background: [1, 0.68, 0.26, 1],
+          borderRadius: Math.min(filled, trackHeight) / 2
+        });
+        text(`${id}:value`, label2, valueRect, labelSize);
+        const arrowStyle = { normal: "", background: [0.16, 0.22, 0.3, 1], textColor: mobileText, adjust };
+        button2(`${id}:down`, { x: r.x, y: y2, width: arrow2, height }, "\u2212", () => adjust(-1), arrowStyle);
+        button2(`${id}:up`, { x: r.x + r.width - arrow2, y: y2, width: arrow2, height }, "+", () => adjust(1), arrowStyle);
+        return;
+      }
+      skinPicture(`${id}:background`, skin("glassspinner"), r, scale);
+      const arrow = Math.min(mobile2 ? 44 : 30 * scale, r.width * (mobile2 ? 0.28 : 0.18)), size = Math.min(r.height, mobile2 ? 44 : 32 * scale), y = r.y + (r.height - size) / 2;
+      button2(`${id}:down`, { x: r.x, y, width: arrow, height: size }, "", () => adjust(-1), { normal: "", focused: "", adjust });
+      button2(`${id}:up`, { x: r.x + r.width - arrow, y, width: arrow, height: size }, "", () => adjust(1), { normal: "", focused: "", adjust });
+      text(`${id}:value`, m.display(logical, session2, mobile2), { x: r.x + arrow, y, width: r.width - arrow * 2, height: size }, 18 * scale);
+    }
+    function drawItems(id, logical, list, node2, r, currentPage) {
+      const vertical = node2.tag === "vertical-tabs", tabs = node2.tag === "tabs" || vertical;
+      const width = guiLength(node2.attributes.child_width, r.width, scale) ?? (tabs ? r.width / Math.max(1, list.length) : 128 * scale);
+      const height = guiLength(node2.attributes.child_height, r.height, scale) ?? (tabs ? 46 * scale : width + 32 * scale);
+      const columns = vertical ? 1 : tabs || ["ribbon", "buttonbar", "scrollable_toolbar", "scrollable_ribbon"].includes(node2.tag) ? Math.max(1, list.length) : Math.max(1, Math.floor(r.width / (width + 8 * scale)));
+      const rows2 = vertical ? list.length : tabs || ["ribbon", "buttonbar", "scrollable_toolbar", "scrollable_ribbon"].includes(node2.tag) ? 1 : Math.max(1, Math.floor(r.height / Math.max(height, 1)));
+      const capacity = Math.max(1, columns * rows2), total = Math.max(1, Math.ceil(list.length / capacity));
+      m.listPages[id] = Math.min(m.listPages[id] ?? 0, total - 1);
+      const offset = m.listPages[id] * capacity, visible = list.slice(offset, offset + capacity);
+      visible.forEach((item, index) => {
+        const cellWidth = r.width / columns, cellHeight = (r.height - (list.length > capacity ? 30 * scale : 0)) / Math.max(1, rows2), gap = 5 * scale;
+        const cell = {
+          x: r.x + index % columns * cellWidth + gap,
+          y: r.y + Math.floor(index / columns) * cellHeight + gap,
+          width: cellWidth - gap * 2,
+          height: Math.min(cellHeight - gap * 2, tabs ? cellHeight : height)
+        };
+        const normal = tabs ? skin(vertical ? "glasstab_vert" : "glasstab") : "", focused2 = tabs ? skin(vertical ? "glasstab_vert_focus" : "glasstab_focus") : "";
+        button2(menuWidgetId(currentPage, item.id), cell, item.text, action(item.id), { image: item.image, normal, focused: focused2, selected: item.selected, horizontal: tabs });
+      });
+      if (list.length > capacity) pagination(id, r, Math.ceil(list.length / capacity));
+      if (logical === "gamemode") host.focus(menuWidgetId(currentPage, `mode-${session2.settings.mode}`));
+      if (logical === "karts") host.focus(menuWidgetId(currentPage, `choose-${session2.settings.kartId}`));
+      if (logical === "tracks" && currentPage === "tracks_and_gp") host.focus(menuWidgetId(currentPage, `track:${m.track}`));
+    }
+    function drawList(id, logical, list, r, currentPage) {
+      spawn(`${id}:background`, "node", "root", { ...position(r), background: [1, 1, 1, 0.3] });
+      const scoreEntries = !mobile2 && ["high_score_list", "highscore_entries"].includes(logical);
+      const rowHeight = (scoreEntries ? 30 : 38) * scale, capacity = Math.max(1, Math.floor((r.height - (list.length * rowHeight > r.height ? 28 * scale : 0)) / rowHeight));
+      const offset = (m.listPages[id] ?? 0) * capacity;
+      list.slice(offset, offset + capacity).forEach((item, index) => {
+        const itemId = menuWidgetId(currentPage, item.id), row2 = { x: r.x + 5 * scale, y: r.y + index * rowHeight, width: r.width - 10 * scale, height: rowHeight };
+        if (scoreEntries) {
+          const iconWidth = item.image ? rowHeight : 0;
+          if (item.image) picture(`${itemId}:kart`, item.image, { ...row2, width: iconWidth });
+          text(itemId, item.text, { ...row2, x: row2.x + iconWidth, width: row2.width - iconWidth }, 16 * scale, ink, "left");
+        } else button2(itemId, row2, item.text, action(item.id), { selected: item.selected, horizontal: true, image: item.image });
+      });
+      if (!list.length) text(`${id}:empty`, logical.includes("score") ? tr("No high scores yet", "\u6682\u65E0\u6700\u9AD8\u6210\u7EE9") : sourceText(["server_list", "friends_list", "users"].includes(logical) ? "Not connected" : "No items available"), r, 18 * scale);
+      if (list.length > capacity) pagination(id, r, Math.ceil(list.length / capacity));
+    }
+    function pagination(id, r, total) {
+      const touchPager = id.startsWith("mobile-tracks:");
+      const pageNumber = m.listPages[id] ?? 0, side = touchPager ? 44 : 26 * scale, y = r.y + r.height - side;
+      if (touchPager) {
+        const x = r.x + r.width - side;
+        for (const direction of [-1, 1]) button2(`${id}:page-${direction}`, { x: x - (direction < 0 ? 100 : 0), y, width: side, height: side }, direction < 0 ? "\u2039" : "\u203A", () => {
+          m.listPages[id] = (pageNumber + direction + total) % total;
+          changed();
+        });
+        text(`${id}:page-number`, `${pageNumber + 1}/${total}`, { x: x - 56, y, width: 56, height: side }, 14, mobileText);
+        return;
+      }
+      for (const direction of [-1, 1]) button2(`${id}:page-${direction}`, { x: r.x + r.width - (direction < 0 ? 110 : 30) * scale, y, width: side, height: side }, direction < 0 ? "\u2039" : "\u203A", () => {
+        m.listPages[id] = (pageNumber + direction + total) % total;
+        changed();
+      });
+      text(`${id}:page-number`, `${pageNumber + 1}/${total}`, { x: r.x + r.width - 82 * scale, y, width: 50 * scale, height: side }, 14 * scale);
+    }
+    function drawCredits(id, r) {
+      const pageNumber = m.listPages[id] ?? 0, lines = Math.max(1, Math.floor((r.height - 34 * scale) / (26 * scale)));
+      const credits = menuData.credits.filter((line) => line !== "- Visit us at supertuxkart.net");
+      const edition = mobile2 ? tr("Mobile Edition", "\u79FB\u52A8\u7248") : tr("PC Edition", "\u684C\u9762\u7248");
+      const pageLines = credits.slice(pageNumber * lines, (pageNumber + 1) * lines).map((line) => {
+        if (line === "- SuperTuxKart is released under GPL 3.0") return tr("- Original game code is licensed under GPL 3.0", "- \u539F\u7248\u6E38\u620F\u4EE3\u7801\u91C7\u7528 GPL 3.0 \u8BB8\u53EF\u8BC1");
+        if (line === "- SuperTuxKart Blog") return tr("- Original project blog", "- \u539F\u9879\u76EE\u535A\u5BA2");
+        return sourceText(line.replace(/\$STKVERSION\$/g, edition));
+      });
+      text(`${id}:credits`, pageLines.join("\n"), { ...r, height: r.height - 34 * scale }, 18 * scale, [0.25, 0.06, 0, 1]);
+      pagination(id, r, Math.ceil(credits.length / lines));
+    }
+    function drawStory(r) {
+      const { storyChapter: chapter, storyProgress: progress } = session2;
+      const local = (x, y, width, height) => ({ x: r.x + x, y: r.y + y, width, height });
+      const title = chapter ? tr(...chapter.title) : tr("Story Mode", "\u6545\u4E8B\u6A21\u5F0F");
+      const header = Math.max(44, Math.min(72, r.height * 0.18));
+      const caption = Math.max(13, 17 * scale), gold2 = [1, 0.84, 0.48, 1];
+      spawn("story-panel", "node", "root", { ...position(r), background: mobileSurface, borderRadius: 14 });
+      button2("story-back", local(4, 4, 52, 44), "", action("back"), { image: "gui/icons/back.png", normal: "", background: mobileCard });
+      text("story-title", title, local(60, 0, r.width - 120, header), Math.max(21, 34 * scale), mobileText);
+      if (chapter) {
+        const actionWidth = Math.min(256, r.width * 0.47), footer2 = r.height - 52;
+        const photo = menuData.tracks.find((track) => track.id === chapter.course.id)?.image;
+        const photoWidth = photo && r.width >= 540 ? r.width * 0.42 : 0;
+        if (photo && photoWidth) picture("story-track-photo", photo, local(16, header + 6, photoWidth - 16, footer2 - header - 14));
+        const x = photoWidth + 16, infoWidth = r.width - x - 16, body = footer2 - header;
+        text("story-course", sourceText(chapter.course.name), local(x, header, infoWidth, body * 0.19), Math.max(17, 23 * scale), mobileText, "left");
+        text("story-briefing", tr(...chapter.briefing), local(x, header + body * 0.2, infoWidth, body * 0.39), caption, mobileText, "left");
+        text("story-goal", storyGoal(chapter), local(x, header + body * 0.6, infoWidth, body * 0.2), Math.max(17, 22 * scale), gold2, "left");
+        const settings = chapter.reverse ? tr("1 lap \xB7 Reverse course", "1 \u5708 \xB7 \u53CD\u5411\u8D5B\u9053") : tr("1 lap \xB7 Forward course", "1 \u5708 \xB7 \u6B63\u5411\u8D5B\u9053");
+        text("story-rules", settings, local(x, header + body * 0.8, infoWidth, body * 0.16), caption, mobileText, "left");
+        host.resourceStatus(local(14, footer2, r.width - actionWidth - 28, 44));
+        button2(
+          "story-start",
+          local(r.width - actionWidth - 12, footer2, actionWidth, 44),
+          tr("Start Challenge", "\u5F00\u59CB\u6311\u6218"),
+          action("story-start"),
+          { normal: "", background: [0.43, 0.24, 0.04, 1], textColor: mobileText }
+        );
+        host.focus("story-start");
+        return;
+      }
+      const trophies = Object.keys(progress).length;
+      text(
+        "story-progress",
+        tr(`${trophies} / ${storyChapters.length} trophies`, `${trophies} / ${storyChapters.length} \u5EA7\u5956\u676F`),
+        local(56, header - 1, r.width - 112, 30),
+        caption,
+        gold2
+      );
+      const columns = r.width < 500 ? 2 : 3, rows2 = Math.ceil(storyChapters.length / columns);
+      const gap = 10, top = header + 34, footer = session2.storySaveFailed ? 51 : 10;
+      const cardWidth = (r.width - gap * (columns + 1)) / columns, cardHeight = (r.height - top - footer - gap * (rows2 - 1)) / rows2;
+      const next = storyChapters.find((entry) => progress[entry.id] === void 0) ?? storyChapters[0];
+      storyChapters.forEach((entry, index) => {
+        const id = `story-chapter:${entry.id}`, best = progress[entry.id];
+        const left = gap + index % columns * (cardWidth + gap), y = top + Math.floor(index / columns) * (cardHeight + gap);
+        const unlocked = storyUnlocked(entry, progress), rect = local(left, y, cardWidth, cardHeight);
+        const name = `${index + 1}. ${tr(...entry.title)}`;
+        const state = best !== void 0 ? tr(`Completed \xB7 ${formatTime(best)}`, `\u5DF2\u901A\u5173 \xB7 ${formatTime(best)}`) : unlocked ? tr("Ready", "\u53EF\u6311\u6218") : tr("Complete previous chapter", "\u987B\u5B8C\u6210\u4E0A\u4E00\u7AE0");
+        if (unlocked) button2(id, rect, "", action(`challenge:${entry.id}`), { normal: "", background: best !== void 0 ? mobileSelection : mobileCard });
+        else spawn(`${id}:locked`, "node", "root", { ...position(rect), background: [0.11, 0.13, 0.16, 1], borderRadius: 6 });
+        text(`${id}:name`, name, local(left + 2, y + cardHeight * 0.06, cardWidth - 4, cardHeight * 0.49), caption, unlocked ? mobileText : [0.68, 0.72, 0.77, 1]);
+        text(
+          `${id}:state`,
+          state,
+          local(left + 2, y + cardHeight * 0.52, cardWidth - 4, cardHeight * 0.4),
+          Math.max(11, 14 * scale),
+          best !== void 0 ? gold2 : [0.68, 0.76, 0.83, 1]
+        );
+      });
+      if (session2.storySaveFailed) {
+        text("story-save-warning", tr("Could not save story progress.", "\u672A\u80FD\u4FDD\u5B58\u6545\u4E8B\u8FDB\u5EA6\u3002"), local(12, r.height - 46, r.width * 0.58, 42), caption, gold2, "left");
+        button2("story-save", local(r.width * 0.62, r.height - 46, r.width * 0.36, 42), tr("Retry Save", "\u91CD\u8BD5\u4FDD\u5B58"), action("story-save"), { normal: "", background: mobileCard, textColor: mobileText });
+      }
+      host.focus(`story-chapter:${next.id}`);
+    }
+    function drawMobilePage(r) {
+      if (!["karts", "race_setup", "tracks_and_gp", "track_info", "gp_info", "touch_controls"].includes(page)) return false;
+      const rect = (x, y, width, height) => ({ x: r.x + x, y: r.y + y, width, height });
+      const gp = menuData.grandPrix.find((entry) => entry.id === m.grandPrix);
+      const random = !mobile2 && m.grandPrix === randomGrandPrixId;
+      const gpTitle = random ? tr("Random Grand Prix", "\u968F\u673A\u5927\u5956\u8D5B") : sourceText(gp?.name ?? "Grand Prix");
+      const title = page === "gp_info" ? gpTitle : page === "touch_controls" ? tr("Touch Controls", "\u89E6\u63A7\u64CD\u4F5C") : page === "karts" ? tr("Choose a Kart", "\u9009\u62E9\u8D5B\u8F66") : page === "race_setup" ? sourceText("Race Setup") : page === "tracks_and_gp" ? tr("Choose a Track", "\u9009\u62E9\u8D5B\u9053") : sourceText(m.selectedTrack.name);
+      spawn("mobile-page-surface", "node", "root", { ...position(rect(0, 0, r.width, page === "karts" ? 48 : r.height)), background: mobileSurface, borderRadius: 10 });
+      text("mobile-page-title", title, rect(56, 0, r.width - 112, 42), 24, mobileText);
+      button2(menuWidgetId(page, "back"), rect(0, 0, 48, 44), "", action("back"), { image: "gui/icons/back.png", normal: "", background: mobileCard });
+      const card = (item, bounds2) => button2(menuWidgetId(page, item.id), bounds2, item.text, action(item.id), {
+        image: item.image,
+        normal: "",
+        background: item.selected ? mobileSelection : mobileCard,
+        textColor: mobileText
+      });
+      if (page === "touch_controls") {
+        button2(menuWidgetId(page, "steering-assist"), rect(18, 60, Math.min(360, r.width - 36), 44), session2.settings.steeringAssist ? tr("Steering assist: On", "\u8F85\u52A9\u8F6C\u5411\uFF1A\u5F00\u542F") : tr("Steering assist: Off", "\u8F85\u52A9\u8F6C\u5411\uFF1A\u5173\u95ED"), action("steering-assist"), { selected: session2.settings.steeringAssist });
+        const rules = [tr("Automatic acceleration. Hold an arrow to steer, or slide between arrows.", "\u81EA\u52A8\u52A0\u901F\uFF1B\u6309\u4F4F\u5DE6\u53F3\u952E\u8F6C\u5411\uFF0C\u53EF\u5728\u4E24\u952E\u95F4\u6ED1\u52A8\u3002"), tr("Hold Drift while turning; press it on a straight to brake without reversing.", "\u8F6C\u5F2F\u65F6\u6309\u4F4F\u6F02\u79FB\uFF1B\u76F4\u7EBF\u65F6\u6309\u4E0B\u5239\u8F66\uFF0C\u505C\u8F66\u540E\u4E0D\u4F1A\u5012\u8F66\u3002"), tr("Release a charged drift for a boost. Hold Nitro to accelerate further.", "\u677E\u5F00\u5DF2\u84C4\u529B\u7684\u6F02\u79FB\u53EF\u52A0\u901F\uFF1B\u6309\u4F4F\u6C2E\u6C14\u6301\u7EED\u52A0\u901F\u3002"), tr("Tap Fire or Rescue once; hold Rear. Manual steering overrides assist.", "\u70B9\u51FB\u9053\u5177\u6216\u6551\u63F4\u89E6\u53D1\u4E00\u6B21\uFF0C\u6309\u4F4F\u56DE\u770B\uFF1B\u624B\u52A8\u8F6C\u5411\u4F18\u5148\u4E8E\u8F85\u52A9\u3002"), tr("Pause stops the race. Release your fingers before resuming.", "\u6682\u505C\u4F1A\u505C\u6B62\u6BD4\u8D5B\uFF0C\u6062\u590D\u524D\u8BF7\u5148\u677E\u5F00\u624B\u6307\u3002")];
+        rules.forEach((rule, index) => {
+          text(`touch-control-rule-${index}`, rule, rect(18, 112 + index * (r.height - 120) / rules.length, r.width - 36, (r.height - 120) / rules.length), 17, mobileText, "left");
+        });
+      } else if (page === "karts") {
+        const height = Math.min(112, r.height * 0.33), width = Math.min(150, r.width / 5);
+        items("karts", page).forEach((item, index) => {
+          card(item, rect((r.width - width * 4) / 2 + index * width, r.height - height, width - 8, height));
+        });
+        button2(menuWidgetId(page, "continue"), rect(r.width - 110, 0, 110, 44), tr("Continue", "\u7EE7\u7EED"), action("continue"));
+        host.focus(menuWidgetId(page, "continue"));
+      } else if (page === "race_setup") {
+        const names = ["Novice", "Intermediate", "Expert", "SuperTux"], ids = ["novice", "intermediate", "expert", "best"], icons = ["easy", "medium", "hard", "best"];
+        const difficultyHeight = Math.min(92, r.height * 0.27);
+        names.forEach((name, index) => {
+          card({ id: ids[index], text: sourceText(name), image: `gui/icons/difficulty_${icons[index]}.png`, selected: session2.settings.difficulty === index }, rect(r.width / 4 * index + 4, 46, r.width / 4 - 8, difficultyHeight));
+        });
+        const y = 52 + difficultyHeight, height = (r.height - y) / 2;
+        items("gamemode", page).forEach((item, index) => {
+          const mode = modeChoices[index][0];
+          const name = mode === "follow" ? tr("Follow the Leader", "\u8DDF\u968F\u9886\u8DD1\u8005") : mode === "ghost" ? tr("Ghost Replay", "\u5E7D\u7075\u56DE\u653E") : item.text;
+          const label2 = mode === "normal" || mode === "time-trial" ? name : name + tr(" \xB7 Preview", " \xB7 \u9884\u89C8");
+          card({ ...item, text: label2 }, rect(r.width / 4 * (index % 4) + 4, y + Math.floor(index / 4) * height, r.width / 4 - 8, height - 4));
+        });
+        host.focus(menuWidgetId(page, `mode-${session2.settings.mode}`));
+      } else if (page === "tracks_and_gp") {
+        const labels2 = [tr("Race Tracks", "\u6BD4\u8D5B\u8D5B\u9053"), tr("3D Scenes", "3D \u573A\u666F"), tr("Grand Prix", "\u5927\u5956\u8D5B")];
+        const sectionWidth = Math.min(190, (r.width - 24) / 3), sectionLeft = (r.width - sectionWidth * 3) / 2;
+        trackSections.forEach((section, index) => {
+          button2(menuWidgetId(page, `track-section:${section}`), rect(sectionLeft + index * sectionWidth + 4, 49, sectionWidth - 8, 44), labels2[index], action(`track-section:${section}`), {
+            normal: "",
+            background: m.trackSection === section ? mobileSelection : mobileCard,
+            textColor: mobileText
+          });
+        });
+        const isGp = m.trackSection === "grand-prix";
+        const list = isGp ? items("gps", page) : items("tracks", page).filter((item) => !!courseFor(item.id.slice(6)) === (m.trackSection === "races"));
+        const columns = isGp ? 4 : Math.max(3, Math.min(5, Math.floor(r.width / 154)));
+        const rows2 = isGp || r.height < 248 ? 1 : 2, capacity = columns * rows2;
+        const key = `mobile-tracks:${m.trackSection}`;
+        const total = Math.max(1, Math.ceil(list.length / capacity)), number = Math.min(m.listPages[key] ?? 0, total - 1);
+        m.listPages[key] = number;
+        const showRandom = m.trackSection === "races";
+        const y = 101, height = Math.max(49, (r.height - y - (showRandom || total > 1 ? 49 : 4)) / rows2);
+        const visible = list.slice(number * capacity, (number + 1) * capacity);
+        visible.forEach((item, index) => {
+          card(item, rect(index % columns * r.width / columns + 4, y + Math.floor(index / columns) * height, r.width / columns - 8, height - 5));
+        });
+        if (showRandom) button2(menuWidgetId(page, "random_track"), rect(4, r.height - 44, 156, 44), tr("Random Track", "\u968F\u673A\u8D5B\u9053"), action("random_track"), { normal: "", background: mobileCard, textColor: mobileText });
+        if (total > 1) pagination(key, r, total);
+        host.focus(menuWidgetId(page, visible.find((item) => item.selected)?.id ?? visible[0]?.id ?? `track-section:${m.trackSection}`));
+      } else if (page === "gp_info") {
+        const tracks = (random ? m.randomTracks.map(({ id }) => id) : gp?.tracks ?? []).map((id) => menuData.tracks.find((track) => track.id === id)).filter((track) => !!track);
+        const playable = m.players === 1 && (random ? m.randomTracks : grandPrixCourses(m.grandPrix)).length >= 2;
+        const chooseAi = !mobile2 && m.raceMode === "time-trial" && playable;
+        const left = r.width * 0.48, right = left + 16, column = r.width - right, footer = r.height - 52;
+        if (tracks[0]) picture("gp-preview", tracks[0].image, rect(0, 50, left, footer - (random ? 106 : 58)));
+        const listHeight = footer - (chooseAi ? 150 : 106);
+        const count = Math.max(1, Math.floor(listHeight / 21));
+        const visible = random && tracks.length > count ? count - 1 : tracks.length;
+        const names = tracks.slice(0, visible).map((track, index) => `${index + 1}. ${sourceText(track.name)}`);
+        if (visible < tracks.length) names.push(tr(`+ ${tracks.length - visible} more tracks`, `\u53E6\u6709 ${tracks.length - visible} \u6761\u8D5B\u9053`));
+        text("gp-tracks", names.join("\n"), rect(right, 52, column, listHeight), 16, mobileText, "left");
+        if (random) {
+          text("gp-track-count-label", tr("Tracks", "\u8D5B\u9053\u6570"), rect(0, footer - 48, left * 0.48, 44), 16, mobileText, "left");
+          drawSpinner(
+            menuWidgetId(page, "track-spinner"),
+            "track-spinner",
+            { tag: "spinner", attributes: { min_value: "2", max_value: `${courses.length}` }, children: [] },
+            rect(left * 0.48, footer - 48, left * 0.52, 44)
+          );
+        }
+        button2(menuWidgetId(page, random ? "reroll" : "single-race"), rect(0, footer, left, 48), random ? tr("Draw New Tracks", "\u91CD\u65B0\u62BD\u7B7E") : singleRaceLabel, action(random ? "reroll" : "single-race"));
+        if (playable) {
+          if (chooseAi) {
+            text("gp-ai-label", tr("AI karts", "AI \u8D5B\u8F66"), rect(right, footer - 94, column * 0.48, 42), 16, mobileText, "left");
+            drawSpinner(
+              menuWidgetId(page, "ai-spinner"),
+              "ai-spinner",
+              { tag: "spinner", attributes: { min_value: "0", max_value: "3" }, children: [] },
+              rect(right + column * 0.48, footer - 94, column * 0.52, 42)
+            );
+          }
+          const laps = m.grandPrixSprint ? tr("Format \xB7 One Lap", "\u8D5B\u5236 \xB7 \u6BCF\u7AD9\u4E00\u5708") : tr("Format \xB7 Track Defaults", "\u8D5B\u5236 \xB7 \u8D5B\u9053\u9ED8\u8BA4\u5708\u6570");
+          button2(menuWidgetId(page, "sprint"), rect(right, footer - 48, column, 44), laps, action("sprint"));
+          button2(menuWidgetId(page, "start"), rect(right, footer, column, 48), tr("Start Grand Prix", "\u5F00\u59CB\u5927\u5956\u8D5B"), action("start"));
+          host.focus(menuWidgetId(page, "start"));
+        }
+      } else {
+        const left = r.width * 0.43, right = left + 20, column = r.width - right;
+        const compact = playableTrack && r.height < 294, rowPitch = compact ? 46 : 52;
+        picture("mobile-track-preview", m.selectedTrack.image, rect(0, 56, left, Math.max(70, r.height - (compact ? 138 : 110))));
+        if (!playableTrack) {
+          if (viewableScene) {
+            host.resourceStatus(rect(right, r.height - 88, column, 32));
+            button2(menuWidgetId(page, "view-scene"), rect(right, r.height - 52, column, 48), viewSceneLabel, host.viewScene);
+          } else text("mobile-track-preview-note", previewNote, rect(right, 56, column, Math.max(70, r.height - 110)), 16, mobileText);
+          return true;
+        }
+        text("mobile-track-best", session2.best > 0 ? `${tr("Best time", "\u6700\u4F73\u6210\u7EE9")}  ${formatTime(session2.best)}` : tr("No high score yet", "\u6682\u65E0\u6700\u9AD8\u6210\u7EE9"), rect(0, r.height - (compact ? 78 : 48), left, 40), 16, mobileText);
+        const spinner = (id, label2, y) => {
+          text(`mobile-${id}-label`, label2, rect(right, y, column * 0.48, 44), 16, mobileText, "left");
+          drawSpinner(menuWidgetId(page, id), id, { tag: "spinner", attributes: { min_value: "0", max_value: id === "ai-spinner" ? "3" : "20" }, children: [] }, rect(right + column * 0.48, y, column * 0.52, 44));
+        };
+        spinner("target-value-spinner", tr("Number of laps", "\u5708\u6570"), 54);
+        if (m.raceMode !== "time-trial") spinner("ai-spinner", tr("AI karts", "AI \u8D5B\u8F66"), 54 + rowPitch);
+        button2(menuWidgetId(page, "option"), rect(right, 54 + rowPitch * (m.raceMode === "time-trial" ? 1 : 2), column, 44), session2.settings.reverse ? tr("Reverse track \xB7 On", "\u53CD\u5411\u8D5B\u9053 \xB7 \u5F00") : tr("Reverse track \xB7 Off", "\u53CD\u5411\u8D5B\u9053 \xB7 \u5173"), () => {
+          session2.settings.reverse = !session2.settings.reverse;
+          changed();
+        });
+        host.resourceStatus(compact ? rect(0, r.height - 37, left, 32) : rect(right, r.height - 88, column, 32));
+        button2(menuWidgetId(page, "start"), rect(right, r.height - 52, column, 48), tr("Start Race", "\u5F00\u59CB\u6BD4\u8D5B"), action("start"));
+      }
+      return true;
+    }
+    function drawTouchKeyboard(r) {
+      host.modal();
+      const field = m.editing, rows2 = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm@._-"], height = 248;
+      const top = Math.max(r.y, r.y + r.height - height);
+      spawn("touch-keyboard", "node", "root", { position: "absolute", left: r.x, top, width: r.width, height, background: [0.08, 0.1, 0.13, 0.98] });
+      const value = m.text(field), masked = field.includes("password") ? "\u25CF".repeat(value.length) : value;
+      text("touch-keyboard-value", `${masked}|`, { x: r.x + 8, y: top, width: r.width - 16, height: 28 }, 17, [1, 1, 1, 1]);
+      rows2.forEach((row2, index) => {
+        const width = r.width / row2.length;
+        [...row2].forEach((key, column) => {
+          button2(`touch-key:${key}`, { x: r.x + column * width + 2, y: top + 28 + index * 44, width: width - 4, height: 42 }, key, () => {
+            m.setText(field, m.text(field) + key);
+            changed();
+          });
+        });
+      });
+      const tools = [tr("Delete", "\u5220\u9664"), tr("Space", "\u7A7A\u683C"), tr("Done", "\u5B8C\u6210")];
+      tools.forEach((name, index) => {
+        button2(`touch-key-tool:${index}`, { x: r.x + index * r.width / 3 + 2, y: top + 204, width: r.width / 3 - 4, height: 44 }, name, () => {
+          if (index === 0) m.setText(field, m.text(field).slice(0, -1));
+          else if (index === 1) m.setText(field, `${m.text(field)} `);
+          else m.editing = "";
+          changed();
+        });
+      });
+    }
+    function drawMobileSettingsDialog(currentPage, r) {
+      const options = /* @__PURE__ */ new Map();
+      const collect = ({ children }) => {
+        children.forEach((node2, index) => {
+          if (["checkbox", "gauge", "spinner"].includes(node2.tag)) {
+            const label2 = node2.tag === "checkbox" ? children.slice(index + 1).find((child) => child.tag === "label") : children.slice(0, index).findLast((child) => child.tag === "label");
+            options.set(node2.attributes.id, { node: node2, label: label2?.attributes.text ?? "" });
+          }
+          collect(node2);
+        });
+      };
+      collect(menuData.pages[currentPage]);
+      const id = (key) => menuWidgetId(currentPage, key);
+      const rect = (x, y, width2, height) => ({ x: r.x + x, y: r.y + y, width: width2, height });
+      const labels2 = {
+        speedstreaks: tr("Speed streaks", "\u901F\u5EA6\u7EBF"),
+        ssr: tr("Screen space reflection", "\u5C4F\u5E55\u7A7A\u95F4\u53CD\u5C04"),
+        render_driver: tr("Render driver", "\u6E32\u67D3\u9A71\u52A8"),
+        fov: tr("FOV", "\u89C6\u91CE"),
+        camera_angle: tr("Pitch", "\u4FEF\u4EF0\u89D2"),
+        smooth_rotation: tr("Pitch", "\u4FEF\u4EF0\u89D2"),
+        backward_camera_angle: tr("Pitch", "\u4FEF\u4EF0\u89D2")
+      };
+      const setting = (key, bounds2) => {
+        const option = options.get(key);
+        if (!option) throw new Error(`Missing setting ${id(key)}`);
+        const label2 = labels2[key] ?? sourceText(option.label);
+        if (option.node.tag === "checkbox") {
+          const checked = m.checked(key, session2);
+          button2(
+            id(key),
+            bounds2,
+            label2,
+            () => {
+              m.toggle(key, session2);
+              changed();
+            },
+            {
+              image: skin(checked ? "glasscheckbox_checked" : "glasscheckbox"),
+              horizontal: true,
+              normal: "",
+              background: checked ? mobileSelection : mobileCard,
+              textColor: mobileText
+            }
+          );
+          return;
+        }
+        const labelWidth = Math.min(160, bounds2.width * 0.44);
+        text(`${id(key)}:label`, label2, { ...bounds2, width: labelWidth - 5 }, Math.max(13, 16 * scale), ink, "left");
+        drawSpinner(id(key), key, option.node, { ...bounds2, x: bounds2.x + labelWidth, width: bounds2.width - labelWidth });
+      };
+      const gap = 8, footer = r.height - 44;
+      text(id("title"), m.dialog?.title ?? "", rect(0, 0, r.width, 34), 23);
+      const graphics = currentPage === "custom_video_settings";
+      const actions2 = graphics ? [["cancel", tr("Cancel", "\u53D6\u6D88")], ["apply", tr("Apply", "\u5E94\u7528")]] : [["reset", tr("Reset", "\u91CD\u7F6E")], ["cancel", tr("Cancel", "\u53D6\u6D88")], ["apply", tr("Apply", "\u5E94\u7528")]];
+      const actionWidth = Math.min(160, (r.width - gap * (actions2.length - 1)) / actions2.length);
+      const actionX = r.width - actions2.length * actionWidth - gap * (actions2.length - 1);
+      actions2.forEach(([key, label2], index) => {
+        button2(
+          id(key),
+          rect(actionX + index * (actionWidth + gap), footer, actionWidth, 44),
+          label2,
+          action(key),
+          { normal: "", background: key === "apply" ? mobileSelection : mobileCard, textColor: mobileText }
+        );
+      });
+      if (graphics) {
+        const tabKey = id("section"), section = m.listPages[tabKey] ?? 0;
+        const sections = [
+          { key: "quality", label: tr("Quality", "\u753B\u8D28"), ids: ["shadows", "particles_effects", "image_quality", "geometry_detail", "render_driver", "dynamiclight"], columns: 2 },
+          { key: "lighting", label: tr("Lighting", "\u5149\u7167"), ids: ["lightscattering", "glow", "ssr", "ibl", "lightshaft", "bloom", "ssao"], columns: 3 },
+          { key: "effects", label: tr("Effects", "\u7279\u6548"), ids: ["mlaa", "speedstreaks", "motionblur", "dof", "animated_characters", "texture_compression"], columns: 3 }
+        ];
+        const tabWidth = Math.min(174, (r.width - gap * (sections.length - 1)) / sections.length);
+        sections.forEach(({ key, label: label2 }, index) => {
+          button2(id(key), rect(index * (tabWidth + gap), 36, tabWidth, 40), label2, () => {
+            m.listPages[tabKey] = index;
+            changed();
+          }, { normal: "", background: section === index ? mobileSelection : mobileCard, textColor: mobileText });
+        });
+        const { ids, columns } = sections[section];
+        const top2 = 82, rows2 = Math.ceil(ids.length / columns);
+        const pitch2 = Math.min(58, (footer - top2 - 4) / rows2), width2 = (r.width - (columns - 1) * gap) / columns;
+        ids.forEach((key, index) => {
+          setting(key, rect(index % columns * (width2 + gap), top2 + Math.floor(index / columns) * pitch2, width2, pitch2 - 3));
+        });
+        host.focus(id(sections[section].key));
+        return;
+      }
+      const groups2 = [
+        { key: "player", label: tr("Player camera", "\u73A9\u5BB6\u76F8\u673A"), ids: ["fov", "camera_distance", "camera_angle"] },
+        { key: "smoothing", label: tr("Smoothing", "\u76F8\u673A\u5E73\u6ED1"), ids: ["smooth_position", "smooth_rotation"] },
+        { key: "rear", label: tr("Rear camera", "\u540E\u89C6\u76F8\u673A"), ids: ["backward_camera_distance", "backward_camera_angle"] }
+      ];
+      const top = 68, toggleTop = footer - 43, pitch = (toggleTop - top - 4) / 3;
+      const width = (r.width - gap * (groups2.length - 1)) / groups2.length;
+      groups2.forEach(({ key, label: label2, ids }, index) => {
+        const x = index * (width + gap);
+        spawn(id(key), "node", "root", { ...position(rect(x, 36, width, toggleTop - 40)), background: mobileSetting, borderRadius: 8 });
+        text(`${id(key)}:label`, label2, rect(x + 6, 37, width - 12, 25), 16);
+        ids.forEach((entry, row2) => {
+          setting(entry, rect(x + 8, top + row2 * pitch, width - 16, pitch - 2));
+        });
+      });
+      setting("use_soccer_camera", rect(0, toggleTop, Math.min(310, r.width), 36));
+      host.focus(`${id("fov")}:down`);
+    }
+    if (page === "story" || page === "story-challenge") drawStory(safeRect);
+    else if (session2.screen !== "main" && !((mobile2 || page === "gp_info") && drawMobilePage(safeRect))) drawPage(page, safeRect);
+    if (playableTrack) host.focus(menuWidgetId(page, "start"));
+    else if (viewableScene) host.focus(menuWidgetId(page, "view-scene"));
+    if (m.dialog) {
+      spawn("menu-dialog-shade", "node", "root", { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", background: [0, 0, 0, 0.55] });
+      host.modal();
+      if (mobile2 && m.dialog.purpose === "preview") {
+        const width = Math.min(420, safeRect.width - 24), height = 150;
+        const x = safeRect.x + (safeRect.width - width) / 2, y = safeRect.y + (safeRect.height - height) / 2;
+        spawn("menu-dialog-frame", "node", "root", { ...position({ x, y, width, height }), background: mobileSurface, borderRadius: 12 });
+        text("menu-dialog-message", m.dialog.title, { x: x + 16, y: y + 12, width: width - 32, height: 74 }, 18, mobileText);
+        const id = menuWidgetId(m.dialog.page, "ok");
+        button2(id, { x: x + width / 2 - 76, y: y + 92, width: 152, height: 44 }, tr("OK", "\u77E5\u9053\u4E86"), action("ok"));
+        host.focus(id);
+        return true;
+      }
+      const settingsDialog = ["custom_video_settings", "custom_camera_settings"].includes(m.dialog.page);
+      const large = settingsDialog || m.dialog.page === "select_challenge";
+      const marginX = mobile2 ? settingsDialog ? 0.015 : 0.03 : large ? 0.1 : 0.2;
+      const marginY = mobile2 ? settingsDialog ? 0.015 : 0.03 : large ? 0.1 : 0.18;
+      const r = { x: safeRect.x + safeRect.width * marginX, y: safeRect.y + safeRect.height * marginY, width: safeRect.width * (1 - marginX * 2), height: safeRect.height * (1 - marginY * 2) };
+      if (mobile2) spawn("menu-dialog-frame", "node", "root", { ...position(r), background: mobileDialogSurface, borderRadius: 12 });
+      else picture("menu-dialog-frame", skin("dialog"), r, true);
+      if (mobile2 && settingsDialog) drawMobileSettingsDialog(m.dialog.page, { x: r.x + 12, y: r.y + 8, width: r.width - 24, height: r.height - 16 });
+      else drawPage(m.dialog.page, { x: r.x + 18 * scale, y: r.y + 15 * scale, width: r.width - 36 * scale, height: r.height - 30 * scale });
+    }
+    if (m.status) text("menu-status", m.status, { x: layout2.width * 0.22, y: layout2.height * 0.94, width: layout2.width * 0.75, height: layout2.height * 0.05 }, 15 * scale, [0.55, 0.05, 0, 1]);
+    if (mobile2 && m.editing) drawTouchKeyboard(safeRect);
+    return true;
+  }
+
+  // modules/stk-car/game/src/hud-layout.ts
+  function raceHudLayout(layout2, minimap = "bottom-left") {
+    const mobile2 = !!layout2.mobile, unit = Math.max(0.6, Math.min(1.5, layout2.height / 720));
+    const mapSize = Math.round((mobile2 ? 100 : 180) * (mobile2 ? Math.max(0.85, unit) : unit));
+    const mapLeft = !mobile2 && minimap === "right" ? layout2.width - layout2.right - mapSize : !mobile2 && minimap === "center" ? layout2.width / 2 : layout2.left;
+    const mapBottom = mobile2 ? layout2.bottom + layout2.controlSize + 22 : minimap === "right" ? layout2.height / 4 : layout2.bottom;
+    const speedUnit = mobile2 ? 0.65 : unit;
+    const speedBottom = mobile2 ? layout2.bottom + layout2.controlSize + Math.max(44, Math.min(60, layout2.controlSize * 0.68)) + 32 : layout2.bottom;
+    return { mapSize, mapLeft, mapBottom, mapVisible: mobile2 || minimap !== "hidden", speedUnit, speedBottom };
+  }
+
+  // modules/stk-car/game/src/home-layout.ts
+  function row(x, y, width, height, count, gap) {
+    const tile = (width - (count - 1) * gap) / count;
+    return Array.from({ length: count }, (_, index) => ({ x: x + (tile + gap) * index, y, width: tile, height }));
+  }
+  function homeMenuLayout(layout2) {
+    const { left, top } = layout2;
+    const width = layout2.width - left - layout2.right, height = layout2.height - top - layout2.bottom;
+    const gap = clamp(width * 0.012, 6, 16), toolGap = Math.min(10, gap);
+    const header = clamp(height * 0.14, 44, 72);
+    const toolColumns = width < 570 && height >= 290 ? 4 : 8;
+    const toolRows = 8 / toolColumns, toolHeight = clamp(height * 0.14, 46, 62);
+    const footer = top + height - toolRows * toolHeight - (toolRows - 1) * toolGap;
+    const bodyTop = top + header + gap, bodyHeight = footer - gap - bodyTop;
+    const featureSize = width >= 700 && bodyHeight >= 172 ? Math.min(Math.round(width * 0.4), bodyHeight) : 0;
+    const actionWidth = width - (featureSize ? featureSize + gap : 0);
+    const previewHeight = clamp(bodyHeight * 0.31, 44, 88);
+    const brandWidth = clamp(width * 0.3, 120, 300), profileWidth = clamp(width * 0.21, 90, 190);
+    return {
+      logo: { x: left, y: top, width: brandWidth, height: header },
+      status: { x: left + brandWidth + gap, y: top, width: Math.max(1, width - brandWidth - profileWidth - gap * 2), height: header },
+      profile: { x: left + width - profileWidth, y: top, width: profileWidth, height: header },
+      primary: row(left, bodyTop, actionWidth, bodyHeight - previewHeight - gap, 2, gap),
+      secondary: row(left, footer - gap - previewHeight, actionWidth, previewHeight, 3, gap),
+      tools: Array.from({ length: toolRows }, (_, i) => row(left, footer + i * (toolHeight + toolGap), width, toolHeight, toolColumns, toolGap)).flat(),
+      feature: featureSize ? { x: left + width - featureSize, y: bodyTop + (bodyHeight - featureSize) / 2, width: featureSize, height: featureSize } : void 0
+    };
+  }
+
+  // modules/stk-car/game/src/hud.ts
+  var labels = /* @__PURE__ */ new Map();
+  var buttons = [];
+  var panel = [0.09, 0.055, 0.025, 0.86];
+  var cream = [1, 0.93, 0.7, 1];
+  var focus = 0;
+  var previousScreen = "";
+  var pointerPosition = "";
+  var focused = () => {
+  };
+  var dimensions;
+  var menuSession;
+  var menuChanged = () => {
+  };
+  var touchState = "";
+  function touchBackground(id, active = false) {
+    if (id === "boost") return active ? [0.1, 0.7, 1, 0.95] : [0.04, 0.24, 0.38, 0.85];
+    if (id === "drift") return active ? [0.95, 0.5, 0.08, 0.95] : [0.2, 0.13, 0.06, 0.8];
+    return active ? [0.1, 0.65, 0.75, 0.9] : [0.04, 0.08, 0.12, 0.65];
+  }
+  var style = (id, value) => {
+    ui_set_style(id, JSON.stringify(value));
+  };
+  function node(id, parent, spec, kind = "node") {
+    if (!ui_spawn(id, parent, kind)) throw new Error(`Cannot create UI ${id}`);
+    style(id, spec);
+  }
+  function label(id, parent, value, size = 20, spec = {}, color = cream) {
+    if (!ui_spawn(id, parent, "text")) throw new Error(`Cannot create label ${id}`);
+    style(id, spec);
+    ui_set_text(id, value, size, color[0], color[1], color[2], color[3]);
+    ui_set_font(id, isChinese() ? "fonts/wqy-microhei.ttf" : size >= 29 ? "fonts/SigmarOne.otf" : "fonts/Cantarell-Regular.otf");
+    labels.set(id, value);
+  }
+  function image(id, parent, path, spec) {
+    if (!ui_spawn(id, parent, "image") || !ui_set_image(id, path)) throw new Error(`Cannot create image ${id}`);
+    style(id, spec);
+  }
+  function setLabel(id, value, size = 20) {
+    if (labels.get(id) === value) return;
+    ui_set_text(id, value, size, cream[0], cream[1], cream[2], 1);
+    labels.set(id, value);
+  }
+  function button(id, parent, value, action, spec = {}, icon) {
+    node(id, parent, { background: panel, borderRadius: 12, padding: 12, gap: 8, flexDirection: icon && typeof spec.height === "number" && spec.height < 100 ? "row" : "column", alignItems: "center", justifyContent: "center", ...spec }, "button");
+    if (icon) image(`${id}-icon`, id, icon, { width: typeof spec.height === "number" && spec.height < 100 ? 30 : 78, height: typeof spec.height === "number" && spec.height < 100 ? 30 : 78 });
+    label(`${id}-label`, id, value, 20);
+    buttons.push({ id, action, base: panel });
+  }
+  function setRowBounds(first, row2, width) {
+    const count = buttons.length - first;
+    const gap = (row2.width - width * count) / Math.max(1, count - 1);
+    for (let i = 0; i < count; i++) buttons[first + i].bounds = { ...row2, x: row2.x + (width + gap) * i, width };
+  }
+  var homeInk = [0.96, 0.97, 0.99, 1];
+  var homeMuted = [0.72, 0.78, 0.84, 1];
+  var homeSurface = [0.09, 0.13, 0.18, 1];
+  var homeFocus = [0.18, 0.26, 0.35, 1];
+  var gold = [1, 0.72, 0.32, 1];
+  function absolute(rect) {
+    return { position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height };
+  }
+  function homeButton(id, rect, action, spec = {}, base = homeSurface, focusColor = homeFocus) {
+    node(id, "main-surface", { ...absolute(rect), alignItems: "center", justifyContent: "center", borderRadius: 10, background: base, ...spec }, "button");
+    buttons.push({ id, action, base, focusColor, bounds: rect });
+  }
+  function mountMainMenu(session2, act, layout2, retryResources) {
+    const parent = "main-surface", bounds2 = homeMenuLayout(layout2);
+    node(parent, "root", { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", background: [0.035, 0.055, 0.08, 1] });
+    const open = (page) => act(() => session2.openMenu(page));
+    const chooseKarts = (players) => act(() => {
+      session2.menu.players = players;
+      session2.menu.raceMode = "normal";
+      session2.settings.mode = "normal";
+      session2.openMenu("karts", "kart");
+      if (players > 1) session2.menu.popup("splitscreen_player_dialog", tr("Splitscreen Multiplayer", "\u5206\u5C4F\u591A\u4EBA\u6E38\u620F"), "splitscreen");
+    });
+    node("logo", parent, { ...absolute(bounds2.logo), flexDirection: "column", justifyContent: "center", alignItems: "start" });
+    label("logo:text", "logo", appTitle, Math.min(bounds2.logo.width * 0.18, bounds2.logo.height * 0.75), {}, gold);
+    ui_set_font("logo:text", "fonts/SigmarOne.otf");
+    const failure = resources.status(courseModelPaths(session2.course)).error;
+    const retryWidth = failure && failure !== "runtime_update_required" ? clamp(bounds2.status.width * 0.3, 44, 116) : 0;
+    const statusWidth = retryWidth ? bounds2.status.width - retryWidth - 6 : bounds2.status.width;
+    node("resource-status-row", parent, { ...absolute({ ...bounds2.status, width: statusWidth }), padding: 5, justifyContent: "center", alignItems: "center", display: "none" });
+    label("resource-status", "resource-status-row", "", layout2.mobile ? 12 : 15, { maxWidth: "100%" }, homeMuted);
+    if (retryWidth) {
+      const rect = { ...bounds2.status, x: bounds2.status.x + statusWidth + 6, width: retryWidth };
+      homeButton("retry-home-resources", rect, retryResources, { padding: 4 }, [0.43, 0.25, 0.09, 1], [0.56, 0.35, 0.15, 1]);
+      label("retry-home-resources-label", "retry-home-resources", tr("Retry", "\u91CD\u8BD5"), layout2.mobile ? 13 : 17, {}, homeInk);
+    }
+    const primary = (id, value, subtitle, r, action, icon) => {
+      const amber = id === "singleplayer", ink2 = amber ? [0.12, 0.09, 0.05, 1] : homeInk;
+      const size = clamp(r.height * 0.43, 28, 70), padding = clamp(r.width * 0.06, 8, 22);
+      homeButton(
+        id,
+        r,
+        action,
+        { flexDirection: "row", padding, gap: padding * 0.6, justifyContent: "start", borderRadius: 14 },
+        amber ? [0.94, 0.63, 0.24, 1] : [0.11, 0.18, 0.25, 1],
+        amber ? gold : homeFocus
+      );
+      if (icon) image(`${id}-icon`, id, icon, { width: size, height: size, flexShrink: 0 });
+      else {
+        node(`${id}-icon`, id, { width: size, height: size, flexShrink: 0 });
+        mountStoryIcon(`${id}-book`, `${id}-icon`, { x: 0, y: 0, width: size, height: size });
+      }
+      node(`${id}-copy`, id, { width: r.width - size - padding * 2.6, flexDirection: "column", gap: 3 });
+      label(`${id}-label`, `${id}-copy`, value, clamp(r.height * 0.22, 16, 27), { maxWidth: "100%" }, ink2);
+      label(`${id}-detail`, `${id}-copy`, subtitle, clamp(r.height * 0.11, 11, 16), { maxWidth: "100%" }, amber ? [0.26, 0.17, 0.08, 1] : homeMuted);
+    };
+    primary("singleplayer", tr("Singleplayer", "\u5355\u4EBA\u6E38\u620F"), tr("Race or time trial", "\u6B63\u5E38\u6BD4\u8D5B \xB7 \u7ADE\u901F\u6A21\u5F0F"), bounds2.primary[0], chooseKarts(1), "ui/source/gui/icons/karts.png");
+    const trophies = Object.keys(session2.storyProgress).length;
+    primary("story", tr("Story Mode", "\u6545\u4E8B\u6A21\u5F0F"), tr(`${trophies} / ${storyChapters.length} trophies`, `${trophies} / ${storyChapters.length} \u5EA7\u5956\u676F`), bounds2.primary[1], open("story"));
+    const secondary = [
+      ["multiplayer", tr("Split Screen", "\u5206\u5C4F\u591A\u4EBA"), "menu_multi", chooseKarts(2)],
+      ["online", tr("Online", "\u8054\u673A"), "menu_online", open("online")],
+      ["addons", tr("Add-ons", "\u9644\u52A0\u7EC4\u4EF6"), "menu_addons", open("addons_screen")]
+    ];
+    secondary.forEach(([id, value, icon, action], index) => {
+      const r = bounds2.secondary[index], size = clamp(r.height * 0.44, 19, 36);
+      homeButton(id, r, action, { flexDirection: "row", gap: 7, padding: 6 }, [0.075, 0.105, 0.145, 1]);
+      image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
+      node(`${id}-copy`, id, { maxWidth: r.width - size - 19, flexDirection: "column" });
+      label(`${id}-label`, `${id}-copy`, value, clamp(r.height * 0.21, 12, 18), {}, homeInk);
+      label(`${id}-availability`, `${id}-copy`, tr("Preview", "\u9884\u89C8"), 11, {}, homeMuted);
+    });
+    if (bounds2.feature) {
+      const r = bounds2.feature, caption = Math.min(40, r.height * 0.17);
+      image("home-track-image", parent, "branding/lighthouse.jpg", { ...absolute(r), borderRadius: 14, imageMode: "stretch" });
+      node("home-track-caption", parent, {
+        ...absolute({ x: r.x, y: r.y + r.height - caption, width: r.width, height: caption }),
+        justifyContent: "center",
+        padding: 9,
+        borderRadius: 8,
+        background: [0.035, 0.055, 0.08, 0.87]
+      });
+      label("home-track-name", "home-track-caption", sourceText("Around the Lighthouse"), 14, {}, homeInk);
+    }
+    homeButton("profile", bounds2.profile, open("user_screen"), { flexDirection: "row", gap: 7, padding: 5 });
+    const profileName = session2.menu.profile.name, kart = trackData.karts.find((entry) => entry.id === session2.settings.kartId);
+    const avatar = Math.min(32, bounds2.profile.height * 0.6);
+    image("profile-icon", "profile", kart.icon, { width: avatar, height: avatar, flexShrink: 0 });
+    label(
+      "profile-name",
+      "profile",
+      profileName === "Player" ? tr("Player", "\u73A9\u5BB6") : profileName,
+      clamp(bounds2.profile.height * 0.31, 13, 19),
+      { maxWidth: bounds2.profile.width - avatar - 17 },
+      homeInk
+    );
+    const tools = [
+      ["options", tr("Options", "\u9009\u9879"), "main_options", act(() => session2.open("options"))],
+      ["help", tr("Help", "\u5E2E\u52A9"), "main_help", act(() => session2.open("help"))],
+      ["tutorial", tr("Tutorial", "\u6559\u7A0B"), "tutorial", act(() => session2.open("help"))],
+      ["highscores", tr("Scores", "\u6700\u9AD8\u6210\u7EE9"), "crown", act(() => session2.openScores())],
+      ["achievements", tr("Awards", "\u6210\u5C31"), "gp_copy", open("profile_achievements")],
+      ["gpeditor", tr("GP Editor", "\u7F16\u8F91\u8D5B\u7A0B"), "gpeditor", open("grand_prix_editor")],
+      ["about", tr("About", "\u5173\u4E8E"), "main_about", open("credits")],
+      ["quit", tr("Quit", "\u9000\u51FA"), "main_quit", act(() => session2.menu.popup("confirm_dialog", tr(`Quit ${appTitle}?`, `\u9000\u51FA ${appTitle}\uFF1F`), "quit"))]
+    ];
+    tools.forEach(([id, name, icon, action], index) => {
+      const r = bounds2.tools[index], size = clamp(r.height * 0.39, 18, 26);
+      homeButton(id, r, action, { flexDirection: "column", gap: 2, padding: 2 }, [0.065, 0.095, 0.13, 1]);
+      image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
+      label(`${id}-label`, id, name, r.width < 65 ? 11 : 13, { maxWidth: "100%" }, homeInk);
+    });
+  }
+  function heading(title, subtitle) {
+    label("title", "root", title, dimensions.mobile ? 26 : 38, { position: "absolute", top: dimensions.top, left: "16%" });
+    label("subtitle", "root", subtitle, dimensions.mobile ? 16 : 18, { position: "absolute", top: dimensions.top + (dimensions.mobile ? 34 : 58), left: "16%" });
+  }
+  function centeredPanel(id, spec = {}) {
+    node(id, "root", { position: "absolute", left: "14%", top: "23%", width: "72%", height: "62%", padding: 22, gap: 16, background: panel, borderRadius: 18, flexDirection: "column", ...spec });
+  }
+  function mountPauseMenu(session2, layout2, changed, start) {
+    const { mobile: mobile2 } = layout2, gp = session2.grandPrix, story = session2.storyChapter;
+    const actions2 = [];
+    const add = (id, title, icon, run) => actions2.push({ id, title, icon, run });
+    const refresh = (run) => () => {
+      run();
+      changed();
+    };
+    heading(tr("Paused", "\u5DF2\u6682\u505C"), tr("Race clock is stopped", "\u6BD4\u8D5B\u8BA1\u65F6\u5DF2\u6682\u505C"));
+    add("resume", mobile2 ? tr("Resume Race", "\u7EE7\u7EED\u6BD4\u8D5B") : tr("Resume", "\u7EE7\u7EED\u6BD4\u8D5B"), "ui/back.png", refresh(() => {
+      session2.screen = "race";
+    }));
+    if (mobile2 || !gp) add("restart-race", mobile2 ? tr("Restart Race", "\u91CD\u65B0\u6BD4\u8D5B") : tr("Restart", "\u91CD\u65B0\u6BD4\u8D5B"), "ui/restart.png", start);
+    if (!gp && !story) add("new-race", tr("New Race", "\u65B0\u7684\u6BD4\u8D5B"), "ui/menu_race.png", refresh(() => session2.chooseNewRace(mobile2)));
+    if (session2.canEndRaceEarly) add("end-race", gp ? tr("End Round", "\u7ED3\u675F\u672C\u7AD9") : tr("End Race", "\u7ED3\u675F\u6BD4\u8D5B"), "ui/green_check.png", refresh(() => session2.endRaceEarly()));
+    if (!mobile2) {
+      add("pause-options", tr("Options", "\u9009\u9879"), "ui/main_options.png", refresh(() => session2.open("options")));
+      add("pause-help", tr("Help", "\u5E2E\u52A9"), "ui/main_help.png", refresh(() => session2.open("help")));
+    }
+    const exit = story ? tr("Chapters", "\u8FD4\u56DE\u7AE0\u8282") : gp ? tr("Leave Grand Prix", "\u9000\u51FA\u5927\u5956\u8D5B") : mobile2 ? tr("Exit to Menu", "\u8FD4\u56DE\u4E3B\u83DC\u5355") : tr("Main Menu", "\u4E3B\u83DC\u5355");
+    add("leave-race", exit, "ui/main_quit.png", refresh(() => {
+      if (story) session2.returnToStory();
+      else if (gp) session2.leaveGrandPrix();
+      else session2.screen = "main";
+    }));
+    if (mobile2) {
+      centeredPanel("pause-panel", { flexDirection: "row", alignItems: "center", height: "50%", top: "30%", justifyContent: "space-between" });
+      for (const action of actions2) button(action.id, "pause-panel", action.title, action.run, { width: `${96 / actions2.length}%` }, action.icon);
+      return;
+    }
+    const x = layout2.width * 0.1, y = layout2.height * 0.3, width = layout2.width * 0.8, height = layout2.height * 0.54;
+    node("pause-panel", "root", { ...absolute({ x, y, width, height }), background: panel, borderRadius: 18 });
+    const columns = Math.ceil(actions2.length / 2), padding = 12, gap = 8;
+    const tileWidth = (width - padding * 2 - gap * (columns - 1)) / columns, tileHeight = (height - padding * 2 - gap) / 2;
+    actions2.forEach((action, index) => {
+      const bounds2 = {
+        x: padding + index % columns * (tileWidth + gap),
+        y: padding + Math.floor(index / columns) * (tileHeight + gap),
+        width: tileWidth,
+        height: tileHeight
+      };
+      button(action.id, "pause-panel", action.title, action.run, { ...absolute(bounds2), padding: 8 }, tileWidth >= 130 ? action.icon : void 0);
+      buttons[buttons.length - 1].bounds = { ...bounds2, x: x + bounds2.x, y: y + bounds2.y };
+    });
+  }
+  function mountRaceResults(session2, layout2, changed, start) {
+    const { race } = session2, { mobile: mobile2 } = layout2;
+    const inset = mobile2 ? 0 : Math.min(84, layout2.width * 0.06);
+    const left = layout2.left + inset, top = layout2.top + inset * 0.5;
+    const width = layout2.width - layout2.left - layout2.right - inset * 2, height = layout2.height - layout2.top - layout2.bottom - inset;
+    const gap = 10, standingsWidth = Math.floor((width - gap) * 0.55), lapsWidth = width - gap - standingsWidth;
+    const bodyHeight = height - 108;
+    node("results-panel", "root", { position: "absolute", left, top, width, height });
+    const surface = [0.05, 0.09, 0.14, 0.94];
+    node("result-header", "results-panel", { width, height: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 10, background: surface, borderRadius: 10 });
+    label("title", "result-header", tr("Race Results", "\u6BD4\u8D5B\u7ED3\u679C"), 23);
+    label("result-track", "result-header", sourceText(session2.course.name), 17);
+    node("result-body", "results-panel", { position: "absolute", top: 52, width, height: bodyHeight, flexDirection: "row", gap });
+    const card = { height: bodyHeight, padding: 10, borderRadius: 10, background: surface, flexDirection: "column" };
+    node("result-standings", "result-body", { ...card, width: standingsWidth });
+    label("result-standings-title", "result-standings", tr("Standings", "\u6BD4\u8D5B\u6392\u540D"), 19, { margin: 2 });
+    const rowHeight = Math.min(32, Math.floor((bodyHeight - 48) / 4));
+    for (const [index, racer] of race.ranking.entries()) {
+      const kart = trackData.karts.find((kart2) => kart2.id === racer.kartId);
+      const id = `result-row-${index}`, player = racer === race.player;
+      node(id, "result-standings", {
+        width: "100%",
+        height: rowHeight,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        padding: 2,
+        borderRadius: 5,
+        background: player ? [0.46, 0.28, 0.06, 0.9] : [0, 0, 0, 0]
+      });
+      label(`result-${index}`, id, `${index + 1}.  ${kart?.name ?? racer.kartId}${player ? tr(" (You)", "\uFF08\u4F60\uFF09") : ""}`, 16);
+      const time = racer.finishedAt !== null ? formatTime(racer.finishedAt) : mobile2 ? tr("Racing", "\u6BD4\u8D5B\u4E2D") : player && race.endedEarly ? tr("DNF", "\u672A\u5B8C\u8D5B") : `\u2248 ${formatTime(race.resultTime(racer, index))}`;
+      label(`result-time-${index}`, id, time, 16);
+    }
+    if (!mobile2 && !race.endedEarly && session2.best > 0) {
+      label("result-best", "result-standings", tr(`Personal best \xB7 ${formatTime(session2.best)}`, `\u4E2A\u4EBA\u6700\u4F73 \xB7 ${formatTime(session2.best)}`), 16, { margin: 5 });
+    }
+    if (session2.scoreSaveFailed) label("result-score-error", "result-standings", tr("Could not save the score", "\u6210\u7EE9\u4FDD\u5B58\u5931\u8D25"), 16, { margin: 5 });
+    else if (session2.scoreRank) label("result-score-rank", "result-standings", tr(`Leaderboard \xB7 #${session2.scoreRank}`, `\u6392\u884C\u699C \xB7 \u7B2C ${session2.scoreRank} \u540D`), 16, { margin: 5 });
+    node("result-laps", "result-body", { ...card, width: lapsWidth });
+    const fastest = Math.min(...race.lapTimes), pageSize = Math.max(1, Math.floor((bodyHeight - 90) / 23));
+    const lapTitle = mobile2 || !Number.isFinite(fastest) ? tr("Lap Times", "\u5206\u5708\u7528\u65F6") : tr(`Fastest lap \xB7 ${formatTime(fastest)}`, `\u6700\u5FEB\u5708 \xB7 ${formatTime(fastest)}`);
+    label("result-laps-title", "result-laps", lapTitle, 19, { margin: 2 });
+    if (!mobile2 && !race.lapTimes.length) label("result-laps-empty", "result-laps", tr("No completed laps", "\u6CA1\u6709\u5B8C\u6210\u7684\u5708"), 16);
+    const pages = Math.max(1, Math.ceil(race.lapTimes.length / pageSize));
+    const page = Math.min(session2.resultLapPage, pages - 1);
+    session2.resultLapPage = page;
+    race.lapTimes.slice(page * pageSize, (page + 1) * pageSize).forEach((time, row2) => {
+      const index = page * pageSize + row2, id = `result-lap-${index}`;
+      node(id, "result-laps", { width: "100%", height: 23, flexDirection: "row", alignItems: "center", justifyContent: "space-between" });
+      label(`${id}-name`, id, tr(`Lap ${index + 1}`, `\u7B2C ${index + 1} \u5708`), 16);
+      label(`${id}-time`, id, formatTime(time), 16, {}, time === fastest ? [1, 0.76, 0.26, 1] : cream);
+    });
+    if (pages > 1) {
+      node("result-lap-pages", "result-laps", { position: "absolute", right: 10, bottom: 6, flexDirection: "row", alignItems: "center", gap: 8 });
+      const turnPage = (direction) => () => {
+        session2.resultLapPage = (page + direction + pages) % pages;
+        changed();
+      };
+      button("result-laps-prev", "result-lap-pages", "\u2039", turnPage(-1), { width: 44, height: 44, padding: 0 });
+      label("result-page", "result-lap-pages", `${page + 1}/${pages}`, 15);
+      button("result-laps-next", "result-lap-pages", "\u203A", turnPage(1), { width: 44, height: 44, padding: 0 });
+    }
+    node("result-actions", "results-panel", { position: "absolute", bottom: 0, width, height: 48, flexDirection: "row", gap });
+    const firstAction = buttons.length, buttonWidth = Math.floor((width - gap * 3) / 4);
+    const actionStyle = { width: buttonWidth, height: 48, padding: 4 };
+    button("race-again", "result-actions", tr("Race Again", "\u518D\u6765\u4E00\u5C40"), start, actionStyle);
+    button("change-track", "result-actions", tr("Change Track", "\u66F4\u6362\u8D5B\u9053"), () => {
+      session2.chooseRaceTrack(mobile2);
+      changed();
+    }, actionStyle);
+    button("choose-new-race", "result-actions", tr("New Race", "\u65B0\u7684\u6BD4\u8D5B"), () => {
+      session2.chooseNewRace(mobile2);
+      changed();
+    }, actionStyle);
+    button("result-menu", "result-actions", tr("Main Menu", "\u4E3B\u83DC\u5355"), () => {
+      session2.screen = "main";
+      changed();
+    }, actionStyle);
+    if (!mobile2) setRowBounds(firstAction, { x: left, y: top + height - 48, width, height: 48 }, buttonWidth);
+  }
+  function mountGrandPrix(session2, layout2, changed, start) {
+    const gp = session2.grandPrix;
+    const width = layout2.width - layout2.left - layout2.right, height = layout2.height - layout2.top - layout2.bottom;
+    const ready = session2.screen === "gp-ready";
+    const completed = gp.finished;
+    const surface = [0.05, 0.09, 0.14, 0.96];
+    node("gp-panel", "root", { position: "absolute", left: layout2.left, top: layout2.top, width, height, background: surface, borderRadius: 12 });
+    label("gp-title", "gp-panel", sourceText(gp.name), 23, { position: "absolute", top: 10, left: 12 });
+    const progress = `${gp.roundIndex + 1} / ${gp.rounds.length}`;
+    const early = !ready && session2.race.endedEarly ? tr(" \xB7 Round ended early", " \xB7 \u63D0\u524D\u7ED3\u675F\u672C\u7AD9") : "";
+    label("gp-round", "gp-panel", `${tr("Round", "\u7AD9\u6B21")} ${progress} \xB7 ${sourceText(gp.course.name)}${early}`, 16, { position: "absolute", top: 42, left: 12 });
+    const tableWidth = width - 24;
+    const tableHeight = Math.max(100, height - 136);
+    node("gp-table", "gp-panel", { position: "absolute", left: 12, top: 70, width: tableWidth, height: tableHeight, flexDirection: "column" });
+    const rowHeight = Math.min(36, Math.floor(tableHeight / 5));
+    const standings = gp.standings;
+    const row2 = (id, kart, round, total, time, player = false) => {
+      node(id, "gp-table", { width: tableWidth, height: rowHeight, flexDirection: "row", alignItems: "center", padding: 2, borderRadius: 5, background: player ? [0.46, 0.28, 0.06, 0.9] : surface });
+      label(`${id}-kart`, id, kart, 16, { width: gp.desktopRules ? "40%" : "50%" });
+      label(`${id}-round`, id, round, 16, { width: gp.desktopRules ? "20%" : "25%" });
+      label(`${id}-points`, id, total, 16, { width: gp.desktopRules ? "20%" : "25%" });
+      if (gp.desktopRules) label(`${id}-time`, id, time, 16, { width: "20%" });
+    };
+    if (standings.length) {
+      row2("gp-columns", completed ? tr("Final Standings", "\u6700\u7EC8\u6392\u540D") : tr("Standings", "\u603B\u6392\u540D"), tr("Last Round", "\u4E0A\u4E00\u7AD9"), tr("Total Points", "\u603B\u79EF\u5206"), tr("Overall Time", "\u7D2F\u8BA1\u7528\u65F6"));
+      let rank = 1;
+      standings.forEach((standing, index) => {
+        const prior = standings[index - 1];
+        if (prior && (prior.points !== standing.points || (gp.desktopRules ? prior.totalTime !== standing.totalTime : prior.wins !== standing.wins))) rank = index + 1;
+        const kart = trackData.karts.find((entry) => entry.id === standing.kartId);
+        const player = standing.id === session2.race.player.id;
+        row2(`gp-standing-${index}`, `${rank}. ${kart.name}${player ? tr(" (You)", "\uFF08\u4F60\uFF09") : ""}`, `+${standing.lastPoints}`, `${standing.points}`, formatTime(standing.totalTime), player);
+      });
+    }
+    if (ready) label("resource-status", "gp-panel", session2.resourceText, 14, { position: "absolute", left: 12, bottom: 58 });
+    if (!ready && session2.scoreSaveFailed) label("gp-score-error", "gp-panel", tr("Could not save the score", "\u6210\u7EE9\u4FDD\u5B58\u5931\u8D25"), 16, { position: "absolute", left: 12, bottom: 58 });
+    else if (completed && session2.scoreRank) label("gp-score-rank", "gp-panel", tr(`Leaderboard \xB7 #${session2.scoreRank}`, `\u6392\u884C\u699C \xB7 \u7B2C ${session2.scoreRank} \u540D`), 16, { position: "absolute", left: 12, bottom: 58 });
+    const leave = () => {
+      session2.leaveGrandPrix();
+      changed();
+    };
+    const footer = { position: "absolute", bottom: 8, width: Math.floor((width - 34) / 2), height: 44, padding: 4 };
+    button("gp-exit", "gp-panel", completed ? tr("Back to Grand Prix", "\u8FD4\u56DE\u5927\u5956\u8D5B") : tr("Leave Grand Prix", "\u9000\u51FA\u5927\u5956\u8D5B"), leave, { ...footer, left: 12 });
+    if (completed) return "gp-exit";
+    button("gp-continue", "gp-panel", ready ? tr("Start Round", "\u5F00\u59CB\u672C\u7AD9") : tr("Next Round", "\u4E0B\u4E00\u7AD9"), () => {
+      if (!ready) gp.nextRound();
+      session2.screen = "gp-ready";
+      start();
+    }, { ...footer, right: 12 });
+    return "gp-continue";
+  }
+  function mountStoryResult(session2, layout2, changed, start) {
+    const chapter = session2.storyChapter, result = session2.storyResult, next = session2.nextStoryChapter;
+    const width = layout2.width - layout2.left - layout2.right, height = layout2.height - layout2.top - layout2.bottom;
+    const complete = result?.passed && !next;
+    const title = complete ? tr("Season complete", "\u8D5B\u5B63\u5B8C\u6210") : result?.passed ? tr("Challenge complete", "\u6311\u6218\u6210\u529F") : tr("Challenge not completed", "\u6311\u6218\u672A\u5B8C\u6210");
+    node("story-result", "root", {
+      position: "absolute",
+      left: layout2.left,
+      top: layout2.top,
+      width,
+      height,
+      padding: 12,
+      background: [0.06, 0.09, 0.14, 0.96],
+      borderRadius: 14,
+      flexDirection: "column",
+      alignItems: "center",
+      justifyContent: "space-between"
+    });
+    label("story-result-title", "story-result", title, layout2.mobile ? 25 : 36);
+    label("story-result-chapter", "story-result", tr(...chapter.title), 21);
+    label("story-result-goal", "story-result", storyGoal(chapter), 18);
+    if (result) {
+      const time = formatTime(result.seconds);
+      const outcome = chapter.goal.mode === "time-trial" ? time : tr(`Place ${result.position} \xB7 ${time}`, `\u7B2C ${result.position} \u540D \xB7 ${time}`);
+      label("story-result-outcome", "story-result", outcome, 23);
+    }
+    if (session2.storySaveFailed) label(
+      "story-result-save-warning",
+      "story-result",
+      tr("Story progress could not be saved.", "\u672A\u80FD\u4FDD\u5B58\u6545\u4E8B\u8FDB\u5EA6\u3002"),
+      14
+    );
+    node("story-result-actions", "story-result", { width: "100%", height: 50, flexDirection: "row", gap: 8 });
+    const count = 2 + Number(!!next) + Number(session2.storySaveFailed);
+    const spec = { width: (width - 24 - (count - 1) * 8) / count, height: 48, padding: 4 };
+    button("story-result-retry", "story-result-actions", tr("Retry Challenge", "\u91CD\u8BD5\u6311\u6218"), start, spec);
+    button("story-result-back", "story-result-actions", tr("Chapters", "\u8FD4\u56DE\u7AE0\u8282"), () => {
+      session2.returnToStory();
+      changed();
+    }, spec);
+    if (next) button("story-result-next", "story-result-actions", tr("Next Chapter", "\u4E0B\u4E00\u7AE0"), () => {
+      session2.selectStoryChapter(next.id);
+      changed();
+    }, spec);
+    if (session2.storySaveFailed) button("story-result-save", "story-result-actions", tr("Retry Save", "\u91CD\u8BD5\u4FDD\u5B58"), () => {
+      session2.saveStoryProgress();
+      changed();
+    }, spec);
+    if (!layout2.mobile) setRowBounds(0, { x: layout2.left + 12, y: layout2.top + height - 62, width: width - 24, height: 48 }, spec.width);
+    return session2.storySaveFailed ? "story-result-save" : next ? "story-result-next" : result?.passed ? "story-result-back" : "story-result-retry";
+  }
+  function highlight() {
+    for (let i = 0; i < buttons.length; i++) {
+      const button2 = buttons[i];
+      if (button2.field) {
+        const active = i === focus || button2.field.editing;
+        style(button2.id, { background: active ? textFieldColors.focus : textFieldColors.border });
+        style(button2.field.inner, { background: active ? textFieldColors.editing : textFieldColors.background });
+      } else if (button2.face) {
+        const active = i === focus || button2.face.selected;
+        if (button2.face.slices) for (const slice of button2.face.slices) ui_set_image(slice.id, active ? slice.focused : slice.normal);
+        else ui_set_image(button2.face.id, active ? button2.face.focused || button2.face.normal : button2.face.normal);
+        if (button2.caption) {
+          const c = button2.caption, channel = active && !dimensions.mobile ? 1 : 0;
+          ui_set_text(c.id, c.text, c.size, channel, channel, channel, 1);
+        }
+      } else style(button2.id, { background: i === focus ? button2.focusColor ?? [0.52, 0.3, 0.045, 0.95] : button2.base });
+    }
+  }
+  function moveFocus(next) {
+    if (next === focus) return;
+    focus = next;
+    highlight();
+    menuSound("plopp");
+    focused(buttons[focus].id);
+  }
+  function advanceFocus(direction) {
+    moveFocus((focus + direction + buttons.length) % buttons.length);
+  }
+  function navigate(horizontal, direction) {
+    const current = buttons[focus], origin = current.bounds;
+    if (horizontal && current.adjust) {
+      current.adjust(direction);
+      return;
+    }
+    if (!origin) {
+      advanceFocus(direction);
+      return;
+    }
+    const axis = horizontal ? "x" : "y", size = horizontal ? "width" : "height";
+    const cross = horizontal ? "y" : "x", crossSize = horizontal ? "height" : "width";
+    let nearest = focus, wrap = focus, distance = Infinity, wrapDistance = Infinity;
+    for (const [index, button2] of buttons.entries()) {
+      const target = button2.bounds;
+      if (index === focus || !target || current.adjust && current.adjust === button2.adjust) continue;
+      const gap = direction > 0 ? target[axis] - origin[axis] - origin[size] : origin[axis] - target[axis] - target[size];
+      const overlap = Math.min(origin[cross] + origin[crossSize], target[cross] + target[crossSize]) - Math.max(origin[cross], target[cross]);
+      if (horizontal && overlap <= 0) continue;
+      const offset = Math.abs(origin[cross] + origin[crossSize] / 2 - target[cross] - target[crossSize] / 2);
+      const score = gap * (horizontal ? 1 : 10) + offset;
+      if (gap >= -0.01 && score < distance) {
+        nearest = index;
+        distance = score;
+      }
+      if (score < wrapDistance) {
+        wrap = index;
+        wrapDistance = score;
+      }
+    }
+    moveFocus(nearest === focus ? wrap : nearest);
+  }
+  function pollButtons() {
+    if (!buttons.length) return;
+    const pointer = input_primary_pointer(), position2 = `${pointer.x}:${pointer.y}`;
+    if (position2 !== pointerPosition && !dimensions.mobile && typeof ui_button_hovered === "function") {
+      pointerPosition = position2;
+      const hovered = buttons.findIndex((button2) => ui_button_hovered(button2.id));
+      if (hovered >= 0) moveFocus(hovered);
+    }
+    for (let i = 0; i < buttons.length; i++) if (ui_button_just_pressed(buttons[i].id)) {
+      focus = i;
+      menuSound("appear");
+      buttons[i].action();
+      return;
+    }
+    if (pollMenuText(menuSession, menuChanged)) return;
+    if (!dimensions.mobile) {
+      if (pollMenuBinding(menuSession, menuChanged)) return;
+      const action = pressedMenuAction(menuSession.settings.keyboard);
+      switch (action) {
+        case "menuUp":
+          navigate(false, -1);
+          break;
+        case "menuDown":
+          navigate(false, 1);
+          break;
+        case "menuLeft":
+          navigate(true, -1);
+          break;
+        case "menuRight":
+          navigate(true, 1);
+          break;
+        case "menuSelect":
+          menuSound("appear");
+          buttons[focus]?.action();
+          break;
+        case "menuCancel":
+          if (menuSession.screen === "main" && !menuSession.menu.dialog) buttons.find((button2) => button2.id === "quit")?.action();
+          else {
+            menuSession.back();
+            menuChanged();
+          }
+          break;
+        default:
+          if (input_key_just_pressed("Tab")) advanceFocus(input_key_pressed("ShiftLeft") || input_key_pressed("ShiftRight") ? -1 : 1);
+      }
+      return;
+    }
+    const previous = input_key_just_pressed("ArrowLeft") || input_key_just_pressed("ArrowUp");
+    const next = input_key_just_pressed("ArrowRight") || input_key_just_pressed("ArrowDown") || input_key_just_pressed("Tab");
+    if (previous || next) advanceFocus(previous ? -1 : 1);
+    if (input_key_just_pressed("Enter")) {
+      menuSound("appear");
+      buttons[focus]?.action();
+    }
+  }
+  function readLayout(mobile2 = false) {
+    const size = window_metrics(), safe = window_safe_area(), pointer = input_primary_pointer();
+    const factor = size.height / Math.max(1, pointer.viewportHeight);
+    return makeLayout(size.width, size.height, { left: safe.leftInset * factor, right: safe.rightInset * factor, top: safe.topInset * factor, bottom: safe.bottomInset * factor }, mobile2);
+  }
+  function mountHud(session2, layout2, changed, start, viewScene2, mobile2 = false, focusChanged = () => {
+  }, retryResources = () => {
+  }) {
+    const screenKey = `${session2.screen}:${session2.menu.page}:${session2.menu.dialog?.page ?? ""}`;
+    const focusedId = previousScreen === screenKey ? buttons[focus]?.id : void 0;
+    ui_clear();
+    labels.clear();
+    buttons.length = 0;
+    focus = 0;
+    dimensions = layout2;
+    touchState = "";
+    focused = focusChanged;
+    menuSession = session2;
+    menuChanged = changed;
+    const screen = session2.screen;
+    let preferredFocus = "";
+    const host = {
+      register: (button2) => buttons.push(button2),
+      modal: () => {
+        buttons.length = 0;
+        focus = 0;
+        preferredFocus = "";
+      },
+      focus: (id) => {
+        preferredFocus = id;
+      },
+      viewScene: viewScene2,
+      resourceStatus: ({ x, y, width, height }) => {
+        node("track-resource-status", "root", { position: "absolute", left: x, top: y, width, height, alignItems: "center", justifyContent: "center" });
+        label("resource-status", "track-resource-status", session2.resourceText, mobile2 ? 12 : 15, { maxWidth: "100%", background: [0, 0, 0, 0.6], borderRadius: 5, padding: 3 });
+      }
+    };
+    const finish = () => {
+      const wanted = focusedId ?? preferredFocus, index = buttons.findIndex((button2) => button2.id === wanted);
+      if (index >= 0) focus = index;
+      previousScreen = `${session2.screen}:${session2.menu.page}:${session2.menu.dialog?.page ?? ""}`;
+      highlight();
+      performanceLabel();
+    };
+    node("root", "", { width: "100%", height: "100%", position: "absolute" });
+    const act = (action) => () => {
+      action();
+      changed();
+    };
+    const back = act(() => session2.back());
+    if (screen === "downloading") {
+      image("menu-background", "root", "ui/background.jpg", { position: "absolute", width: "100%", height: "100%", imageMode: "stretch" });
+      heading(tr("Preparing game resources", "\u6B63\u5728\u51C6\u5907\u6E38\u620F\u8D44\u6E90"), "");
+      centeredPanel("download-panel");
+      label("resource-status", "download-panel", session2.resourceText, 20);
+      button("download-retry", "download-panel", tr("Retry", "\u91CD\u8BD5"), start, { height: 48 });
+      button("download-back", "download-panel", tr("Back", "\u8FD4\u56DE"), back, { height: 48 });
+      finish();
+      return;
+    }
+    if (screen === "scene-loading") {
+      node("scene-loading-cover", "root", { position: "absolute", width: "100%", height: "100%", background: mobile2 ? [0.05, 0.09, 0.14, 1] : [0.055, 0.055, 0.055, 1] });
+      heading(tr("Loading Track", "\u6B63\u5728\u52A0\u8F7D\u5730\u56FE"), "");
+      button("scene-loading-back", "root", tr("Back", "\u8FD4\u56DE"), back, { position: "absolute", left: layout2.left, bottom: layout2.bottom, width: 110, height: 48 });
+      finish();
+      return;
+    }
+    if (screen === "scene-preview") {
+      button("scene-back", "root", tr("Back", "\u8FD4\u56DE"), back, { position: "absolute", left: layout2.left, top: layout2.top, height: 48 });
+      label("scene-name", "root", sourceText(session2.menu.selectedTrack.name), 20, { position: "absolute", top: layout2.top, right: layout2.right, padding: 8, borderRadius: 8, background: panel });
+      finish();
+      return;
+    }
+    const racing = screen === "race" || screen === "paused" || screen === "finished" || (screen === "options" || screen === "help") && session2.returnScreen === "paused";
+    if (!racing && screen !== "kart" && screen !== "main") {
+      if (screen === "track-info") node("track-detail-cover", "root", { position: "absolute", width: "100%", height: "100%", background: [0.05, 0.09, 0.14, 1] });
+      image("menu-background", "root", "ui/background.jpg", { position: "absolute", width: "100%", height: "100%", imageMode: "stretch" });
+    } else if (racing && (!mobile2 || screen === "race")) mountRaceHud(session2, layout2, mobile2, changed);
+    if (screen === "race") {
+      performanceLabel();
+      updateHud(session2);
+      return;
+    }
+    if (racing) node("shade", "root", { position: "absolute", width: "100%", height: "100%", background: [0, 0.01, 0.02, 0.65] });
+    if (screen !== "main" && mountSourceMenu(session2, layout2, host, changed, start)) {
+      finish();
+      return;
+    }
+    if (screen === "main") {
+      mountMainMenu(session2, act, layout2, retryResources);
+      preferredFocus = "singleplayer";
+      if (session2.menu.dialog) mountSourceMenu(session2, layout2, host, changed, start);
+    } else if (screen === "paused") {
+      mountPauseMenu(session2, layout2, changed, start);
+    } else if (session2.storyChapter && screen === "finished") {
+      preferredFocus = mountStoryResult(session2, layout2, changed, start);
+    } else if (session2.grandPrix && (screen === "finished" || screen === "gp-ready")) {
+      preferredFocus = mountGrandPrix(session2, layout2, changed, start);
+    } else if (screen === "finished") {
+      mountRaceResults(session2, layout2, changed, start);
+      preferredFocus = "race-again";
+    } else if (screen === "notice") {
+      heading(session2.noticeTitle, "");
+      centeredPanel("notice-panel");
+      label("notice-text", "notice-panel", session2.noticeText, 22);
+      button("notice-done", "notice-panel", tr("Back", "\u8FD4\u56DE"), back, { height: 48 });
+    }
+    if (!["main", "paused", "finished", "gp-ready"].includes(screen)) button("back", "root", tr("Back", "\u8FD4\u56DE"), back, { position: "absolute", left: 18, top: 18, width: 110, height: 60 });
+    finish();
+  }
+  function performanceLabel() {
+    const placement = menuSession.screen === "kart" ? { left: "55%", top: "14%" } : { left: "40%", bottom: 6 };
+    label("performance", "root", "", 14, { position: "absolute", ...placement, display: "none", background: [0, 0, 0, 0.65] });
+  }
+  function updateResourceStatus(value, homeStatus = "") {
+    if (menuSession.screen === "main") {
+      const state = homeStatus || "ready";
+      if (labels.get("resource-status-row") !== state) {
+        style("resource-status-row", { display: homeStatus ? "flex" : "none", background: homeStatus === "error" ? [0.3, 0.13, 0.1, 1] : homeSurface, borderRadius: 8 });
+        labels.set("resource-status-row", state);
+      }
+    }
+    setLabel("resource-status", value, menuSession.screen === "downloading" ? 20 : dimensions.mobile ? 12 : 15);
+  }
+  function updatePerformance(metrics, visible) {
+    style("performance", { display: visible && metrics ? "flex" : "none" });
+    if (metrics) setLabel("performance", `FPS ${metrics.fps.toFixed(1)}  |  ${tr("Script", "\u811A\u672C")} ${metrics.scriptMeanMs.toFixed(1)} ms  |  P95 ${metrics.frameP95Ms.toFixed(0)} ms  [F3]`, 14);
+  }
+  function mountRaceHud(session2, layout2, mobile2, changed) {
+    const { mapSize, mapLeft, mapBottom, mapVisible, speedUnit: unit, speedBottom } = raceHudLayout(layout2, session2.settings.minimap);
+    label("time", "root", "", 25, { position: "absolute", top: layout2.top, left: "45%" });
+    if (session2.grandPrix) label("gp-race-round", "root", `${tr("Round", "\u7AD9\u6B21")} ${session2.grandPrix.roundIndex + 1} / ${session2.grandPrix.rounds.length}`, 14, { position: "absolute", top: layout2.top + 31, left: "45%" });
+    if (session2.storyChapter) label(
+      "story-race-goal",
+      "root",
+      storyGoal(session2.storyChapter),
+      14,
+      { position: "absolute", top: layout2.top + 29, left: "45%", background: [0.03, 0.04, 0.07, 0.8], padding: 3, borderRadius: 4 }
+    );
+    image("lap-flag", "root", "ui/lap_flag.png", { position: "absolute", top: layout2.top, right: layout2.right + 115, width: 42, height: 42 });
+    label("lap", "root", "", 30, { position: "absolute", top: layout2.top + 3, right: layout2.right });
+    label("status", "root", "", 48, { position: "absolute", top: "30%", left: "43%" });
+    if (session2.race.options.desktopStart) label(
+      "start-penalty",
+      "root",
+      "",
+      24,
+      { position: "absolute", top: "41%", left: "43%" }
+    );
+    image("item-icon", "root", "ui/power.png", { position: "absolute", top: layout2.top, left: "34%", width: 48, height: 48 });
+    label("item-hint", "root", "", 16, { position: "absolute", top: layout2.top + 50, left: "32%" });
+    if (session2.race.powerups) label("powerup-effect", "root", "", 15, { position: "absolute", top: layout2.top + 75, left: "32%" });
+    node("positions", "root", { position: "absolute", top: layout2.top + (mobile2 ? 0 : 12), left: layout2.left, flexDirection: mobile2 ? "row" : "column", gap: mobile2 ? 4 : 8 });
+    for (let i = 0; i < session2.race.racers.length; i++) {
+      node(`position-${i}`, "positions", { flexDirection: "row", alignItems: "center", gap: 8, padding: 5, borderRadius: 10, background: [0, 0.01, 0.02, 0.5] });
+      label(`position-number-${i}`, `position-${i}`, `${i + 1}`, mobile2 ? 16 : 23);
+      image(`position-icon-${i}`, `position-${i}`, trackData.karts[0].icon, { width: mobile2 ? 26 : 36, height: mobile2 ? 26 : 36 });
+      if (!mobile2) label(`position-name-${i}`, `position-${i}`, "", 17);
+    }
+    if (mapVisible) {
+      image("map", "root", resources.path(session2.course.minimap.image), { position: "absolute", left: mapLeft, bottom: mapBottom, width: mapSize, height: mapSize });
+      for (const racer of session2.race.racers) image(`map-${racer.id}`, "root", trackData.karts.find((kart) => kart.id === racer.kartId).icon, { position: "absolute", width: racer === session2.race.player ? 22 : 16, height: racer === session2.race.player ? 22 : 16 });
+    }
+    image("speed-meter", "root", "ui/speedback.png", { position: "absolute", right: layout2.right + 28, bottom: speedBottom, width: 145 * unit, height: 145 * unit });
+    label("speed", "root", "", 29, { position: "absolute", right: layout2.right + 57 * unit, bottom: speedBottom + 52 * unit });
+    label("speed-unit", "root", "km/h", 14, { position: "absolute", right: layout2.right + 60 * unit, bottom: speedBottom + 30 * unit });
+    image("nitro-bottle", "root", "ui/nitro.png", { position: "absolute", right: layout2.right + 5, bottom: speedBottom + 13, width: 29 * unit, height: 40 * unit });
+    node("nitro-bar", "root", { position: "absolute", right: layout2.right + 5, bottom: speedBottom + 62 * unit, width: 16 * unit, height: 90 * unit, background: [0, 0.03, 0.06, 0.8], borderRadius: 6 });
+    node("nitro-fill", "nitro-bar", { position: "absolute", bottom: 0, width: "100%", height: "0%", background: [0.2, 0.75, 1, 1], borderRadius: 6 });
+    if (mobile2 && session2.screen === "race") {
+      const rects = touchControlRects(layout2);
+      for (const [id, name] of [["left", "\u2190"], ["right", "\u2192"], ["boost", tr("Nitro", "\u6C2E\u6C14")], ["drift", tr("Drift / Brake", "\u6F02\u79FB/\u5239\u8F66")], ["item", tr("Fire", "\u9053\u5177")], ["rescue", tr("Rescue", "\u6551\u63F4")], ["look-back", tr("Rear", "\u56DE\u770B")]]) {
+        const r = rects[id];
+        const steering = id === "left" || id === "right", secondary = id === "rescue" || id === "look-back";
+        node(id, "root", { position: "absolute", left: r.x, top: r.y, width: r.width, height: r.height, borderRadius: steering ? 14 : r.width / 2, background: touchBackground(id), alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 2 });
+        if (id === "boost") image("touch-nitro-icon", id, "ui/nitro.png", { width: r.width * 0.26, height: r.height * 0.35 });
+        label(`${id}-label`, id, name, steering ? 34 : secondary ? 11 : id === "drift" ? 12 : 15, { maxWidth: "95%" });
+      }
+      node("drift-charge", "drift", { position: "absolute", left: "15%", bottom: 8, width: "70%", height: 4, background: [0.1, 0.08, 0.04, 0.8], borderRadius: 2 });
+      node("drift-charge-fill", "drift-charge", { width: "0%", height: "100%", background: [1, 0.68, 0.15, 1], borderRadius: 2 });
+      button("pause", "root", "\u2161", () => {
+        session2.screen = "paused";
+        changed();
+      }, { position: "absolute", left: layout2.left, top: layout2.top + 44, width: 44, height: 44 });
+      const hintLeft = rects.right.x + rects.right.width + 12;
+      label("touch-hint", "root", session2.settings.steeringAssist ? tr("Auto accelerate \xB7 Steering assist", "\u81EA\u52A8\u52A0\u901F \xB7 \u8F85\u52A9\u8F6C\u5411") : tr("Auto accelerate \xB7 Tap to steer", "\u81EA\u52A8\u52A0\u901F \xB7 \u70B9\u6309\u8F6C\u5411"), 13, { position: "absolute", left: hintLeft, bottom: layout2.bottom, maxWidth: Math.max(0, rects.drift.x - hintLeft - 12) });
+    }
+  }
+  function updateTouchControls(touch2, layout2) {
+    const state = `${touch2.braking}:${touch2.drifting}:${[...touch2.active].sort().join(",")}`;
+    if (state === touchState) return;
+    touchState = state;
+    for (const id of Object.keys(touchControlRects(layout2))) style(id, { background: touchBackground(id, touch2.active.has(id)) });
+    setLabel("drift-label", touch2.braking ? tr("Brake", "\u5239\u8F66") : touch2.drifting ? tr("Drift", "\u6F02\u79FB") : tr("Drift / Brake", "\u6F02\u79FB/\u5239\u8F66"), touch2.braking || touch2.drifting ? 15 : 12);
+  }
+  function updateHud(session2) {
+    const race = session2.race, player = race.player;
+    const signal = race.startSignal;
+    const signalText = signal === "ready" ? tr("Ready!", "\u9884\u5907\uFF01") : signal === "set" ? tr("Set!", "\u51C6\u5907\uFF01") : signal === "go" ? tr("GO!", "\u5F00\u59CB\uFF01") : "";
+    setLabel("lap", `${Math.min(race.laps, Math.floor(Math.max(0, player.progress) / race.circuit.length) + 1)} / ${race.laps}`, 30);
+    setLabel("time", formatTime(race.elapsed), 25);
+    setLabel("speed", `${Math.round(Math.abs(player.speed) * 3.6)}`, 29);
+    setLabel("status", race.showLastLap ? tr("Final lap!", "\u6700\u540E\u4E00\u5708\uFF01") : race.phase === "countdown" || signal === "go" && race.options.desktopStart ? signalText : !race.options.desktopStart && player.falseStart && race.elapsed < 1 ? tr("False start!", "\u62A2\u8DD1\uFF01") : player.offRoad > 0.3 ? tr("Off Road", "\u9A76\u79BB\u8D5B\u9053") : player.driftCharge >= 1 ? tr("Turbo Ready", "\u52A0\u901F\u5C31\u7EEA") : signalText, 48);
+    if (race.options.desktopStart) {
+      const penalty = player.falseStart && (race.phase === "countdown" || race.startPenaltyActive);
+      setLabel("start-penalty", penalty ? tr("False start \xB7 1 s penalty", "\u62A2\u8DD1 \xB7 \u7F5A\u65F6 1 \u79D2") : "", 24);
+    }
+    const item = player.powerup?.kind ?? (player.zipperCount > 0 ? "zipper" : player.item ? "banana" : void 0);
+    const count = player.powerup?.count ?? player.zipperCount;
+    const itemLabels = {
+      zipper: tr("Zipper", "\u52A0\u901F"),
+      banana: tr("Banana", "\u9999\u8549"),
+      bowling: tr("Bowling ball", "\u4FDD\u9F84\u7403"),
+      bubblegum: tr("Bubblegum", "\u6CE1\u6CE1\u7CD6"),
+      parachute: tr("Parachute", "\u964D\u843D\u4F1E")
+    };
+    const itemIcons = {
+      zipper: "ui/zipper_collect.png",
+      banana: "ui/banana.png",
+      bowling: "ui/source/gui/icons/bowling-icon.png",
+      bubblegum: "ui/source/gui/icons/bubblegum-icon.png",
+      parachute: "ui/source/gui/icons/parachute-icon.png"
+    };
+    const fire = keyboardKeyLabel(session2.settings.keyboard.fire);
+    const itemName = item === "banana" ? tr("Drop banana", "\u653E\u7F6E\u9999\u8549") : item ? itemLabels[item] : "";
+    const hint = dimensions.mobile ? player.zipperCount > 0 ? `${tr("Fire: zipper", "\u9053\u5177\uFF1A\u52A0\u901F")} \xD7${player.zipperCount}` : player.item ? tr("Fire: banana", "\u9053\u5177\uFF1A\u9999\u8549") : "" : item ? `${fire}: ${itemName}${count ? ` \xD7${count}` : ""}` : "";
+    setLabel("item-hint", hint, 16);
+    style("item-icon", { display: item ? "flex" : "none" });
+    const itemPath = item ? itemIcons[item] : "ui/power.png";
+    if (labels.get("item-icon") !== itemPath) {
+      ui_set_image("item-icon", itemPath);
+      labels.set("item-icon", itemPath);
+    }
+    if (race.powerups) setLabel("powerup-effect", [
+      player.shieldTime > 0 ? tr(`Shield \xB7 ${Math.ceil(player.shieldTime)} s`, `\u62A4\u76FE \xB7 ${Math.ceil(player.shieldTime)} \u79D2`) : "",
+      player.gumTime > 0 || player.parachuteTime > 0 ? tr("Slowed", "\u51CF\u901F\u4E2D") : ""
+    ].filter(Boolean).join(" \xB7 "), 15);
+    style("nitro-fill", { height: `${player.nitro / nitroCapacity * 100}%` });
+    if (dimensions.mobile && session2.screen === "race") {
+      style("drift-charge-fill", { width: `${Math.min(1, player.driftCharge / 3) * 100}%`, background: player.driftCharge >= 1 ? [1, 0.85, 0.2, 1] : [1, 0.5, 0.15, 1] });
+    }
+    const ranking = race.ranking;
+    for (let i = 0; i < ranking.length; i++) {
+      const kart = trackData.karts.find((kart2) => kart2.id === ranking[i].kartId);
+      if (!dimensions.mobile) setLabel(`position-name-${i}`, `${kart.name}${ranking[i] === player ? tr(" \xB7 You", " \xB7 \u4F60") : ""}`, 17);
+      const key = `position-icon-${i}`;
+      if (labels.get(key) !== kart.icon) {
+        ui_set_image(key, kart.icon);
+        labels.set(key, kart.icon);
+      }
+    }
+    const { mapSize: size, mapLeft, mapBottom, mapVisible } = raceHudLayout(dimensions, session2.settings.minimap);
+    if (!mapVisible) return;
+    for (const racer of race.racers) {
+      const iconSize = racer === player ? 22 : 16;
+      const left = mapLeft + (racer.x - session2.course.minimap.minX) / session2.course.minimap.size * size - iconSize / 2;
+      const bottom = mapBottom + (1 - (racer.z - session2.course.minimap.minZ) / session2.course.minimap.size) * size - iconSize / 2;
+      style(`map-${racer.id}`, { left, bottom });
+    }
+  }
+
+  // modules/stk-car/game/src/performance.ts
+  var FrameProfiler = class {
+    previous = 0;
+    windowStart = null;
+    frameStart = 0;
+    scriptTime = 0;
+    frames = 0;
+    intervals = [];
+    begin(now) {
+      if (this.windowStart === null || now < this.previous) {
+        this.windowStart = now;
+        this.previous = now;
+        this.frames = 0;
+        this.scriptTime = 0;
+        this.intervals = [];
+      }
+      if (now > this.previous) this.intervals.push(now - this.previous);
+      this.previous = now;
+      this.frameStart = now;
+    }
+    end(now) {
+      this.scriptTime += Math.max(0, now - this.frameStart);
+      this.frames++;
+      const elapsed = now - (this.windowStart ?? now);
+      if (elapsed < 2e3) return null;
+      const sorted = this.intervals.sort((a, b) => a - b);
+      const metrics = {
+        fps: this.frames * 1e3 / elapsed,
+        frameMedianMs: sorted[Math.floor(sorted.length / 2)] ?? elapsed,
+        frameP95Ms: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? elapsed,
+        scriptMeanMs: this.scriptTime / this.frames
+      };
+      this.windowStart = now;
+      this.frames = 0;
+      this.scriptTime = 0;
+      this.intervals = [];
+      return metrics;
     }
   };
 
@@ -4776,6 +4978,7 @@
   var preparedRace;
   var detailWarmup;
   var warmup;
+  var loadingPromptDelay = 0.15;
   var canWaitForScene = typeof scene_models_state === "function" && typeof scene_render_ready_frame === "function";
   var supportsSunShadows = true;
   function setEnvironment(lighting, shadows) {
@@ -4825,6 +5028,7 @@
   }
   function refreshUi() {
     if (session.screen !== "downloading") pendingLoad = void 0;
+    if (warmup?.keepTrackDetails && session.screen === "scene-loading" && warmup.elapsed < loadingPromptDelay) return;
     if (warmup && session.screen !== "scene-loading" || scenePreview && session.screen !== "scene-preview" && session.screen !== "scene-loading") {
       warmup = void 0;
       scenePreview = void 0;
@@ -5032,9 +5236,14 @@
   }
   function presentScene(target, models, origin) {
     if (canWaitForScene) {
-      warmup = { target, models, elapsed: 0, firstReadyFrame: 0 };
+      const keepTrackDetails = !mobile && target === "race" && origin === "track-info" && mountedScreen === "track-info";
+      warmup = { target, models, elapsed: 0, firstReadyFrame: 0, keepTrackDetails };
       session.returnScreen = session.storyChapter ? "menu" : session.grandPrix ? "gp-ready" : origin === "paused" || origin === "finished" ? "track-info" : origin;
       session.screen = "scene-loading";
+      if (keepTrackDetails) {
+        detailWarmup = void 0;
+        scene_set_3d_enabled(true);
+      }
     } else session.screen = target;
     refreshUi();
   }
@@ -5165,11 +5374,11 @@
     const stored = storage_read("pc-race-settings-v1");
     session.settings = parseSettings(stored.state === "ok" ? stored.value : "{}");
     session.screen = "main";
-    const story = storage_read(storyStorageKey);
-    session.storyProgress = parseStoryProgress(story.state === "ok" ? story.value : "{}");
+    delete session.menu.values.resolution;
+    if (!mobile && session.settings.windowSize) applyWindowSize(session.settings.windowSize);
+    session.loadProfiles();
     session.storyChapter = void 0;
     session.storyResult = void 0;
-    session.storySaveFailed = false;
     keyboard = new DesktopKeyboard();
     session.grandPrix = void 0;
     session.menu.track = session.settings.trackId;
@@ -5213,7 +5422,7 @@
       return;
     }
     const previousScreen2 = session.screen;
-    pollButtons();
+    if (previousScreen2 !== "scene-loading" || mountedScreen === "scene-loading") pollButtons();
     const resourcesChanged = resources.tick();
     resourceStatus();
     if (session.screen === "downloading" && pendingLoad?.paths.every((path) => resources.ready(path))) {

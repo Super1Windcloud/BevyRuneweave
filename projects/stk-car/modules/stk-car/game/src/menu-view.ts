@@ -7,11 +7,11 @@ import { menuAction, menuPageFor } from "./menu-actions.js";
 import { cameraPresetLabel, modeChoices, optionPages, optionTabs, trackSections } from "./menu-state.js";
 import { isChinese, sourceText, tr } from "./localization.js";
 import { formatTime } from "./race.js";
-import type { PcSession } from "./session.js";
+import { windowSizes, type PcSession } from "./session.js";
 import { trackData } from "./track-data.js";
 import { courseFor, courses, sceneFor } from "./courses.js";
 import { kartMenuSource, menuGeometry, playerKartRects } from "./kart-layout.js";
-import { grandPrixCourses } from "./grand-prix.js";
+import { grandPrixCourses, randomGrandPrixId } from "./grand-prix.js";
 import { bindingRows } from "./keyboard.js";
 import { appTitle, isSourceStoryIcon, isSourceWordmark } from "./branding.js";
 import { storyChapters, storyGoal, storyUnlocked } from "./story.js";
@@ -105,7 +105,11 @@ function scoreDifficulty(difficulty: number): string {
   return tr(["Novice", "Intermediate", "Expert", "SuperTux"][difficulty], ["新手", "中级", "专家", "超级"][difficulty]);
 }
 function scoreFormat(rules: ScoreRules): string {
-  if (rules.mode === "grand-prix") return rules.sprint ? tr("One lap per race", "每站一圈") : tr("Track laps", "赛道默认圈数");
+  if (rules.mode === "grand-prix") {
+    const laps = rules.sprint ? tr("One lap per race", "每站一圈") : tr("Track laps", "赛道默认圈数");
+    const mode = rules.raceMode === "time-trial" ? tr("Time Trial", "计时赛") : tr("Normal Race", "普通赛");
+    return `${mode} · ${laps}`;
+  }
   return tr(`${rules.laps} laps · ${rules.reverse ? "Reverse" : "Forward"}`, `${rules.laps} 圈 · ${rules.reverse ? "反向" : "正向"}`);
 }
 function scoreRows(entries: ScoreEntry[]): Item[] {
@@ -165,8 +169,8 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       const priority = (id: string) => { const index = courses.findIndex((course) => course.id === id); return index < 0 ? courses.length : index; };
       return menuData.tracks.filter((track) => (currentPage === "tracks_and_gp" ? sceneFor(track.id) : !track.internal && track.id !== "overworld") && (gp ? gp.tracks.includes(track.id) : true) && (!query || `${track.name} ${sourceText(track.name)}`.toLocaleLowerCase().includes(query))).sort((a, b) => priority(a.id) - priority(b.id)).map((track) => ({ id: `track:${track.id}`, text: sourceText(track.name) + (!mobile && currentPage === "tracks_and_gp" && !courseFor(track.id) ? tr(" · 3D Scene", " · 3D 场景") : ""), image: track.image, selected: track.id === m.track }));
     }
-    if (id === "players") return m.profiles.map((name, index) => ({ id: `profile:${index}`, text: name === "Player" ? tr("Player", "玩家") : name, image: trackData.karts[index % trackData.karts.length].icon, selected: m.player === index }));
-    if (id === "resolutions") return ["1280 × 720", "1600 × 900", "1920 × 1080"].map((label) => ({ id: `resolution:${label}`, text: label, selected: label === (m.values["resolution"] ?? "1280 × 720") }));
+    if (id === "players") return m.profiles.map(({ name }, index) => ({ id: `profile:${index}`, text: name === "Player" ? tr("Player", "玩家") : name, image: trackData.karts[index % trackData.karts.length].icon, selected: m.player === index }));
+    if (id === "resolutions") return windowSizes.map((label) => ({ id: `resolution:${label}`, text: label, selected: label === (m.values.resolution ?? session.settings.windowSize ?? windowSizes[0]) }));
     return [];
   }
   function rows(id: string, currentPage: string): Item[] {
@@ -182,7 +186,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     if (!mobile && id === "high_score_list") return scoreRows(m.selectedScoreBoard?.entries ?? []);
     if (!mobile && id === "highscore_entries") {
       if (!playableTrack || !["normal", "time-trial"].includes(m.raceMode)) return [];
-      const entries = m.raceMode === "normal" && m.number("ai-spinner", session) > 3 ? [] : scoreRows(session.scores.entries(session.trackScoreRules));
+      const entries = m.number("ai-spinner", session) > 3 ? [] : scoreRows(session.scores.entries(session.trackScoreRules));
       const legacy = storage_read(session.bestKey), seconds = legacy.state === "ok" ? Number(legacy.value) : 0;
       if (Number.isFinite(seconds) && seconds > 0) entries.push({ id: "legacy-score", text: tr(`Legacy best · ${formatTime(seconds)}`, `旧版最佳 · ${formatTime(seconds)}`) });
       return entries;
@@ -214,7 +218,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     if (id === "name" && currentPage === "track_info" || id === "selected_track") return sourceText(m.selectedTrack.name);
     if (id === "author") return m.selectedTrack.designer;
     if (id === "title" && currentPage === "options_device") return tr("Keyboard 0", "键盘 0");
-    if (id === "title" && ["profile_friends", "profile_settings", "profile_achievements"].includes(currentPage)) return `${sourceText(currentPage === "profile_friends" ? "Friends" : currentPage === "profile_settings" ? "Account Settings" : "Achievements")} — ${m.profiles[m.player]}`;
+    if (id === "title" && ["profile_friends", "profile_settings", "profile_achievements"].includes(currentPage)) return `${sourceText(currentPage === "profile_friends" ? "Friends" : currentPage === "profile_settings" ? "Account Settings" : "Achievements")} — ${m.profile.name}`;
     if (id === "highscores") return sourceText("High Scores");
     if (id === "target-type-text") return sourceText("Race target");
     if (id === "option-text") return sourceText("Reverse");
@@ -264,7 +268,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       if (node.tag === "placeholder") {
         const kart = trackData.karts.find((kart) => kart.id === session.settings.kartId)!;
         const areas = playerKartRects(r, scale);
-        const player = m.profiles[m.player] === "Player" ? tr("Player", "玩家") : m.profiles[m.player];
+        const player = m.profile.name === "Player" ? tr("Player", "玩家") : m.profile.name;
         button(`${id}:player`, areas.player, player, action("user-id"), { normal: skin("glassspinner"), focused: skin("glassspinner_focus") });
         text(`${id}:name`, kart.name, areas.name, 22 * scale, blue); return;
       }
@@ -303,7 +307,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
         if (node.tag === "icon-button") button(id, r, sourceText(a.text ?? ""), action(logical), { image: icon, normal: "", focused: "" });
         return;
       }
-      if (node.tag === "button") { button(id, r, logical === "user-id" ? m.profiles[m.player] : sourceText(a.text ?? ""), action(logical)); return; }
+      if (node.tag === "button") { button(id, r, logical === "user-id" ? m.profile.name : sourceText(a.text ?? ""), action(logical)); return; }
       if (node.tag === "bubble") picture(`${id}:bubble`, skin("textbubble"), r, true);
       const header = ["header", "small-header", "tiny-header"].includes(node.tag);
       const size = (node.tag === "header" ? 32 : node.tag === "small-header" ? 24 : node.tag === "bubble" ? 15.5 : 18) * scale;
@@ -487,7 +491,9 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     if (!["karts", "race_setup", "tracks_and_gp", "track_info", "gp_info", "touch_controls"].includes(page)) return false;
     const rect = (x: number, y: number, width: number, height: number): Rect => ({ x: r.x + x, y: r.y + y, width, height });
     const gp = menuData.grandPrix.find((entry) => entry.id === m.grandPrix);
-    const title = page === "gp_info" ? sourceText(gp?.name ?? "Grand Prix") : page === "touch_controls" ? tr("Touch Controls", "触控操作") : page === "karts" ? tr("Choose a Kart", "选择赛车") : page === "race_setup" ? sourceText("Race Setup") : page === "tracks_and_gp" ? tr("Choose a Track", "选择赛道") : sourceText(m.selectedTrack.name);
+    const random = !mobile && m.grandPrix === randomGrandPrixId;
+    const gpTitle = random ? tr("Random Grand Prix", "随机大奖赛") : sourceText(gp?.name ?? "Grand Prix");
+    const title = page === "gp_info" ? gpTitle : page === "touch_controls" ? tr("Touch Controls", "触控操作") : page === "karts" ? tr("Choose a Kart", "选择赛车") : page === "race_setup" ? sourceText("Race Setup") : page === "tracks_and_gp" ? tr("Choose a Track", "选择赛道") : sourceText(m.selectedTrack.name);
     spawn("mobile-page-surface", "node", "root", { ...position(rect(0, 0, r.width, page === "karts" ? 48 : r.height)), background: mobileSurface, borderRadius: 10 });
     text("mobile-page-title", title, rect(56, 0, r.width - 112, 42), 24, mobileText);
     button(menuWidgetId(page, "back"), rect(0, 0, 48, 44), "", action("back"), { image: "gui/icons/back.png", normal: "", background: mobileCard });
@@ -538,13 +544,29 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       if (total > 1) pagination(key, r, total);
       host.focus(menuWidgetId(page, visible.find((item) => item.selected)?.id ?? visible[0]?.id ?? `track-section:${m.trackSection}`));
     } else if (page === "gp_info") {
-      const tracks = (gp?.tracks ?? []).map((id) => menuData.tracks.find((track) => track.id === id)).filter((track) => !!track);
-      const playable = m.players === 1 && grandPrixCourses(m.grandPrix).length >= 2;
+      const tracks = (random ? m.randomTracks.map(({ id }) => id) : gp?.tracks ?? []).map((id) => menuData.tracks.find((track) => track.id === id)).filter((track) => !!track);
+      const playable = m.players === 1 && (random ? m.randomTracks : grandPrixCourses(m.grandPrix)).length >= 2;
+      const chooseAi = !mobile && m.raceMode === "time-trial" && playable;
       const left = r.width * 0.48, right = left + 16, column = r.width - right, footer = r.height - 52;
-      if (tracks[0]) picture("gp-preview", tracks[0].image, rect(0, 50, left, footer - 58));
-      text("gp-tracks", tracks.map((track, index) => `${index + 1}. ${sourceText(track.name)}`).join("\n"), rect(right, 52, column, footer - 106), 16, mobileText, "left");
-      button(menuWidgetId(page, "single-race"), rect(0, footer, left, 48), singleRaceLabel, action("single-race"));
+      if (tracks[0]) picture("gp-preview", tracks[0].image, rect(0, 50, left, footer - (random ? 106 : 58)));
+      const listHeight = footer - (chooseAi ? 150 : 106);
+      const count = Math.max(1, Math.floor(listHeight / 21));
+      const visible = random && tracks.length > count ? count - 1 : tracks.length;
+      const names = tracks.slice(0, visible).map((track, index) => `${index + 1}. ${sourceText(track.name)}`);
+      if (visible < tracks.length) names.push(tr(`+ ${tracks.length - visible} more tracks`, `另有 ${tracks.length - visible} 条赛道`));
+      text("gp-tracks", names.join("\n"), rect(right, 52, column, listHeight), 16, mobileText, "left");
+      if (random) {
+        text("gp-track-count-label", tr("Tracks", "赛道数"), rect(0, footer - 48, left * 0.48, 44), 16, mobileText, "left");
+        drawSpinner(menuWidgetId(page, "track-spinner"), "track-spinner", { tag: "spinner", attributes: { min_value: "2", max_value: `${courses.length}` }, children: [] },
+          rect(left * 0.48, footer - 48, left * 0.52, 44));
+      }
+      button(menuWidgetId(page, random ? "reroll" : "single-race"), rect(0, footer, left, 48), random ? tr("Draw New Tracks", "重新抽签") : singleRaceLabel, action(random ? "reroll" : "single-race"));
       if (playable) {
+        if (chooseAi) {
+          text("gp-ai-label", tr("AI karts", "AI 赛车"), rect(right, footer - 94, column * 0.48, 42), 16, mobileText, "left");
+          drawSpinner(menuWidgetId(page, "ai-spinner"), "ai-spinner", { tag: "spinner", attributes: { min_value: "0", max_value: "3" }, children: [] },
+            rect(right + column * 0.48, footer - 94, column * 0.52, 42));
+        }
         const laps = m.grandPrixSprint ? tr("Format · One Lap", "赛制 · 每站一圈") : tr("Format · Track Defaults", "赛制 · 赛道默认圈数");
         button(menuWidgetId(page, "sprint"), rect(right, footer - 48, column, 44), laps, action("sprint"));
         button(menuWidgetId(page, "start"), rect(right, footer, column, 48), tr("Start Grand Prix", "开始大奖赛"), action("start"));

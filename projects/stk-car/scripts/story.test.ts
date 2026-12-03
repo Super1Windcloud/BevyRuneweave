@@ -4,6 +4,7 @@ import { makeLayout, steeringAssist, TouchControls } from "../modules/stk-car/ga
 import { emptyControls, fixedStep } from "../modules/stk-car/game/src/race.ts";
 import { parseSettings, PcSession } from "../modules/stk-car/game/src/session.ts";
 import { evaluateStoryRace, parseStoryProgress, storyChapters, storyStorageKey, storyUnlocked } from "../modules/stk-car/game/src/story.ts";
+import { parseProfiles, profileStorageKey } from "../modules/stk-car/game/src/profiles.ts";
 import { load } from "./game-fixture.ts";
 
 test("story unlocks only consecutive completed chapters and enforces time and place goals", () => {
@@ -29,7 +30,7 @@ test("story unlocks only consecutive completed chapters and enforces time and pl
   race.player.finishedAt = 120;
   assert.equal(evaluateStoryRace(first, race)?.passed, true);
 
-  session.storyProgress = best;
+  Object.assign(session.storyProgress, best);
   assert.equal(session.selectStoryChapter(second.id), true);
   session.start();
   const ranked = session.race;
@@ -58,6 +59,42 @@ test("all five story chapters have a reachable trophy with mobile gameplay contr
     assert.ok(result?.passed, JSON.stringify({ id: chapter.id, result }));
     session.storyProgress[chapter.id] = result.seconds;
   }
+});
+
+test("PC local profiles import legacy trophies and keep progress separate through renames and reloads", () => {
+  const game = load("en-US", "macos");
+  const legacy = '{"first-lap":100}';
+  game.saved.set(storyStorageKey, legacy);
+  game.callbacks.on_script_reloaded();
+  game.click("profile");
+  game.click("gui:user_screen:new_user");
+  const dialog = "gui:general_text_field_dialog";
+  game.click(`${dialog}:ok`);
+  const roster = () => parseProfiles(game.saved.get(profileStorageKey)!)!;
+  assert.deepEqual(roster(), { player: 1, profiles: [{ name: "Player", story: { "first-lap": 100 } }, { name: "Player 2", story: {} }] });
+  game.press("Escape"); game.click("story");
+  assert.ok(game.nodes.has("story-chapter:coast-rivals:locked"));
+  game.callbacks.on_script_reloaded();
+  assert.equal(game.texts.get("profile-name"), "Player 2");
+  game.click("profile");
+  game.storageWriteFailures.add(profileStorageKey);
+  game.click("gui:user_screen:profile:0");
+  assert.equal(roster().player, 1);
+  assert.ok([...game.texts.values()].includes("Could not save the selected player."));
+  game.storageWriteFailures.delete(profileStorageKey);
+  game.click("gui:user_screen:profile:0");
+  game.click("gui:user_screen:rename");
+  game.click(`${dialog}:textfield`); game.press("Backspace"); game.press("Enter");
+  game.click(`${dialog}:ok`);
+  assert.equal(roster().profiles[0].name, "Playe");
+  assert.equal(roster().profiles[0].story["first-lap"], 100);
+  game.press("Escape"); game.click("story");
+  assert.ok(game.nodes.has("story-chapter:coast-rivals"));
+  game.callbacks.on_script_reloaded(); game.click("profile");
+  game.click("gui:user_screen:profile:1"); game.click("gui:user_screen:delete");
+  game.click("gui:confirm_dialog:confirm");
+  assert.deepEqual(roster(), { player: 0, profiles: [{ name: "Playe", story: { "first-lap": 100 } }] });
+  assert.equal(game.saved.get(storyStorageKey), legacy);
 });
 
 test("Android story starts the selected track, awards a trophy, retries saving and restores progress", () => {

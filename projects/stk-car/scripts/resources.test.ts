@@ -179,6 +179,35 @@ test("the race loads its selected models from the details page and waits for ren
   assert.equal(game.texts.get("time"), "0:00.000");
   assert.equal(game.texts.get("status"), "Ready!");
 });
+test("desktop keeps the track details visible until the race is ready or loading takes longer", () => {
+  for (const slow of [false, true]) {
+    const readiness: { models: "loading" | "ready"; frame: number } = { models: "loading", frame: 0 };
+    const game = load("en-US", "windows", undefined, [], undefined, readiness);
+    game.click("singleplayer"); game.press("Enter");
+    game.click("gui:race_setup:mode-normal");
+    game.click("gui:tracks_and_gp:track:lighthouse");
+    game.click("gui:track_info:start");
+    assert.ok(game.nodes.has("track-detail-cover"));
+    assert.ok(!game.nodes.has("scene-loading-cover"));
+    assert.ok(!game.nodes.has("map"));
+
+    if (slow) {
+      for (let i = 0; i < 15; i++) game.frame();
+      assert.ok(!game.nodes.has("track-detail-cover"));
+      assert.deepEqual(game.styles.get("scene-loading-cover")?.background, [0.055, 0.055, 0.055, 1]);
+    }
+    readiness.models = "ready";
+    readiness.frame = 100; game.frame();
+    readiness.frame = 101; game.frame();
+    assert.ok(game.nodes.has(slow ? "scene-loading-cover" : "track-detail-cover"));
+    readiness.frame = 102; game.frame();
+    assert.ok(!game.nodes.has("scene-loading-cover"));
+    assert.ok(!game.nodes.has("track-detail-cover"));
+    assert.ok(game.nodes.has("map"));
+    assert.equal(game.texts.get("time"), "0:00.000");
+    assert.equal(game.texts.get("status"), "Ready!");
+  }
+});
 test("a scene load can be cancelled or return to its details after failure", () => {
   const readiness = { models: "loading", frame: 0 } as { models: "loading" | "ready" | "failed"; frame: number };
   const game = load("en-US", "android", undefined, [], undefined, readiness);
