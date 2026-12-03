@@ -186,7 +186,7 @@
       this.sceneWalls = sceneWalls;
       this.countdown = options.desktopStart ? 2 : 3;
       this.pickups = pickups.filter((pickup) => options.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
-      const kartIds = [options.kartId, ...["tux", "pidgin", "wilber", "suzanne"].filter((id) => id !== options.kartId)];
+      const kartIds2 = [options.kartId, ...["tux", "pidgin", "wilber", "suzanne"].filter((id) => id !== options.kartId)];
       const count = options.mode === "time-trial" ? 1 : clamp(Math.floor(options.aiCount), 0, 3) + 1;
       this.racers = ["tux", "comet", "pepper", "ocean"].slice(0, count).map((id, index) => {
         const progress = -1.5 - Math.floor(index / 2) * 2;
@@ -196,7 +196,7 @@
           ...pose,
           previous: { ...pose },
           id,
-          kartId: kartIds[index],
+          kartId: kartIds2[index],
           progress,
           routeDistance: circuit.wrap(progress),
           lane,
@@ -1250,6 +1250,13 @@
     raceMode = "normal";
     trackSection = "races";
     scoreMode = "normal";
+    scoreBoards = [];
+    get activeScoreMode() {
+      return this.scoreMode === "tab_time_trial" ? "time-trial" : this.scoreMode === "tab_grand_prix" ? "grand-prix" : "normal";
+    }
+    get selectedScoreBoard() {
+      return this.scoreBoards.find((board) => board.id === this.dialog?.purpose);
+    }
     profiles = ["Player"];
     player = 0;
     players = 1;
@@ -1502,13 +1509,29 @@
       m.scoreMode = id.slice(11);
     } else if (id.startsWith("tab_") && page === "high_score_selection") {
       m.scoreMode = id;
+      if (!mobile2) {
+        session2.refreshScores();
+        m.status = "";
+      }
     } else if (id.startsWith("tab_") && page === "addons_screen") {
       m.values["addon-category"] = id;
     } else if (id.startsWith("resolution:")) {
       m.values.resolution = id.slice(11);
       m.preview();
-    } else if (id.startsWith("score:")) popup("high_score_info_dialog", sourceText(m.selectedTrack.name));
-    else if (id === "remove-all") popup("confirm_dialog", tr("Clear high scores?", "\u6E05\u7A7A\u6700\u9AD8\u6210\u7EE9\uFF1F"), "clear-scores");
+    } else if (id.startsWith("score:")) {
+      if (mobile2) popup("high_score_info_dialog", sourceText(m.selectedTrack.name));
+      else {
+        const board = m.scoreBoards.find((board2) => board2.id === id.slice(6));
+        if (board) popup("high_score_info_dialog", tr("High Scores", "\u6700\u9AD8\u6210\u7EE9"), board.id);
+      }
+    } else if (!mobile2 && page === "high_score_info_dialog" && m.selectedScoreBoard && id === "start") {
+      if (session2.prepareScoreRace(m.selectedScoreBoard.rules)) {
+        start();
+        return;
+      }
+    } else if (!mobile2 && page === "high_score_info_dialog" && m.selectedScoreBoard && id === "remove") {
+      popup("confirm_dialog", tr("Remove the scores for this race setup?", "\u5220\u9664\u8BE5\u6BD4\u8D5B\u8BBE\u7F6E\u4E0B\u7684\u6210\u7EE9\uFF1F"), m.selectedScoreBoard.id);
+    } else if (id === "remove-all") popup("confirm_dialog", mobile2 ? tr("Clear high scores?", "\u6E05\u7A7A\u6700\u9AD8\u6210\u7EE9\uFF1F") : tr("Clear the PC leaderboards?", "\u6E05\u7A7A PC \u6392\u884C\u699C\uFF1F"), "clear-scores");
     else if (id.startsWith("achievement:")) {
       m.achievement = Number(id.slice(12));
       popup("achievement_progress_dialog", sourceText(menuData.achievements[m.achievement]?.name ?? "Achievements"));
@@ -1627,6 +1650,11 @@
       if (purpose === "quit") {
         app_request_exit();
         m.close();
+      } else if (!mobile2 && m.page === "high_score_selection" && (purpose === "clear-scores" || m.selectedScoreBoard)) {
+        const saved = purpose === "clear-scores" ? session2.scores.clear() : session2.scores.remove(m.selectedScoreBoard);
+        m.close();
+        session2.refreshScores();
+        if (!saved) m.status = tr("Some scores could not be removed. Try again.", "\u90E8\u5206\u6210\u7EE9\u5220\u9664\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002");
       } else if (purpose === "delete-player" && m.profiles.length > 1) {
         m.profiles.splice(m.player, 1);
         m.player = 0;
@@ -1731,18 +1759,21 @@
     return courses2.length === tracks.length ? courses2 : [];
   }
   var GrandPrix = class {
-    constructor(name, rounds, sprint, desktopRules = true) {
+    constructor(name, rounds, sprint, desktopRules = true, id = "") {
       this.name = name;
       this.rounds = rounds;
       this.sprint = sprint;
       this.desktopRules = desktopRules;
+      this.id = id;
     }
     name;
     rounds;
     sprint;
     desktopRules;
+    id;
     roundIndex = 0;
     completedRounds = 0;
+    skippedRounds = 0;
     standingsById = /* @__PURE__ */ new Map();
     get course() {
       return this.rounds[this.roundIndex];
@@ -1755,6 +1786,7 @@
     }
     scoreRound(race) {
       if (this.completedRounds !== this.roundIndex || race.phase !== "finished") return;
+      if (race.endedEarly) this.skippedRounds++;
       const points = this.desktopRules ? desktopPoints[race.racers.length - 1] : mobilePoints;
       race.ranking.forEach((racer, rank) => {
         const standing = this.standingsById.get(racer.id) ?? { id: racer.id, kartId: racer.kartId, points: 0, wins: 0, lastPoints: 0, totalTime: 0 };
@@ -1938,6 +1970,24 @@
       spawn(`${id}:${side}`, "node", id, { ...position(page), background: [1, 0.9, 0.68, 1], borderRadius: size * 0.04 });
     }
   }
+  function scoreCourseName(rules) {
+    const name = rules.mode === "grand-prix" ? menuData.grandPrix.find((event) => event.id === rules.id)?.name : courseFor(rules.id)?.name;
+    return sourceText(name ?? rules.id);
+  }
+  function scoreDifficulty(difficulty) {
+    return tr(["Novice", "Intermediate", "Expert", "SuperTux"][difficulty], ["\u65B0\u624B", "\u4E2D\u7EA7", "\u4E13\u5BB6", "\u8D85\u7EA7"][difficulty]);
+  }
+  function scoreFormat(rules) {
+    if (rules.mode === "grand-prix") return rules.sprint ? tr("One lap per race", "\u6BCF\u7AD9\u4E00\u5708") : tr("Track laps", "\u8D5B\u9053\u9ED8\u8BA4\u5708\u6570");
+    return tr(`${rules.laps} laps \xB7 ${rules.reverse ? "Reverse" : "Forward"}`, `${rules.laps} \u5708 \xB7 ${rules.reverse ? "\u53CD\u5411" : "\u6B63\u5411"}`);
+  }
+  function scoreRows(entries) {
+    return entries.map((entry, index) => {
+      const kart = trackData.karts.find((kart2) => kart2.id === entry.kartId);
+      const name = !entry.player || entry.player === "Player" ? tr("Player", "\u73A9\u5BB6") : entry.player;
+      return { id: `rank:${index + 1}`, text: `${index + 1}.  ${name} \xB7 ${kart.name} \xB7 ${formatTime(entry.seconds)}`, image: kart.icon };
+    });
+  }
   function mountSourceMenu(session2, layout2, host, changed, start) {
     if (!["kart", "setup", "tracks", "track-info", "menu", "options", "help"].includes(session2.screen) && !(session2.screen === "main" && session2.menu.dialog)) return false;
     const m = session2.menu, page = menuPageFor(session2);
@@ -2010,6 +2060,24 @@
       if (id === "actions") return bindingRows(session2.settings.keyboard, mobile2);
       if (id === "achievements_list") return menuData.achievements.map((item, index) => ({ id: `achievement:${index}`, text: `${sourceText(item.name)}                           0%` }));
       if (id === "tracks" && currentPage === "edit_gp") return m.draftTracks.map((id2, index) => ({ id: `draft-row:${index}`, text: `${index + 1}.  ${sourceText(menuData.tracks.find((track) => track.id === id2)?.name ?? id2)}`, selected: m.selectedRow === index }));
+      if (!mobile2 && id === "high_scores_list") return m.scoreBoards.map(({ id: id2, entries, rules }) => ({
+        id: `score:${id2}`,
+        text: [
+          scoreCourseName(rules),
+          scoreDifficulty(rules.difficulty),
+          tr(`${rules.aiCount + 1} karts`, `${rules.aiCount + 1} \u8F86\u8F66`),
+          scoreFormat(rules),
+          formatTime(entries[0].seconds)
+        ].join(" \xB7 ")
+      }));
+      if (!mobile2 && id === "high_score_list") return scoreRows(m.selectedScoreBoard?.entries ?? []);
+      if (!mobile2 && id === "highscore_entries") {
+        if (!playableTrack || !["normal", "time-trial"].includes(m.raceMode)) return [];
+        const entries = m.raceMode === "normal" && m.number("ai-spinner", session2) > 3 ? [] : scoreRows(session2.scores.entries(session2.trackScoreRules));
+        const legacy = storage_read(session2.bestKey), seconds = legacy.state === "ok" ? Number(legacy.value) : 0;
+        if (Number.isFinite(seconds) && seconds > 0) entries.push({ id: "legacy-score", text: tr(`Legacy best \xB7 ${formatTime(seconds)}`, `\u65E7\u7248\u6700\u4F73 \xB7 ${formatTime(seconds)}`) });
+        return entries;
+      }
       if (["high_scores_list", "highscore_entries", "high_score_list"].includes(id)) {
         const stored = storage_read(session2.bestKey), best = stored.state === "ok" ? Number(stored.value) : 0;
         return Number.isFinite(best) && best > 0 ? [{ id: `score:${session2.course.id}`, text: `${sourceText(session2.course.name)}     ${sourceText(session2.settings.mode === "normal" ? "Normal Race" : "Time Trial")}     ${formatTime(best)}` }] : [];
@@ -2022,6 +2090,18 @@
       if (mobile2 && currentPage === "options_input" && id === "help1") return tr("Tap a device to view its controls.", "\u70B9\u51FB\u8BBE\u5907\u67E5\u770B\u64CD\u4F5C\u65B9\u5F0F\u3002");
       if (mobile2 && currentPage === "options_input" && id === "help2") return tr("Hold either arrow to steer. Use another finger for the action buttons.", "\u6309\u4F4F\u5DE6\u53F3\u65B9\u5411\u952E\u8F6C\u5411\uFF0C\u53E6\u4E00\u6839\u624B\u6307\u53EF\u540C\u65F6\u64CD\u4F5C\u6280\u80FD\u6309\u94AE\u3002");
       if (m.dialog && id === "title") return m.dialog.title;
+      const score = currentPage === "high_score_info_dialog" ? m.selectedScoreBoard?.rules : void 0;
+      if (score) {
+        const labels2 = {
+          name: scoreCourseName(score),
+          "track-name": score.mode === "grand-prix" ? tr("Grand Prix", "\u5927\u5956\u8D5B") : score.mode === "time-trial" ? tr("Time Trial", "\u8BA1\u65F6\u8D5B") : tr("Normal Race", "\u666E\u901A\u8D5B"),
+          difficulty: tr(`Difficulty \xB7 ${scoreDifficulty(score.difficulty)}`, `\u96BE\u5EA6 \xB7 ${scoreDifficulty(score.difficulty)}`),
+          "num-karts": tr(`Karts \xB7 ${score.aiCount + 1}`, `\u8D5B\u8F66\u6570 \xB7 ${score.aiCount + 1}`),
+          "num-laps": scoreFormat(score),
+          reverse: ""
+        };
+        return labels2[id] ?? sourceText(fallback);
+      }
       if (id === "name" && currentPage === "track_info" || id === "selected_track") return sourceText(m.selectedTrack.name);
       if (id === "author") return m.selectedTrack.designer;
       if (id === "title" && currentPage === "options_device") return tr("Keyboard 0", "\u952E\u76D8 0");
@@ -2120,6 +2200,13 @@
         }
         if (node2.tag === "icon" || node2.tag === "icon-button") {
           let icon = a.icon;
+          if (currentPage === "high_score_info_dialog" && logical === "track_screenshot" && m.selectedScoreBoard) {
+            const rules = m.selectedScoreBoard.rules;
+            const trackId = rules.mode === "grand-prix" ? menuData.grandPrix.find((event) => event.id === rules.id)?.tracks[0] : rules.id;
+            const preview = menuData.tracks.find((track) => track.id === trackId)?.image;
+            if (preview) picture(id, preview, r);
+            return;
+          }
           if (!icon && ["screenshot", "track_screenshot"].includes(logical)) icon = m.selectedTrack.image;
           if (node2.tag === "icon" && icon) {
             if (isSourceWordmark(icon)) {
@@ -2141,7 +2228,11 @@
       };
       const filtered = (node2) => {
         const attributes = mobile2 && currentPage === "high_score_selection" && node2.attributes.id === "race_mode" ? { ...node2.attributes, height: `${44 / scale + 10}` } : node2.attributes;
-        return { ...node2, attributes, children: node2.children.filter((child) => !(currentPage === "track_info" && child.attributes.id === "ai-blue-div" && m.raceMode !== "soccer")).map(filtered) };
+        const children = node2.children.filter((child) => {
+          if (currentPage === "track_info" && child.attributes.id === "ai-blue-div" && m.raceMode !== "soccer") return false;
+          return mobile2 || currentPage !== "high_score_selection" || !["tab_egg_hunt", "tab_lap_trial"].includes(child.attributes.id);
+        });
+        return { ...node2, attributes, children: children.map(filtered) };
       };
       draw(guiLayout(filtered(currentPage === "karts" && !mobile2 ? kartMenuSource() : source), rect, scale));
     }
@@ -2226,10 +2317,16 @@
     }
     function drawList(id, logical, list, r, currentPage) {
       spawn(`${id}:background`, "node", "root", { ...position(r), background: [1, 1, 1, 0.3] });
-      const rowHeight = 38 * scale, capacity = Math.max(1, Math.floor((r.height - (list.length * rowHeight > r.height ? 28 * scale : 0)) / rowHeight));
+      const scoreEntries = !mobile2 && ["high_score_list", "highscore_entries"].includes(logical);
+      const rowHeight = (scoreEntries ? 30 : 38) * scale, capacity = Math.max(1, Math.floor((r.height - (list.length * rowHeight > r.height ? 28 * scale : 0)) / rowHeight));
       const offset = (m.listPages[id] ?? 0) * capacity;
       list.slice(offset, offset + capacity).forEach((item, index) => {
-        button2(menuWidgetId(currentPage, item.id), { x: r.x + 5 * scale, y: r.y + index * rowHeight, width: r.width - 10 * scale, height: rowHeight }, item.text, action(item.id), { selected: item.selected, horizontal: true, image: item.image });
+        const itemId = menuWidgetId(currentPage, item.id), row2 = { x: r.x + 5 * scale, y: r.y + index * rowHeight, width: r.width - 10 * scale, height: rowHeight };
+        if (scoreEntries) {
+          const iconWidth = item.image ? rowHeight : 0;
+          if (item.image) picture(`${itemId}:kart`, item.image, { ...row2, width: iconWidth });
+          text(itemId, item.text, { ...row2, x: row2.x + iconWidth, width: row2.width - iconWidth }, 16 * scale, ink, "left");
+        } else button2(itemId, row2, item.text, action(item.id), { selected: item.selected, horizontal: true, image: item.image });
       });
       if (!list.length) text(`${id}:empty`, logical.includes("score") ? tr("No high scores yet", "\u6682\u65E0\u6700\u9AD8\u6210\u7EE9") : sourceText(["server_list", "friends_list", "users"].includes(logical) ? "Not connected" : "No items available"), r, 18 * scale);
       if (list.length > capacity) pagination(id, r, Math.ceil(list.length / capacity));
@@ -2552,14 +2649,14 @@
         host.focus(id(sections[section].key));
         return;
       }
-      const groups = [
+      const groups2 = [
         { key: "player", label: tr("Player camera", "\u73A9\u5BB6\u76F8\u673A"), ids: ["fov", "camera_distance", "camera_angle"] },
         { key: "smoothing", label: tr("Smoothing", "\u76F8\u673A\u5E73\u6ED1"), ids: ["smooth_position", "smooth_rotation"] },
         { key: "rear", label: tr("Rear camera", "\u540E\u89C6\u76F8\u673A"), ids: ["backward_camera_distance", "backward_camera_angle"] }
       ];
       const top = 68, toggleTop = footer - 43, pitch = (toggleTop - top - 4) / 3;
-      const width = (r.width - gap * (groups.length - 1)) / groups.length;
-      groups.forEach(({ key, label: label2, ids }, index) => {
+      const width = (r.width - gap * (groups2.length - 1)) / groups2.length;
+      groups2.forEach(({ key, label: label2, ids }, index) => {
         const x = index * (width + gap);
         spawn(id(key), "node", "root", { ...position(rect(x, 36, width, toggleTop - 40)), background: mobileSetting, borderRadius: 8 });
         text(`${id(key)}:label`, label2, rect(x + 6, 37, width - 12, 25), 16);
@@ -2795,7 +2892,7 @@
       ["options", tr("Options", "\u9009\u9879"), "main_options", act(() => session2.open("options"))],
       ["help", tr("Help", "\u5E2E\u52A9"), "main_help", act(() => session2.open("help"))],
       ["tutorial", tr("Tutorial", "\u6559\u7A0B"), "tutorial", act(() => session2.open("help"))],
-      ["highscores", tr("Scores", "\u6700\u9AD8\u6210\u7EE9"), "crown", open("high_score_selection")],
+      ["highscores", tr("Scores", "\u6700\u9AD8\u6210\u7EE9"), "crown", act(() => session2.openScores())],
       ["achievements", tr("Awards", "\u6210\u5C31"), "gp_copy", open("profile_achievements")],
       ["gpeditor", tr("GP Editor", "\u7F16\u8F91\u8D5B\u7A0B"), "gpeditor", open("grand_prix_editor")],
       ["about", tr("About", "\u5173\u4E8E"), "main_about", open("credits")],
@@ -2897,6 +2994,8 @@
     if (!mobile2 && !race.endedEarly && session2.best > 0) {
       label("result-best", "result-standings", tr(`Personal best \xB7 ${formatTime(session2.best)}`, `\u4E2A\u4EBA\u6700\u4F73 \xB7 ${formatTime(session2.best)}`), 16, { margin: 5 });
     }
+    if (session2.scoreSaveFailed) label("result-score-error", "result-standings", tr("Could not save the score", "\u6210\u7EE9\u4FDD\u5B58\u5931\u8D25"), 16, { margin: 5 });
+    else if (session2.scoreRank) label("result-score-rank", "result-standings", tr(`Leaderboard \xB7 #${session2.scoreRank}`, `\u6392\u884C\u699C \xB7 \u7B2C ${session2.scoreRank} \u540D`), 16, { margin: 5 });
     node("result-laps", "result-body", { ...card, width: lapsWidth });
     const fastest = Math.min(...race.lapTimes), pageSize = Math.max(1, Math.floor((bodyHeight - 90) / 23));
     const lapTitle = mobile2 || !Number.isFinite(fastest) ? tr("Lap Times", "\u5206\u5708\u7528\u65F6") : tr(`Fastest lap \xB7 ${formatTime(fastest)}`, `\u6700\u5FEB\u5708 \xB7 ${formatTime(fastest)}`);
@@ -2974,6 +3073,8 @@
       });
     }
     if (ready) label("resource-status", "gp-panel", session2.resourceText, 14, { position: "absolute", left: 12, bottom: 58 });
+    if (!ready && session2.scoreSaveFailed) label("gp-score-error", "gp-panel", tr("Could not save the score", "\u6210\u7EE9\u4FDD\u5B58\u5931\u8D25"), 16, { position: "absolute", left: 12, bottom: 58 });
+    else if (completed && session2.scoreRank) label("gp-score-rank", "gp-panel", tr(`Leaderboard \xB7 #${session2.scoreRank}`, `\u6392\u884C\u699C \xB7 \u7B2C ${session2.scoreRank} \u540D`), 16, { position: "absolute", left: 12, bottom: 58 });
     const leave = () => {
       session2.leaveGrandPrix();
       changed();
@@ -3882,6 +3983,109 @@
     return cached.walls;
   }
 
+  // modules/stk-car/game/src/scores.ts
+  var nativeStorage = {
+    read: (key) => storage_read(key),
+    write: (key, value) => storage_write(key, value),
+    remove: (key) => typeof storage_remove === "function" ? storage_remove(key) : storage_read(key).state === "missing" ? { state: "missing" } : storage_write(key, "[]")
+  };
+  var modes = ["normal", "time-trial", "grand-prix"];
+  var difficulties = [0, 1, 2, 3];
+  var scoreLimit = 5;
+  var kartIds = new Set(trackData.karts.map((kart) => kart.id));
+  var groupKey = (group) => `scores-v1-${group.mode}-${group.id}-${group.difficulty}${group.mode === "grand-prix" ? "" : group.reverse ? "-r" : "-f"}`;
+  var variantFor = (rules) => rules.mode === "grand-prix" ? (rules.aiCount - 1) * 2 + Number(rules.sprint) : (rules.laps - 1) * 4 + rules.aiCount;
+  var boardId = (group, variant) => `${groupKey(group)}-${variant}`;
+  var validInt = (value, min, max) => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+  function groups(mode) {
+    if (mode === "grand-prix") return menuData.grandPrix.filter((event) => grandPrixCourses(event.id).length >= 2).flatMap(({ id }) => difficulties.map((difficulty) => ({ mode, id, difficulty })));
+    return courses.flatMap(({ id }) => difficulties.flatMap((difficulty) => [false, true].map((reverse) => ({ mode, id, difficulty, reverse }))));
+  }
+  function rulesFor(group, variant) {
+    if (group.mode === "grand-prix") {
+      if (validInt(variant, 0, 5)) return { ...group, aiCount: Math.floor(variant / 2) + 1, sprint: variant % 2 === 1 };
+    } else if (validInt(variant, 0, 79) && (group.mode !== "time-trial" || variant % 4 === 0)) {
+      return { ...group, laps: Math.floor(variant / 4) + 1, aiCount: variant % 4 };
+    }
+    return void 0;
+  }
+  function displayName(value) {
+    return value.replace(/[\p{Cc}\p{Cs}]/gu, "").trim().slice(0, 32).replace(/\p{Cs}$/u, "");
+  }
+  function entryFor(row2) {
+    if (!Array.isArray(row2)) return void 0;
+    const [seconds, kartId, player] = row2;
+    if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0 || typeof kartId !== "string" || !kartIds.has(kartId) || typeof player !== "string") return void 0;
+    return { seconds, kartId, player: displayName(player) };
+  }
+  var ScoreStore = class {
+    constructor(storage = nativeStorage) {
+      this.storage = storage;
+    }
+    storage;
+    readGroup(group) {
+      const stored = this.storage.read(groupKey(group));
+      if (stored.state === "missing") return [];
+      if (stored.state !== "ok") return void 0;
+      let rows;
+      try {
+        rows = JSON.parse(stored.value);
+      } catch {
+        return void 0;
+      }
+      if (!Array.isArray(rows)) return void 0;
+      const boards = /* @__PURE__ */ new Map();
+      for (const row2 of rows) {
+        if (!Array.isArray(row2) || !Array.isArray(row2[1])) continue;
+        const rules = rulesFor(group, row2[0]);
+        if (!rules) continue;
+        const variant = variantFor(rules);
+        const entries = [
+          ...boards.get(variant)?.entries ?? [],
+          ...row2[1].flatMap((entry) => entryFor(entry) ?? [])
+        ].sort((a, b) => a.seconds - b.seconds).slice(0, scoreLimit);
+        if (entries.length) boards.set(variant, { id: boardId(group, variant), rules, entries });
+      }
+      return [...boards.values()].sort((a, b) => variantFor(a.rules) - variantFor(b.rules));
+    }
+    writeGroup(group, boards) {
+      const rows = boards.map(({ rules, entries }) => [variantFor(rules), entries.map(({ seconds, kartId, player }) => [seconds, kartId, player])]);
+      return this.storage.write(groupKey(group), JSON.stringify(rows)).state === "ok";
+    }
+    entries(rules) {
+      return this.readGroup(rules)?.find((board) => board.id === boardId(rules, variantFor(rules)))?.entries ?? [];
+    }
+    list(mode) {
+      return groups(mode).flatMap((group) => this.readGroup(group) ?? []);
+    }
+    record(rules, entry) {
+      const group = this.readGroup(rules);
+      if (!group) return { best: 0, rank: 0, saved: false };
+      const id = boardId(rules, variantFor(rules)), board = group.find((board2) => board2.id === id);
+      const score = entryFor([entry.seconds, entry.kartId, entry.player]);
+      if (!score) return { best: board?.entries[0]?.seconds ?? 0, rank: 0, saved: false };
+      const entries = [...board?.entries ?? [], score].sort((a, b) => a.seconds - b.seconds).slice(0, scoreLimit);
+      const rank = entries.indexOf(score) + 1;
+      if (!rank) return { best: entries[0].seconds, rank, saved: true };
+      const saved = this.writeGroup(rules, [...group.filter((board2) => board2.id !== id), { id, rules, entries }]);
+      return { best: saved ? entries[0].seconds : board?.entries[0]?.seconds ?? 0, rank: saved ? rank : 0, saved };
+    }
+    remove(board) {
+      const group = this.readGroup(board.rules);
+      if (!group) return false;
+      const remaining = group.filter((entry) => entry.id !== board.id);
+      if (remaining.length === group.length) return true;
+      return remaining.length ? this.writeGroup(board.rules, remaining) : this.storage.remove(groupKey(board.rules)).state !== "error";
+    }
+    clear() {
+      let saved = true;
+      for (const mode of modes) for (const group of groups(mode)) {
+        if (this.storage.remove(groupKey(group)).state === "error") saved = false;
+      }
+      return saved;
+    }
+  };
+
   // modules/stk-car/game/src/session.ts
   var defaultSettings = () => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings(), camera: defaultCameraSettings() });
   function parseSettings(value) {
@@ -3909,15 +4113,19 @@
     return defaults2;
   }
   var PcSession = class {
-    constructor(mobile2 = false) {
+    constructor(mobile2 = false, scores = new ScoreStore()) {
       this.mobile = mobile2;
+      this.scores = scores;
     }
     mobile;
+    scores;
     screen = "main";
     returnScreen = "main";
     settings = defaultSettings();
     race = new Race(new Circuit(defaultCourse.route), defaultCourse.pickups, defaultCourse.defaultLaps);
     best = 0;
+    scoreRank = 0;
+    scoreSaveFailed = false;
     noticeTitle = "";
     noticeText = "";
     resourceText = "";
@@ -3938,6 +4146,40 @@
     }
     get bestKey() {
       return `pc-${this.course.id}-${this.settings.mode}-${this.settings.laps}-${this.settings.reverse ? "reverse" : "forward"}-${this.settings.difficulty}`;
+    }
+    get trackScoreRules() {
+      const { trackId, mode, laps, difficulty, reverse, aiCount } = this.settings;
+      return { id: trackId, mode, laps, difficulty, reverse, aiCount: mode === "time-trial" ? 0 : aiCount };
+    }
+    openScores() {
+      this.openMenu("high_score_selection");
+      if (!this.mobile) this.refreshScores();
+    }
+    refreshScores() {
+      delete this.menu.listPages["gui:high_score_selection:high_scores_list"];
+      this.menu.scoreBoards = this.scores.list(this.menu.activeScoreMode);
+    }
+    prepareScoreRace(rules) {
+      const { difficulty, aiCount } = rules;
+      this.grandPrix = void 0;
+      this.storyChapter = void 0;
+      this.storyResult = void 0;
+      this.menu.players = 1;
+      this.settings.difficulty = difficulty;
+      this.settings.aiCount = aiCount;
+      this.menu.close();
+      if (rules.mode === "grand-prix") {
+        this.menu.grandPrix = rules.id;
+        this.menu.grandPrixSprint = rules.sprint;
+        this.settings.mode = this.menu.raceMode = "normal";
+        return this.beginGrandPrix();
+      }
+      this.settings.trackId = this.menu.track = rules.id;
+      this.settings.mode = this.menu.raceMode = rules.mode;
+      this.settings.laps = rules.laps;
+      this.settings.reverse = rules.reverse;
+      delete this.menu.values["track_info:ai-spinner"];
+      return true;
     }
     createRace(course, walls) {
       const gp = this.grandPrix, desktopStart = !this.mobile;
@@ -3961,6 +4203,8 @@
       this.race = this.createRace(this.course, wallsForCourse(this.course.id, this.raceReverse));
       this.storyResult = void 0;
       this.resultLapPage = 0;
+      this.scoreRank = 0;
+      this.scoreSaveFailed = false;
       this.race.start();
       this.screen = "race";
     }
@@ -3973,17 +4217,36 @@
     finishRace() {
       if (this.race.phase !== "finished" || this.screen !== "race" && this.screen !== "paused") return;
       if (this.storyChapter) this.finishStoryRace();
-      else if (this.grandPrix) this.grandPrix.scoreRound(this.race);
-      else if (this.race.player.finishedAt !== null && !this.race.endedEarly) {
-        const stored = storage_read(this.bestKey), previous = stored.state === "ok" ? Number(stored.value) : 0;
-        const seconds = this.race.player.finishedAt;
-        this.best = Number.isFinite(previous) && previous > 0 ? Math.min(previous, seconds) : seconds;
-        if (this.best !== previous) {
-          const saved = storage_write(this.bestKey, `${seconds}`);
-          if (saved.state === "error") console.log(`Could not save race time: ${saved.error}`);
+      else {
+        this.grandPrix?.scoreRound(this.race);
+        if (this.race.player.finishedAt !== null && !this.race.endedEarly) {
+          if (!this.mobile) this.recordDesktopScores(this.race.player.finishedAt);
+          else if (!this.grandPrix) this.recordLegacyBest(this.race.player.finishedAt);
         }
       }
       this.screen = "finished";
+    }
+    recordLegacyBest(seconds) {
+      const stored = storage_read(this.bestKey), previous = stored.state === "ok" ? Number(stored.value) : 0;
+      this.best = Number.isFinite(previous) && previous > 0 ? Math.min(previous, seconds) : seconds;
+      if (this.best !== previous) {
+        const saved = storage_write(this.bestKey, `${seconds}`);
+        if (saved.state === "error") console.log(`Could not save race time: ${saved.error}`);
+      }
+    }
+    recordDesktopScores(seconds) {
+      const { race, grandPrix: gp } = this, { difficulty, mode, kartId } = race.options;
+      const aiCount = race.racers.length - 1, player = this.menu.profiles[this.menu.player];
+      const result = this.scores.record({ id: this.course.id, mode, laps: race.laps, difficulty, aiCount, reverse: this.raceReverse }, { seconds, kartId, player });
+      this.best = result.best;
+      this.scoreRank = gp ? 0 : result.rank;
+      this.scoreSaveFailed = !result.saved;
+      if (gp?.finished && gp.skippedRounds === 0) {
+        const total = gp.standings.find((standing) => standing.id === race.player.id).totalTime;
+        const cup = this.scores.record({ id: gp.id, mode: "grand-prix", sprint: gp.sprint, difficulty, aiCount }, { seconds: total, kartId, player });
+        this.scoreRank = cup.rank;
+        this.scoreSaveFailed ||= !cup.saved;
+      }
     }
     back() {
       if (this.menu.dialog) {
@@ -4056,7 +4319,7 @@
       const event = menuData.grandPrix.find((entry) => entry.id === this.menu.grandPrix);
       const rounds = event ? grandPrixCourses(event.id) : [];
       if (!event || rounds.length < 2 || this.menu.players !== 1) return false;
-      this.grandPrix = new GrandPrix(event.name, rounds, this.menu.grandPrixSprint, !this.mobile);
+      this.grandPrix = new GrandPrix(event.name, rounds, this.menu.grandPrixSprint, !this.mobile, event.id);
       this.screen = "gp-ready";
       return true;
     }
@@ -4338,9 +4601,11 @@
             }
           }
         }
-        const stored = storage_read(session.bestKey);
-        const value = stored.state === "ok" ? Number(stored.value) : 0;
-        session.best = Number.isFinite(value) && value > 0 ? value : 0;
+        if (mobile) {
+          const stored = storage_read(session.bestKey);
+          const value = stored.state === "ok" ? Number(stored.value) : 0;
+          session.best = Number.isFinite(value) && value > 0 ? value : 0;
+        }
       }
     }
     const gp = session.grandPrix;

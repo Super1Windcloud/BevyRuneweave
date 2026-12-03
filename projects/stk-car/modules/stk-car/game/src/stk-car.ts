@@ -123,9 +123,11 @@ function refreshUi(): void {
           }
         }
       }
-      const stored = storage_read(session.bestKey);
-      const value = stored.state === "ok" ? Number(stored.value) : 0;
-      session.best = Number.isFinite(value) && value > 0 ? value : 0;
+      if (mobile) {
+        const stored = storage_read(session.bestKey);
+        const value = stored.state === "ok" ? Number(stored.value) : 0;
+        session.best = Number.isFinite(value) && value > 0 ? value : 0;
+      }
     }
   }
   const gp = session.grandPrix;

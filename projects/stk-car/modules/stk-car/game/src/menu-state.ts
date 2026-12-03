@@ -2,6 +2,7 @@ import { menuData } from "./menu-data.js";
 import { sourceText, tr } from "./localization.js";
 import type { PcSession } from "./session.js";
 import { defaultCourse } from "./courses.js";
+import type { ScoreBoard, ScoreMode } from "./scores.js";
 import { cameraPresets, cameraRanges, isCameraOption, type CameraPreset, type CameraProfile } from "./camera-settings.js";
 
 export interface MenuDialog { page: string; title: string; purpose?: string; }
@@ -41,6 +42,13 @@ export class MenuState {
   raceMode = "normal";
   trackSection: typeof trackSections[number] = "races";
   scoreMode = "normal";
+  scoreBoards: ScoreBoard[] = [];
+  get activeScoreMode(): ScoreMode {
+    return this.scoreMode === "tab_time_trial" ? "time-trial" : this.scoreMode === "tab_grand_prix" ? "grand-prix" : "normal";
+  }
+  get selectedScoreBoard(): ScoreBoard | undefined {
+    return this.scoreBoards.find((board) => board.id === this.dialog?.purpose);
+  }
   profiles = ["Player"];
   player = 0;
   players = 1;

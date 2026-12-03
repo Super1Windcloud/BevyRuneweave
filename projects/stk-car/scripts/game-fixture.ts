@@ -43,12 +43,15 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
     scene_render_ready_frame: sceneReadiness && (() => sceneReadiness.frame),
     scene_set_transform_3d: (id: string, ...values: number[]) => { transforms.set(id, values); return true; },
     scene_set_camera_3d: (...values: number[]) => { assert.ok(values.every(Number.isFinite)); cameras.push(values); return true; },
-    storage_read: (key: string) => saved.has(key) ? { state: "ok", value: saved.get(key) } : key === "pc-race-settings-v1" ? { state: "missing" } : { state: "ok", value: "120.4" },
+    storage_read: (key: string) => saved.has(key) ? { state: "ok", value: saved.get(key) }
+      : key === "pc-race-settings-v1" || key.startsWith("scores-v1-") ? { state: "missing" } : { state: "ok", value: "120.4" },
     storage_write: (key: string, value: string) => {
       if (storageWriteFailures.has(key)) return { state: "error", error: "test storage write failed" };
       saved.set(key, value);
       return { state: "ok" };
     },
+    storage_remove: (key: string) => storageWriteFailures.has(key) ? { state: "error", error: "io" }
+      : { state: saved.delete(key) ? "ok" : "missing" },
     window_metrics: () => ({ width, height }),
     window_safe_area: () => ({ leftInset: geometry.leftInset, rightInset: geometry.rightInset, topInset: 0, bottomInset: 0 }),
     input_primary_pointer: () => ({ pressed: false, justPressed: false, x: 0, y: 0, viewportWidth: width * 800 / height, viewportHeight: 800 }),

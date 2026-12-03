@@ -9,6 +9,7 @@ import { wallsForCourse, type SceneWalls } from "./scene-walls.js";
 import { defaultBindings, parseBindings, type KeyBindings } from "./keyboard.js";
 import { defaultCameraSettings, parseCameraSettings, type CameraSettings } from "./camera-settings.js";
 import { evaluateStoryRace, storyChapters, storyStorageKey, storyUnlocked, type StoryChapter, type StoryProgress, type StoryResult } from "./story.js";
+import { ScoreStore, type ScoreRules } from "./scores.js";
 
 export type Screen = "main" | "kart" | "setup" | "tracks" | "track-info" | "scene-preview" | "options" | "help" | "notice" | "menu" | "race" | "paused" | "finished" | "downloading" | "scene-loading" | "gp-ready";
 export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; keyboard: KeyBindings; camera: CameraSettings; }
@@ -39,6 +40,8 @@ export class PcSession {
   settings = defaultSettings();
   race = new Race(new Circuit(defaultCourse.route), defaultCourse.pickups, defaultCourse.defaultLaps);
   best = 0;
+  scoreRank = 0;
+  scoreSaveFailed = false;
   noticeTitle = "";
   noticeText = "";
   resourceText = "";
@@ -51,10 +54,42 @@ export class PcSession {
   storySaveFailed = false;
   menu = new MenuState();
   menuHistory: { screen: Screen; page: string }[] = [];
-  constructor(private readonly mobile = false) {}
+  constructor(private readonly mobile = false, readonly scores = new ScoreStore()) {}
   get course() { return this.storyChapter?.course ?? this.grandPrix?.course ?? courseFor(this.settings.trackId) ?? defaultCourse; }
   get raceReverse(): boolean { return this.storyChapter ? !!this.storyChapter.reverse : !this.grandPrix && this.settings.reverse; }
   get bestKey(): string { return `pc-${this.course.id}-${this.settings.mode}-${this.settings.laps}-${this.settings.reverse ? "reverse" : "forward"}-${this.settings.difficulty}`; }
+  get trackScoreRules(): ScoreRules {
+    const { trackId, mode, laps, difficulty, reverse, aiCount } = this.settings;
+    return { id: trackId, mode, laps, difficulty, reverse, aiCount: mode === "time-trial" ? 0 : aiCount };
+  }
+  openScores(): void {
+    this.openMenu("high_score_selection");
+    if (!this.mobile) this.refreshScores();
+  }
+  refreshScores(): void {
+    delete this.menu.listPages["gui:high_score_selection:high_scores_list"];
+    this.menu.scoreBoards = this.scores.list(this.menu.activeScoreMode);
+  }
+  prepareScoreRace(rules: ScoreRules): boolean {
+    const { difficulty, aiCount } = rules;
+    this.grandPrix = undefined; this.storyChapter = undefined; this.storyResult = undefined;
+    this.menu.players = 1;
+    this.settings.difficulty = difficulty;
+    this.settings.aiCount = aiCount;
+    this.menu.close();
+    if (rules.mode === "grand-prix") {
+      this.menu.grandPrix = rules.id;
+      this.menu.grandPrixSprint = rules.sprint;
+      this.settings.mode = this.menu.raceMode = "normal";
+      return this.beginGrandPrix();
+    }
+    this.settings.trackId = this.menu.track = rules.id;
+    this.settings.mode = this.menu.raceMode = rules.mode;
+    this.settings.laps = rules.laps;
+    this.settings.reverse = rules.reverse;
+    delete this.menu.values["track_info:ai-spinner"];
+    return true;
+  }
   createRace(course: Course, walls?: SceneWalls): Race {
     const gp = this.grandPrix, desktopStart = !this.mobile;
     const route = this.raceReverse ? [...course.route].reverse() : course.route;
@@ -72,6 +107,8 @@ export class PcSession {
     this.race = this.createRace(this.course, wallsForCourse(this.course.id, this.raceReverse));
     this.storyResult = undefined;
     this.resultLapPage = 0;
+    this.scoreRank = 0;
+    this.scoreSaveFailed = false;
     this.race.start(); this.screen = "race";
   }
   get canEndRaceEarly(): boolean {
@@ -83,17 +120,36 @@ export class PcSession {
   finishRace(): void {
     if (this.race.phase !== "finished" || (this.screen !== "race" && this.screen !== "paused")) return;
     if (this.storyChapter) this.finishStoryRace();
-    else if (this.grandPrix) this.grandPrix.scoreRound(this.race);
-    else if (this.race.player.finishedAt !== null && !this.race.endedEarly) {
-      const stored = storage_read(this.bestKey), previous = stored.state === "ok" ? Number(stored.value) : 0;
-      const seconds = this.race.player.finishedAt;
-      this.best = Number.isFinite(previous) && previous > 0 ? Math.min(previous, seconds) : seconds;
-      if (this.best !== previous) {
-        const saved = storage_write(this.bestKey, `${seconds}`);
-        if (saved.state === "error") console.log(`Could not save race time: ${saved.error}`);
+    else {
+      this.grandPrix?.scoreRound(this.race);
+      if (this.race.player.finishedAt !== null && !this.race.endedEarly) {
+        if (!this.mobile) this.recordDesktopScores(this.race.player.finishedAt);
+        else if (!this.grandPrix) this.recordLegacyBest(this.race.player.finishedAt);
       }
     }
     this.screen = "finished";
+  }
+  private recordLegacyBest(seconds: number): void {
+    const stored = storage_read(this.bestKey), previous = stored.state === "ok" ? Number(stored.value) : 0;
+    this.best = Number.isFinite(previous) && previous > 0 ? Math.min(previous, seconds) : seconds;
+    if (this.best !== previous) {
+      const saved = storage_write(this.bestKey, `${seconds}`);
+      if (saved.state === "error") console.log(`Could not save race time: ${saved.error}`);
+    }
+  }
+  private recordDesktopScores(seconds: number): void {
+    const { race, grandPrix: gp } = this, { difficulty, mode, kartId } = race.options;
+    const aiCount = race.racers.length - 1, player = this.menu.profiles[this.menu.player];
+    const result = this.scores.record({ id: this.course.id, mode, laps: race.laps, difficulty, aiCount, reverse: this.raceReverse }, { seconds, kartId, player });
+    this.best = result.best;
+    this.scoreRank = gp ? 0 : result.rank;
+    this.scoreSaveFailed = !result.saved;
+    if (gp?.finished && gp.skippedRounds === 0) {
+      const total = gp.standings.find((standing) => standing.id === race.player.id)!.totalTime;
+      const cup = this.scores.record({ id: gp.id, mode: "grand-prix", sprint: gp.sprint, difficulty, aiCount }, { seconds: total, kartId, player });
+      this.scoreRank = cup.rank;
+      this.scoreSaveFailed ||= !cup.saved;
+    }
   }
   back(): void {
     if (this.menu.dialog) { this.menu.close(); return; }
@@ -150,7 +206,7 @@ export class PcSession {
     const event = menuData.grandPrix.find((entry) => entry.id === this.menu.grandPrix);
     const rounds = event ? grandPrixCourses(event.id) : [];
     if (!event || rounds.length < 2 || this.menu.players !== 1) return false;
-    this.grandPrix = new GrandPrix(event.name, rounds, this.menu.grandPrixSprint, !this.mobile);
+    this.grandPrix = new GrandPrix(event.name, rounds, this.menu.grandPrixSprint, !this.mobile, event.id);
     this.screen = "gp-ready";
     return true;
   }

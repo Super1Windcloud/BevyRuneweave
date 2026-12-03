@@ -94,11 +94,24 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   else if (id === "rand-gp") { m.grandPrix = menuData.grandPrix[0].id; go("gp_info"); }
   else if (id.startsWith("group:") || id.startsWith("filter:")) { m.values[m.key("group")] = id.split(":")[1]; m.listPages = {}; }
   else if (id.startsWith("score-mode:")) { m.scoreMode = id.slice(11); }
-  else if (id.startsWith("tab_") && page === "high_score_selection") { m.scoreMode = id; }
+  else if (id.startsWith("tab_") && page === "high_score_selection") {
+    m.scoreMode = id;
+    if (!mobile) { session.refreshScores(); m.status = ""; }
+  }
   else if (id.startsWith("tab_") && page === "addons_screen") { m.values["addon-category"] = id; }
   else if (id.startsWith("resolution:")) { m.values.resolution = id.slice(11); m.preview(); }
-  else if (id.startsWith("score:")) popup("high_score_info_dialog", sourceText(m.selectedTrack.name));
-  else if (id === "remove-all") popup("confirm_dialog", tr("Clear high scores?", "清空最高成绩？"), "clear-scores");
+  else if (id.startsWith("score:")) {
+    if (mobile) popup("high_score_info_dialog", sourceText(m.selectedTrack.name));
+    else {
+      const board = m.scoreBoards.find((board) => board.id === id.slice(6));
+      if (board) popup("high_score_info_dialog", tr("High Scores", "最高成绩"), board.id);
+    }
+  } else if (!mobile && page === "high_score_info_dialog" && m.selectedScoreBoard && id === "start") {
+    if (session.prepareScoreRace(m.selectedScoreBoard.rules)) { start(); return; }
+  } else if (!mobile && page === "high_score_info_dialog" && m.selectedScoreBoard && id === "remove") {
+    popup("confirm_dialog", tr("Remove the scores for this race setup?", "删除该比赛设置下的成绩？"), m.selectedScoreBoard.id);
+  } else if (id === "remove-all") popup("confirm_dialog", mobile ? tr("Clear high scores?", "清空最高成绩？")
+    : tr("Clear the PC leaderboards?", "清空 PC 排行榜？"), "clear-scores");
   else if (id.startsWith("achievement:")) { m.achievement = Number(id.slice(12)); popup("achievement_progress_dialog", sourceText(menuData.achievements[m.achievement]?.name ?? "Achievements")); }
   else if (id.startsWith("language:")) {
     session.settings.language = id.slice(9) as typeof session.settings.language; setUiLanguage(session.settings.language);
@@ -176,6 +189,12 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   } else if (m.dialog && id === "confirm") {
     const purpose = m.dialog.purpose;
     if (purpose === "quit") { app_request_exit(); m.close(); }
+    else if (!mobile && m.page === "high_score_selection" && (purpose === "clear-scores" || m.selectedScoreBoard)) {
+      const saved = purpose === "clear-scores" ? session.scores.clear() : session.scores.remove(m.selectedScoreBoard!);
+      m.close();
+      session.refreshScores();
+      if (!saved) m.status = tr("Some scores could not be removed. Try again.", "部分成绩删除失败，请重试。");
+    }
     else if (purpose === "delete-player" && m.profiles.length > 1) { m.profiles.splice(m.player, 1); m.player = 0; m.close(); }
     else { m.close(); m.preview(); }
   } else if (!mobile && bindingAction(session) && (id === "assignEsc" || id === "assignNone")) assignBinding(session, id === "assignEsc" ? "Escape" : null);

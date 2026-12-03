@@ -23,9 +23,10 @@ interface Standing {
 export class GrandPrix {
   roundIndex = 0;
   completedRounds = 0;
+  skippedRounds = 0;
   private standingsById = new Map<string, Standing>();
 
-  constructor(readonly name: string, readonly rounds: readonly Course[], readonly sprint: boolean, readonly desktopRules = true) {}
+  constructor(readonly name: string, readonly rounds: readonly Course[], readonly sprint: boolean, readonly desktopRules = true, readonly id = "") {}
 
   get course(): Course { return this.rounds[this.roundIndex]; }
   get finished(): boolean { return this.completedRounds === this.rounds.length; }
@@ -35,6 +36,7 @@ export class GrandPrix {
 
   scoreRound(race: Race): void {
     if (this.completedRounds !== this.roundIndex || race.phase !== "finished") return;
+    if (race.endedEarly) this.skippedRounds++;
     const points = this.desktopRules ? desktopPoints[race.racers.length - 1] : mobilePoints;
     race.ranking.forEach((racer, rank) => {
       const standing = this.standingsById.get(racer.id) ??

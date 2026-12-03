@@ -15,6 +15,7 @@ import { grandPrixCourses } from "./grand-prix.js";
 import { bindingRows } from "./keyboard.js";
 import { appTitle, isSourceStoryIcon, isSourceWordmark } from "./branding.js";
 import { storyChapters, storyGoal, storyUnlocked } from "./story.js";
+import type { ScoreEntry, ScoreRules } from "./scores.js";
 
 export interface MenuButton {
   id: string; action: () => void; base: number[];
@@ -96,6 +97,25 @@ export function mountStoryIcon(id: string, parent: string, rect: Rect): void {
 }
 interface Item { id: string; text: string; image?: string; selected?: boolean; }
 
+function scoreCourseName(rules: ScoreRules): string {
+  const name = rules.mode === "grand-prix" ? menuData.grandPrix.find((event) => event.id === rules.id)?.name : courseFor(rules.id)?.name;
+  return sourceText(name ?? rules.id);
+}
+function scoreDifficulty(difficulty: number): string {
+  return tr(["Novice", "Intermediate", "Expert", "SuperTux"][difficulty], ["新手", "中级", "专家", "超级"][difficulty]);
+}
+function scoreFormat(rules: ScoreRules): string {
+  if (rules.mode === "grand-prix") return rules.sprint ? tr("One lap per race", "每站一圈") : tr("Track laps", "赛道默认圈数");
+  return tr(`${rules.laps} laps · ${rules.reverse ? "Reverse" : "Forward"}`, `${rules.laps} 圈 · ${rules.reverse ? "反向" : "正向"}`);
+}
+function scoreRows(entries: ScoreEntry[]): Item[] {
+  return entries.map((entry, index) => {
+    const kart = trackData.karts.find((kart) => kart.id === entry.kartId)!;
+    const name = !entry.player || entry.player === "Player" ? tr("Player", "玩家") : entry.player;
+    return { id: `rank:${index + 1}`, text: `${index + 1}.  ${name} · ${kart.name} · ${formatTime(entry.seconds)}`, image: kart.icon };
+  });
+}
+
 export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHost, changed: () => void, start: () => void): boolean {
   if (!["kart", "setup", "tracks", "track-info", "menu", "options", "help"].includes(session.screen) && !(session.screen === "main" && session.menu.dialog)) return false;
   const m = session.menu, page = menuPageFor(session);
@@ -155,6 +175,18 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     if (id === "actions") return bindingRows(session.settings.keyboard, mobile);
     if (id === "achievements_list") return menuData.achievements.map((item, index) => ({ id: `achievement:${index}`, text: `${sourceText(item.name)}                           0%` }));
     if (id === "tracks" && currentPage === "edit_gp") return m.draftTracks.map((id, index) => ({ id: `draft-row:${index}`, text: `${index + 1}.  ${sourceText(menuData.tracks.find((track) => track.id === id)?.name ?? id)}`, selected: m.selectedRow === index }));
+    if (!mobile && id === "high_scores_list") return m.scoreBoards.map(({ id, entries, rules }) => ({
+      id: `score:${id}`, text: [scoreCourseName(rules), scoreDifficulty(rules.difficulty), tr(`${rules.aiCount + 1} karts`, `${rules.aiCount + 1} 辆车`),
+        scoreFormat(rules), formatTime(entries[0].seconds)].join(" · "),
+    }));
+    if (!mobile && id === "high_score_list") return scoreRows(m.selectedScoreBoard?.entries ?? []);
+    if (!mobile && id === "highscore_entries") {
+      if (!playableTrack || !["normal", "time-trial"].includes(m.raceMode)) return [];
+      const entries = m.raceMode === "normal" && m.number("ai-spinner", session) > 3 ? [] : scoreRows(session.scores.entries(session.trackScoreRules));
+      const legacy = storage_read(session.bestKey), seconds = legacy.state === "ok" ? Number(legacy.value) : 0;
+      if (Number.isFinite(seconds) && seconds > 0) entries.push({ id: "legacy-score", text: tr(`Legacy best · ${formatTime(seconds)}`, `旧版最佳 · ${formatTime(seconds)}`) });
+      return entries;
+    }
     if (["high_scores_list", "highscore_entries", "high_score_list"].includes(id)) {
       const stored = storage_read(session.bestKey), best = stored.state === "ok" ? Number(stored.value) : 0;
       return Number.isFinite(best) && best > 0 ? [{ id: `score:${session.course.id}`, text: `${sourceText(session.course.name)}     ${sourceText(session.settings.mode === "normal" ? "Normal Race" : "Time Trial")}     ${formatTime(best)}` }] : [];
@@ -167,6 +199,18 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     if (mobile && currentPage === "options_input" && id === "help1") return tr("Tap a device to view its controls.", "点击设备查看操作方式。");
     if (mobile && currentPage === "options_input" && id === "help2") return tr("Hold either arrow to steer. Use another finger for the action buttons.", "按住左右方向键转向，另一根手指可同时操作技能按钮。");
     if (m.dialog && id === "title") return m.dialog.title;
+    const score = currentPage === "high_score_info_dialog" ? m.selectedScoreBoard?.rules : undefined;
+    if (score) {
+      const labels: Record<string, string> = {
+        name: scoreCourseName(score),
+        "track-name": score.mode === "grand-prix" ? tr("Grand Prix", "大奖赛") : score.mode === "time-trial" ? tr("Time Trial", "计时赛") : tr("Normal Race", "普通赛"),
+        difficulty: tr(`Difficulty · ${scoreDifficulty(score.difficulty)}`, `难度 · ${scoreDifficulty(score.difficulty)}`),
+        "num-karts": tr(`Karts · ${score.aiCount + 1}`, `赛车数 · ${score.aiCount + 1}`),
+        "num-laps": scoreFormat(score),
+        reverse: "",
+      };
+      return labels[id] ?? sourceText(fallback);
+    }
     if (id === "name" && currentPage === "track_info" || id === "selected_track") return sourceText(m.selectedTrack.name);
     if (id === "author") return m.selectedTrack.designer;
     if (id === "title" && currentPage === "options_device") return tr("Keyboard 0", "键盘 0");
@@ -242,6 +286,13 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       }
       if (node.tag === "icon" || node.tag === "icon-button") {
         let icon = a.icon;
+        if (currentPage === "high_score_info_dialog" && logical === "track_screenshot" && m.selectedScoreBoard) {
+          const rules = m.selectedScoreBoard.rules;
+          const trackId = rules.mode === "grand-prix" ? menuData.grandPrix.find((event) => event.id === rules.id)?.tracks[0] : rules.id;
+          const preview = menuData.tracks.find((track) => track.id === trackId)?.image;
+          if (preview) picture(id, preview, r);
+          return;
+        }
         if (!icon && ["screenshot", "track_screenshot"].includes(logical)) icon = m.selectedTrack.image;
         if (node.tag === "icon" && icon) {
           if (isSourceWordmark(icon)) {
@@ -262,7 +313,11 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       const attributes = mobile && currentPage === "high_score_selection" && node.attributes.id === "race_mode"
         ? { ...node.attributes, height: `${44 / scale + 10}` }
         : node.attributes;
-      return { ...node, attributes, children: node.children.filter((child) => !(currentPage === "track_info" && child.attributes.id === "ai-blue-div" && m.raceMode !== "soccer")).map(filtered) };
+      const children = node.children.filter((child) => {
+        if (currentPage === "track_info" && child.attributes.id === "ai-blue-div" && m.raceMode !== "soccer") return false;
+        return mobile || currentPage !== "high_score_selection" || !["tab_egg_hunt", "tab_lap_trial"].includes(child.attributes.id);
+      });
+      return { ...node, attributes, children: children.map(filtered) };
     };
     draw(guiLayout(filtered(currentPage === "karts" && !mobile ? kartMenuSource() : source), rect, scale));
   }
@@ -336,9 +391,17 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
   }
   function drawList(id: string, logical: string, list: Item[], r: Rect, currentPage: string): void {
     spawn(`${id}:background`, "node", "root", { ...position(r), background: [1, 1, 1, 0.3] });
-    const rowHeight = 38 * scale, capacity = Math.max(1, Math.floor((r.height - (list.length * rowHeight > r.height ? 28 * scale : 0)) / rowHeight));
+    const scoreEntries = !mobile && ["high_score_list", "highscore_entries"].includes(logical);
+    const rowHeight = (scoreEntries ? 30 : 38) * scale, capacity = Math.max(1, Math.floor((r.height - (list.length * rowHeight > r.height ? 28 * scale : 0)) / rowHeight));
     const offset = (m.listPages[id] ?? 0) * capacity;
-    list.slice(offset, offset + capacity).forEach((item, index) => { button(menuWidgetId(currentPage, item.id), { x: r.x + 5 * scale, y: r.y + index * rowHeight, width: r.width - 10 * scale, height: rowHeight }, item.text, action(item.id), { selected: item.selected, horizontal: true, image: item.image }); });
+    list.slice(offset, offset + capacity).forEach((item, index) => {
+      const itemId = menuWidgetId(currentPage, item.id), row = { x: r.x + 5 * scale, y: r.y + index * rowHeight, width: r.width - 10 * scale, height: rowHeight };
+      if (scoreEntries) {
+        const iconWidth = item.image ? rowHeight : 0;
+        if (item.image) picture(`${itemId}:kart`, item.image, { ...row, width: iconWidth });
+        text(itemId, item.text, { ...row, x: row.x + iconWidth, width: row.width - iconWidth }, 16 * scale, ink, "left");
+      } else button(itemId, row, item.text, action(item.id), { selected: item.selected, horizontal: true, image: item.image });
+    });
     if (!list.length) text(`${id}:empty`, logical.includes("score") ? tr("No high scores yet", "暂无最高成绩")
       : sourceText(["server_list", "friends_list", "users"].includes(logical) ? "Not connected" : "No items available"), r, 18 * scale);
     if (list.length > capacity) pagination(id, r, Math.ceil(list.length / capacity));

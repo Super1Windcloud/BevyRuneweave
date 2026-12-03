@@ -150,7 +150,7 @@ function mountMainMenu(session: PcSession, act: (action: () => void) => () => vo
     ["options", tr("Options", "选项"), "main_options", act(() => session.open("options"))],
     ["help", tr("Help", "帮助"), "main_help", act(() => session.open("help"))],
     ["tutorial", tr("Tutorial", "教程"), "tutorial", act(() => session.open("help"))],
-    ["highscores", tr("Scores", "最高成绩"), "crown", open("high_score_selection")],
+    ["highscores", tr("Scores", "最高成绩"), "crown", act(() => session.openScores())],
     ["achievements", tr("Awards", "成就"), "gp_copy", open("profile_achievements")],
     ["gpeditor", tr("GP Editor", "编辑赛程"), "gpeditor", open("grand_prix_editor")],
     ["about", tr("About", "关于"), "main_about", open("credits")],
@@ -235,6 +235,8 @@ function mountRaceResults(session: PcSession, layout: Layout, changed: () => voi
   if (!mobile && !race.endedEarly && session.best > 0) {
     label("result-best", "result-standings", tr(`Personal best · ${formatTime(session.best)}`, `个人最佳 · ${formatTime(session.best)}`), 16, { margin: 5 });
   }
+  if (session.scoreSaveFailed) label("result-score-error", "result-standings", tr("Could not save the score", "成绩保存失败"), 16, { margin: 5 });
+  else if (session.scoreRank) label("result-score-rank", "result-standings", tr(`Leaderboard · #${session.scoreRank}`, `排行榜 · 第 ${session.scoreRank} 名`), 16, { margin: 5 });
   node("result-laps", "result-body", { ...card, width: lapsWidth });
   const fastest = Math.min(...race.lapTimes), pageSize = Math.max(1, Math.floor((bodyHeight - 90) / 23));
   const lapTitle = mobile || !Number.isFinite(fastest) ? tr("Lap Times", "分圈用时")
@@ -301,6 +303,8 @@ function mountGrandPrix(session: PcSession, layout: Layout, changed: () => void,
     });
   }
   if (ready) label("resource-status", "gp-panel", session.resourceText, 14, { position: "absolute", left: 12, bottom: 58 });
+  if (!ready && session.scoreSaveFailed) label("gp-score-error", "gp-panel", tr("Could not save the score", "成绩保存失败"), 16, { position: "absolute", left: 12, bottom: 58 });
+  else if (completed && session.scoreRank) label("gp-score-rank", "gp-panel", tr(`Leaderboard · #${session.scoreRank}`, `排行榜 · 第 ${session.scoreRank} 名`), 16, { position: "absolute", left: 12, bottom: 58 });
   const leave = () => { session.leaveGrandPrix(); changed(); };
   const footer = { position: "absolute", bottom: 8, width: Math.floor((width - 34) / 2), height: 44, padding: 4 };
   button("gp-exit", "gp-panel", completed ? tr("Back to Grand Prix", "返回大奖赛") : tr("Leave Grand Prix", "退出大奖赛"), leave, { ...footer, left: 12 });
