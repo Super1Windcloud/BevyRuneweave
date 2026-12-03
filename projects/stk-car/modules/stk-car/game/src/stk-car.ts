@@ -429,17 +429,7 @@ function updateGame(frameDt: number): void {
     controls.useItem = pendingItem; controls.rescue = pendingRescue;
     race.step(fixedStep, controls); pendingItem = false; pendingRescue = false; accumulator -= fixedStep;
     if (session.race.phase === "finished") {
-      if (session.storyChapter) session.finishStoryRace();
-      else if (session.grandPrix) session.grandPrix.scoreRound(session.race);
-      else {
-        const stored = storage_read(session.bestKey), best = stored.state === "ok" ? Number(stored.value) : 0;
-        if (!Number.isFinite(best) || best <= 0 || session.race.elapsed < best) {
-          session.best = session.race.elapsed;
-          const saved = storage_write(session.bestKey, `${session.best}`);
-          if (saved.state === "error") console.log(`Could not save race time: ${saved.error}`);
-        }
-      }
-      session.screen = "finished"; refreshUi(); break;
+      session.finishRace(); refreshUi(); break;
     }
   }
   render(accumulator / fixedStep, dt); uiClock += dt;

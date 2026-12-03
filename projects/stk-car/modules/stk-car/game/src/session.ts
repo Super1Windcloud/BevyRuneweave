@@ -74,6 +74,27 @@ export class PcSession {
     this.resultLapPage = 0;
     this.race.start(); this.screen = "race";
   }
+  get canEndRaceEarly(): boolean {
+    return !this.mobile && !this.storyChapter && this.screen === "paused" && this.race.canEndEarly;
+  }
+  endRaceEarly(): void {
+    if (this.canEndRaceEarly && this.race.endEarly()) this.finishRace();
+  }
+  finishRace(): void {
+    if (this.race.phase !== "finished" || (this.screen !== "race" && this.screen !== "paused")) return;
+    if (this.storyChapter) this.finishStoryRace();
+    else if (this.grandPrix) this.grandPrix.scoreRound(this.race);
+    else if (this.race.player.finishedAt !== null && !this.race.endedEarly) {
+      const stored = storage_read(this.bestKey), previous = stored.state === "ok" ? Number(stored.value) : 0;
+      const seconds = this.race.player.finishedAt;
+      this.best = Number.isFinite(previous) && previous > 0 ? Math.min(previous, seconds) : seconds;
+      if (this.best !== previous) {
+        const saved = storage_write(this.bestKey, `${seconds}`);
+        if (saved.state === "error") console.log(`Could not save race time: ${saved.error}`);
+      }
+    }
+    this.screen = "finished";
+  }
   back(): void {
     if (this.menu.dialog) { this.menu.close(); return; }
     if (this.storyChapter && this.screen === "finished") { this.returnToStory(); return; }
@@ -129,7 +150,7 @@ export class PcSession {
     const event = menuData.grandPrix.find((entry) => entry.id === this.menu.grandPrix);
     const rounds = event ? grandPrixCourses(event.id) : [];
     if (!event || rounds.length < 2 || this.menu.players !== 1) return false;
-    this.grandPrix = new GrandPrix(event.name, rounds, this.menu.grandPrixSprint);
+    this.grandPrix = new GrandPrix(event.name, rounds, this.menu.grandPrixSprint, !this.mobile);
     this.screen = "gp-ready";
     return true;
   }
@@ -138,18 +159,20 @@ export class PcSession {
     this.screen = "menu";
     this.menu.show("gp_info");
   }
-  chooseNewRace(): void {
+  chooseNewRace(reselectKart = true): void {
     this.grandPrix = undefined;
     this.storyChapter = undefined;
     this.storyResult = undefined;
     this.screen = "main"; this.menu.show("");
-    this.openMenu("karts", "kart");
+    this.menu.players = 1;
+    if (reselectKart) this.openMenu("karts", "kart");
+    else this.openMenu("race_setup", "setup");
   }
-  chooseRaceTrack(): void {
-    this.chooseNewRace();
+  chooseRaceTrack(reselectKart = true): void {
+    this.chooseNewRace(reselectKart);
     this.menu.raceMode = this.settings.mode;
     this.menu.trackSection = "races";
-    this.openMenu("race_setup", "setup");
+    if (reselectKart) this.openMenu("race_setup", "setup");
     this.openMenu("tracks_and_gp", "tracks");
   }
   openMenu(page: string, screen: Screen = "menu"): void {

@@ -35,7 +35,7 @@ export class GameAudio {
     const pauseChanged = this.paused !== paused;
     let source: string = inRace ? session.course.music : trackData.audio.menu;
     if (screen === "finished") {
-      const won = session.storyResult?.passed ?? race.rank === 1;
+      const won = session.storyResult?.passed ?? (!race.endedEarly && race.rank === 1);
       source = won ? trackData.audio.result : trackData.audio.lose;
     }
     resources.ensure([source], -10);

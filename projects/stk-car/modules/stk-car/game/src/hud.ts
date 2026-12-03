@@ -170,11 +170,49 @@ function heading(title: string, subtitle: string): void {
 function centeredPanel(id: string, spec: Record<string, unknown> = {}): void {
   node(id, "root", { position: "absolute", left: "14%", top: "23%", width: "72%", height: "62%", padding: 22, gap: 16, background: panel, borderRadius: 18, flexDirection: "column", ...spec });
 }
-function mountTouchResults(session: PcSession, layout: Layout, changed: () => void, start: () => void): void {
-  const { race } = session, width = layout.width - layout.left - layout.right, height = layout.height - layout.top - layout.bottom;
+function mountPauseMenu(session: PcSession, layout: Layout, changed: () => void, start: () => void): void {
+  const { mobile } = layout, gp = session.grandPrix, story = session.storyChapter;
+  const actions: { id: string; title: string; icon: string; run: () => void }[] = [];
+  const add = (id: string, title: string, icon: string, run: () => void) => actions.push({ id, title, icon, run });
+  const refresh = (run: () => void) => () => { run(); changed(); };
+  heading(tr("Paused", "已暂停"), tr("Race clock is stopped", "比赛计时已暂停"));
+  add("resume", mobile ? tr("Resume Race", "继续比赛") : tr("Resume", "继续比赛"), "ui/back.png", refresh(() => { session.screen = "race"; }));
+  if (mobile || !gp) add("restart-race", mobile ? tr("Restart Race", "重新比赛") : tr("Restart", "重新比赛"), "ui/restart.png", start);
+  if (!gp && !story) add("new-race", tr("New Race", "新的比赛"), "ui/menu_race.png", refresh(() => session.chooseNewRace(mobile)));
+  if (session.canEndRaceEarly) add("end-race", gp ? tr("End Round", "结束本站") : tr("End Race", "结束比赛"), "ui/green_check.png", refresh(() => session.endRaceEarly()));
+  if (!mobile) {
+    add("pause-options", tr("Options", "选项"), "ui/main_options.png", refresh(() => session.open("options")));
+    add("pause-help", tr("Help", "帮助"), "ui/main_help.png", refresh(() => session.open("help")));
+  }
+  const exit = story ? tr("Chapters", "返回章节") : gp ? tr("Leave Grand Prix", "退出大奖赛")
+    : mobile ? tr("Exit to Menu", "返回主菜单") : tr("Main Menu", "主菜单");
+  add("leave-race", exit, "ui/main_quit.png", refresh(() => {
+    if (story) session.returnToStory(); else if (gp) session.leaveGrandPrix(); else session.screen = "main";
+  }));
+  if (mobile) {
+    centeredPanel("pause-panel", { flexDirection: "row", alignItems: "center", height: "50%", top: "30%", justifyContent: "space-between" });
+    for (const action of actions) button(action.id, "pause-panel", action.title, action.run, { width: `${96 / actions.length}%` }, action.icon);
+    return;
+  }
+  const x = layout.width * 0.1, y = layout.height * 0.3, width = layout.width * 0.8, height = layout.height * 0.54;
+  node("pause-panel", "root", { ...absolute({ x, y, width, height }), background: panel, borderRadius: 18 });
+  const columns = Math.ceil(actions.length / 2), padding = 12, gap = 8;
+  const tileWidth = (width - padding * 2 - gap * (columns - 1)) / columns, tileHeight = (height - padding * 2 - gap) / 2;
+  actions.forEach((action, index) => {
+    const bounds = { x: padding + (index % columns) * (tileWidth + gap), y: padding + Math.floor(index / columns) * (tileHeight + gap),
+      width: tileWidth, height: tileHeight };
+    button(action.id, "pause-panel", action.title, action.run, { ...absolute(bounds), padding: 8 }, tileWidth >= 130 ? action.icon : undefined);
+    buttons[buttons.length - 1].bounds = { ...bounds, x: x + bounds.x, y: y + bounds.y };
+  });
+}
+function mountRaceResults(session: PcSession, layout: Layout, changed: () => void, start: () => void): void {
+  const { race } = session, { mobile } = layout;
+  const inset = mobile ? 0 : Math.min(84, layout.width * 0.06);
+  const left = layout.left + inset, top = layout.top + inset * 0.5;
+  const width = layout.width - layout.left - layout.right - inset * 2, height = layout.height - layout.top - layout.bottom - inset;
   const gap = 10, standingsWidth = Math.floor((width - gap) * 0.55), lapsWidth = width - gap - standingsWidth;
   const bodyHeight = height - 108;
-  node("results-panel", "root", { position: "absolute", left: layout.left, top: layout.top, width, height });
+  node("results-panel", "root", { position: "absolute", left, top, width, height });
   const surface = [0.05, 0.09, 0.14, 0.94];
   node("result-header", "results-panel", { width, height: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 10, background: surface, borderRadius: 10 });
   label("title", "result-header", tr("Race Results", "比赛结果"), 23);
@@ -190,11 +228,19 @@ function mountTouchResults(session: PcSession, layout: Layout, changed: () => vo
     node(id, "result-standings", { width: "100%", height: rowHeight, flexDirection: "row", alignItems: "center", justifyContent: "space-between",
       padding: 2, borderRadius: 5, background: player ? [0.46, 0.28, 0.06, 0.9] : [0, 0, 0, 0] });
     label(`result-${index}`, id, `${index + 1}.  ${kart?.name ?? racer.kartId}${player ? tr(" (You)", "（你）") : ""}`, 16);
-    label(`result-time-${index}`, id, racer.finishedAt === null ? tr("Racing", "比赛中") : formatTime(racer.finishedAt), 16);
+    const time = racer.finishedAt !== null ? formatTime(racer.finishedAt) : mobile ? tr("Racing", "比赛中")
+      : player && race.endedEarly ? tr("DNF", "未完赛") : `≈ ${formatTime(race.resultTime(racer, index))}`;
+    label(`result-time-${index}`, id, time, 16);
+  }
+  if (!mobile && !race.endedEarly && session.best > 0) {
+    label("result-best", "result-standings", tr(`Personal best · ${formatTime(session.best)}`, `个人最佳 · ${formatTime(session.best)}`), 16, { margin: 5 });
   }
   node("result-laps", "result-body", { ...card, width: lapsWidth });
-  label("result-laps-title", "result-laps", tr("Lap Times", "分圈用时"), 19, { margin: 2 });
   const fastest = Math.min(...race.lapTimes), pageSize = Math.max(1, Math.floor((bodyHeight - 90) / 23));
+  const lapTitle = mobile || !Number.isFinite(fastest) ? tr("Lap Times", "分圈用时")
+    : tr(`Fastest lap · ${formatTime(fastest)}`, `最快圈 · ${formatTime(fastest)}`);
+  label("result-laps-title", "result-laps", lapTitle, 19, { margin: 2 });
+  if (!mobile && !race.lapTimes.length) label("result-laps-empty", "result-laps", tr("No completed laps", "没有完成的圈"), 16);
   const pages = Math.max(1, Math.ceil(race.lapTimes.length / pageSize));
   const page = Math.min(session.resultLapPage, pages - 1);
   session.resultLapPage = page;
@@ -212,11 +258,13 @@ function mountTouchResults(session: PcSession, layout: Layout, changed: () => vo
     button("result-laps-next", "result-lap-pages", "›", turnPage(1), { width: 44, height: 44, padding: 0 });
   }
   node("result-actions", "results-panel", { position: "absolute", bottom: 0, width, height: 48, flexDirection: "row", gap });
-  const actionStyle = { width: Math.floor((width - gap * 3) / 4), height: 48, padding: 4 };
+  const firstAction = buttons.length, buttonWidth = Math.floor((width - gap * 3) / 4);
+  const actionStyle = { width: buttonWidth, height: 48, padding: 4 };
   button("race-again", "result-actions", tr("Race Again", "再来一局"), start, actionStyle);
-  button("change-track", "result-actions", tr("Change Track", "更换赛道"), () => { session.chooseRaceTrack(); changed(); }, actionStyle);
-  button("choose-new-race", "result-actions", tr("New Race", "新的比赛"), () => { session.chooseNewRace(); changed(); }, actionStyle);
+  button("change-track", "result-actions", tr("Change Track", "更换赛道"), () => { session.chooseRaceTrack(mobile); changed(); }, actionStyle);
+  button("choose-new-race", "result-actions", tr("New Race", "新的比赛"), () => { session.chooseNewRace(mobile); changed(); }, actionStyle);
   button("result-menu", "result-actions", tr("Main Menu", "主菜单"), () => { session.screen = "main"; changed(); }, actionStyle);
+  if (!mobile) setRowBounds(firstAction, { x: left, y: top + height - 48, width, height: 48 }, buttonWidth);
 }
 function mountGrandPrix(session: PcSession, layout: Layout, changed: () => void, start: () => void): string {
   const gp = session.grandPrix!;
@@ -227,27 +275,29 @@ function mountGrandPrix(session: PcSession, layout: Layout, changed: () => void,
   node("gp-panel", "root", { position: "absolute", left: layout.left, top: layout.top, width, height, background: surface, borderRadius: 12 });
   label("gp-title", "gp-panel", sourceText(gp.name), 23, { position: "absolute", top: 10, left: 12 });
   const progress = `${gp.roundIndex + 1} / ${gp.rounds.length}`;
-  label("gp-round", "gp-panel", `${tr("Round", "站次")} ${progress} · ${sourceText(gp.course.name)}`, 16, { position: "absolute", top: 42, left: 12 });
+  const early = !ready && session.race.endedEarly ? tr(" · Round ended early", " · 提前结束本站") : "";
+  label("gp-round", "gp-panel", `${tr("Round", "站次")} ${progress} · ${sourceText(gp.course.name)}${early}`, 16, { position: "absolute", top: 42, left: 12 });
   const tableWidth = width - 24;
   const tableHeight = Math.max(100, height - 136);
   node("gp-table", "gp-panel", { position: "absolute", left: 12, top: 70, width: tableWidth, height: tableHeight, flexDirection: "column" });
   const rowHeight = Math.min(36, Math.floor(tableHeight / 5));
   const standings = gp.standings;
-  const row = (id: string, kart: string, round: string, total: string, player = false) => {
+  const row = (id: string, kart: string, round: string, total: string, time: string, player = false) => {
     node(id, "gp-table", { width: tableWidth, height: rowHeight, flexDirection: "row", alignItems: "center", padding: 2, borderRadius: 5, background: player ? [0.46, 0.28, 0.06, 0.9] : surface });
-    label(`${id}-kart`, id, kart, 16, { width: "50%" });
-    label(`${id}-round`, id, round, 16, { width: "25%" });
-    label(`${id}-points`, id, total, 16, { width: "25%" });
+    label(`${id}-kart`, id, kart, 16, { width: gp.desktopRules ? "40%" : "50%" });
+    label(`${id}-round`, id, round, 16, { width: gp.desktopRules ? "20%" : "25%" });
+    label(`${id}-points`, id, total, 16, { width: gp.desktopRules ? "20%" : "25%" });
+    if (gp.desktopRules) label(`${id}-time`, id, time, 16, { width: "20%" });
   };
   if (standings.length) {
-    row("gp-columns", completed ? tr("Final Standings", "最终排名") : tr("Standings", "总排名"), tr("Last Round", "上一站"), tr("Total Points", "总积分"));
+    row("gp-columns", completed ? tr("Final Standings", "最终排名") : tr("Standings", "总排名"), tr("Last Round", "上一站"), tr("Total Points", "总积分"), tr("Overall Time", "累计用时"));
     let rank = 1;
     standings.forEach((standing, index) => {
       const prior = standings[index - 1];
-      if (prior && (prior.points !== standing.points || prior.wins !== standing.wins)) rank = index + 1;
+      if (prior && (prior.points !== standing.points || (gp.desktopRules ? prior.totalTime !== standing.totalTime : prior.wins !== standing.wins))) rank = index + 1;
       const kart = trackData.karts.find((entry) => entry.id === standing.kartId)!;
       const player = standing.id === session.race.player.id;
-      row(`gp-standing-${index}`, `${rank}. ${kart.name}${player ? tr(" (You)", "（你）") : ""}`, `+${standing.lastPoints}`, `${standing.points}`, player);
+      row(`gp-standing-${index}`, `${rank}. ${kart.name}${player ? tr(" (You)", "（你）") : ""}`, `+${standing.lastPoints}`, `${standing.points}`, formatTime(standing.totalTime), player);
     });
   }
   if (ready) label("resource-status", "gp-panel", session.resourceText, 14, { position: "absolute", left: 12, bottom: 58 });
@@ -432,38 +482,14 @@ export function mountHud(session: PcSession, layout: Layout, changed: () => void
     preferredFocus = "singleplayer";
     if (session.menu.dialog) mountSourceMenu(session, layout, host, changed, start);
   } else if (screen === "paused") {
-    heading(tr("Paused", "已暂停"), tr("Race clock is stopped", "比赛计时已暂停"));
-    centeredPanel("pause-panel", { flexDirection: "row", alignItems: "center", height: "50%", top: "30%", justifyContent: "space-between" });
-    const gp = session.grandPrix, story = session.storyChapter;
-    const buttonCount = (gp || story ? 3 : 4) + (mobile ? 0 : 1);
-    const width = `${96 / buttonCount}%`;
-    button("resume", "pause-panel", tr("Resume Race", "继续比赛"), act(() => { session.screen = "race"; }), { width }, "ui/back.png");
-    button("restart-race", "pause-panel", tr("Restart Race", "重新比赛"), start, { width }, "ui/restart.png");
-    if (!gp && !story) button("new-race", "pause-panel", tr("New Race", "新的比赛"), act(() => session.chooseNewRace()), { width }, "ui/menu_race.png");
-    if (!mobile) button("pause-options", "pause-panel", tr("Options", "选项"), act(() => session.open("options")), { width }, "ui/main_options.png");
-    button("leave-race", "pause-panel", story ? tr("Chapters", "返回章节") : gp ? tr("Leave Grand Prix", "退出大奖赛") : tr("Exit to Menu", "返回主菜单"),
-      act(() => { if (story) session.returnToStory(); else if (gp) session.leaveGrandPrix(); else session.screen = "main"; }), { width }, "ui/main_quit.png");
-    if (!mobile) setRowBounds(0, { x: layout.width * 0.14, y: layout.height * 0.42, width: layout.width * 0.72, height: layout.height * 0.26 }, layout.width * 0.72 * 0.96 / buttonCount);
+    mountPauseMenu(session, layout, changed, start);
   } else if (session.storyChapter && screen === "finished") {
     preferredFocus = mountStoryResult(session, layout, changed, start);
   } else if (session.grandPrix && (screen === "finished" || screen === "gp-ready")) {
     preferredFocus = mountGrandPrix(session, layout, changed, start);
-  } else if (screen === "finished" && mobile) {
-    mountTouchResults(session, layout, changed, start);
-    preferredFocus = "race-again";
   } else if (screen === "finished") {
-    heading(tr("Race Results", "比赛结果"), tr("Position · Kart · Time", "名次 · 赛车 · 时间"));
-    centeredPanel("results-panel");
-    for (const [index, racer] of session.race.ranking.entries()) {
-      const name = trackData.karts.find((kart) => kart.id === racer.kartId)?.name ?? racer.kartId;
-      label(`result-${index}`, "results-panel", `${index + 1}.  ${name}${racer === session.race.player ? tr(" (You)", "（你）") : ""}    ${racer.finishedAt === null ? tr("Racing", "比赛中") : formatTime(racer.finishedAt)}`, 23);
-    }
-    label("lap-splits", "results-panel", session.race.lapTimes.map((time, index) => `${tr("Lap", "圈")} ${index + 1}: ${formatTime(time)}`).join("    "), 18);
-    node("result-actions", "results-panel", { flexDirection: "row", gap: 20 });
-    button("race-again", "result-actions", tr("Race Again", "再来一局"), start, { height: 54 });
-    button("choose-new-race", "result-actions", tr("New Race", "新的比赛"), act(() => session.chooseNewRace()), { height: 54 });
-    button("result-menu", "result-actions", tr("Main Menu", "主菜单"), act(() => { session.screen = "main"; }), { height: 54 });
-    setRowBounds(0, { x: layout.width * 0.14, y: layout.height * 0.7, width: layout.width * 0.6, height: 54 }, layout.width * 0.18);
+    mountRaceResults(session, layout, changed, start);
+    preferredFocus = "race-again";
   } else if (screen === "notice") {
     heading(session.noticeTitle, ""); centeredPanel("notice-panel");
     label("notice-text", "notice-panel", session.noticeText, 22);

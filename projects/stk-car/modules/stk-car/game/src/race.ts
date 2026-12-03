@@ -131,10 +131,12 @@ export class Race {
   phase: "ready" | "countdown" | "racing" | "finished" = "ready";
   countdown: number;
   elapsed = 0;
+  endedEarly = false;
   lapTime = 0;
   readonly lapTimes: number[] = [];
   private startupBoost = 0;
   private startupInputRecorded = false;
+  private readonly finishDistanceOffset: number;
   constructor(readonly circuit: Circuit, pickups: readonly PickupPlacement[], readonly laps = 3,
     readonly options: RaceOptions = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" },
     private readonly sceneWalls?: SceneWalls) {
@@ -149,6 +151,7 @@ export class Race {
       return { ...pose, previous: { ...pose }, id, kartId: kartIds[index], progress, routeDistance: circuit.wrap(progress), lane,
         speed: 0, sideSpeed: 0, nitro: 0, boost: 0, driftCharge: 0, steering: 0, offRoad: 0, stun: 0, wallImpact: 0, falseStart: false, startBoostApplied: false, item: false, zipperCount: options.mode === "time-trial" ? laps : 0, finishedAt: null };
     });
+    this.finishDistanceOffset = 5 - Math.min(...this.racers.map((racer) => racer.progress));
   }
   get player(): Racer { return this.racers[0]; }
   get startSignal(): "ready" | "set" | "go" | undefined {
@@ -160,10 +163,32 @@ export class Race {
   }
   get rank(): number { return this.ranking.indexOf(this.player) + 1; }
   get ranking(): Racer[] {
-    return [...this.racers].sort((a, b) => a.finishedAt !== null && b.finishedAt !== null ? a.finishedAt - b.finishedAt
+    return [...this.racers].sort((a, b) => this.endedEarly && (a === this.player || b === this.player) ? Number(a === this.player) - Number(b === this.player)
+      : a.finishedAt !== null && b.finishedAt !== null ? a.finishedAt - b.finishedAt
       : a.finishedAt !== null ? -1 : b.finishedAt !== null ? 1 : b.progress - a.progress);
   }
   start(): void { if (this.phase === "ready") this.phase = "countdown"; }
+  get canEndEarly(): boolean { return this.phase === "racing" && this.elapsed > 0; }
+  endEarly(): boolean {
+    if (!this.canEndEarly) return false;
+    this.endedEarly = true;
+    this.phase = "finished";
+    return true;
+  }
+  resultTime(racer: Racer, rank: number): number {
+    const base = this.estimateFinishTime(racer, rank);
+    if (!this.endedEarly || racer !== this.player) return base;
+    const worst = Math.max(...this.ranking.map((entry, index) => this.estimateFinishTime(entry, index)));
+    return base + worst - this.elapsed;
+  }
+  private estimateFinishTime(racer: Racer, rank: number): number {
+    if (racer.finishedAt !== null) return racer.finishedAt;
+    const remaining = Math.max(0, this.circuit.length * this.laps - racer.progress);
+    const averageSpeed = (this.finishDistanceOffset + racer.progress) / this.elapsed;
+    const estimate = this.elapsed + remaining / averageSpeed;
+    return averageSpeed >= 0.01 && Number.isFinite(estimate) && estimate <= 59 * 60
+      ? estimate : Math.max(59 * 60, this.elapsed) + rank + 1;
+  }
   recordStartInput(controls: Controls): void {
     if (!this.options.desktopStart || this.phase !== "countdown") return;
     const signal = this.startSignal;

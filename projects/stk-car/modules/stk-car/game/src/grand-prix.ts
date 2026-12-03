@@ -2,7 +2,8 @@ import { courseFor, type Course } from "./courses.js";
 import { menuData } from "./menu-data.js";
 import type { Race } from "./race.js";
 
-const pointsByPlace = [5, 3, 2, 1];
+const desktopPoints = [[0], [1, 0], [2, 1, 0], [4, 2, 1, 0]];
+const mobilePoints = [5, 3, 2, 1];
 
 export function grandPrixCourses(id: string): Course[] {
   const tracks = menuData.grandPrix.find((event) => event.id === id)?.tracks ?? [];
@@ -16,6 +17,7 @@ interface Standing {
   points: number;
   wins: number;
   lastPoints: number;
+  totalTime: number;
 }
 
 export class GrandPrix {
@@ -23,21 +25,23 @@ export class GrandPrix {
   completedRounds = 0;
   private standingsById = new Map<string, Standing>();
 
-  constructor(readonly name: string, readonly rounds: readonly Course[], readonly sprint: boolean) {}
+  constructor(readonly name: string, readonly rounds: readonly Course[], readonly sprint: boolean, readonly desktopRules = true) {}
 
   get course(): Course { return this.rounds[this.roundIndex]; }
   get finished(): boolean { return this.completedRounds === this.rounds.length; }
   get standings(): Standing[] {
-    return [...this.standingsById.values()].sort((a, b) => b.points - a.points || b.wins - a.wins);
+    return [...this.standingsById.values()].sort((a, b) => b.points - a.points || (this.desktopRules ? a.totalTime - b.totalTime : b.wins - a.wins));
   }
 
   scoreRound(race: Race): void {
     if (this.completedRounds !== this.roundIndex || race.phase !== "finished") return;
+    const points = this.desktopRules ? desktopPoints[race.racers.length - 1] : mobilePoints;
     race.ranking.forEach((racer, rank) => {
       const standing = this.standingsById.get(racer.id) ??
-        { id: racer.id, kartId: racer.kartId, points: 0, wins: 0, lastPoints: 0 };
-      standing.lastPoints = pointsByPlace[rank];
+        { id: racer.id, kartId: racer.kartId, points: 0, wins: 0, lastPoints: 0, totalTime: 0 };
+      standing.lastPoints = points[rank];
       standing.points += standing.lastPoints;
+      standing.totalTime += race.resultTime(racer, rank);
       if (rank === 0) standing.wins++;
       this.standingsById.set(racer.id, standing);
     });
