@@ -104,11 +104,14 @@ export function prepareMenus(source: string, code: string, record: (path: string
     if (screenshot) { path = `ui/catalog/${entry.name}${extname(screenshot)}`; write(path, record(screenshot)); }
     else path = data.images["gui/icons/track_random.png"].path;
     data.tracks.push({ id: entry.name, name: attrs.name ?? entry.name, designer: attrs.designer ?? "", image: path, laps: Number(attrs["default-number-of-laps"] ?? 3), arena: attrs.arena === "Y" || attrs.soccer === "Y", groups: attrs.groups ?? "standard", ...(attrs.internal === "Y" ? { internal: true } : {}) });
+    if (attrs.reverse === "Y") data.tracks.at(-1)!.reverse = true;
     texts.add(attrs.name ?? entry.name);
   }
   for (const name of readdirSync(join(code, "data/grandprix")).filter((name) => name.endsWith(".grandprix")).sort()) {
     const tree = parseXml(record(join(code, "data/grandprix", name)).toString("utf8"));
-    data.grandPrix.push({ id: basename(name, ".grandprix"), name: tree.attributes.name, tracks: tree.children.filter((node) => node.tag === "track").map((node) => node.attributes.id) });
+    const rounds = tree.children.filter((node) => node.tag === "track");
+    const reversed = rounds.map((node) => node.attributes.reverse === "true" || node.attributes.reverse === "Y");
+    data.grandPrix.push({ id: basename(name, ".grandprix"), name: tree.attributes.name, tracks: rounds.map((node) => node.attributes.id), ...(reversed.includes(true) ? { reversed } : {}) });
     texts.add(tree.attributes.name);
   }
   data.credits = record(join(code, "data/CREDITS")).toString("utf8").split(/\r?\n/).filter((line) => line.trim());

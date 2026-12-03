@@ -6,6 +6,35 @@ use bevy::{
 use bevy_mod_scripting::bindings::{FunctionCallContext, InteropError, WorldExtensions};
 use serde::Deserialize;
 
+pub(super) fn scene_set_shadow_quality(
+    context: FunctionCallContext,
+    level: u32,
+) -> Result<bool, InteropError> {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    return context.world()?.with_world_mut(|world| {
+        use bevy::light::DirectionalLightShadowMap;
+
+        let Some(&size) = [0, 512, 1024, 2048, 4096].get(level as usize) else {
+            return false;
+        };
+        let Some(mut map) = world.get_resource_mut::<DirectionalLightShadowMap>() else {
+            return false;
+        };
+        if size != 0 && map.size != size {
+            map.size = size;
+        }
+        for mut light in world.query::<&mut DirectionalLight>().iter_mut(world) {
+            light.shadow_maps_enabled = size != 0;
+        }
+        true
+    });
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (context, level);
+        Ok(false)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FogSpec {
@@ -145,6 +174,43 @@ mod tests {
         bindings::{AppScriptFunctionRegistry, CurrentScriptAttachment, WorldGuard},
         script::ScriptAttachment,
     };
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn shadow_quality_updates_directional_light_and_shadow_map_together() -> Result<(), InteropError>
+    {
+        use bevy::light::DirectionalLightShadowMap;
+
+        let mut world = World::new();
+        world.init_resource::<AppScriptFunctionRegistry>();
+        world.init_resource::<AppTypeRegistry>();
+        world.init_resource::<DirectionalLightShadowMap>();
+        let light = world.spawn(DirectionalLight::default()).id();
+        let cache = WorldGuard::setup_cache(&world, CurrentScriptAttachment::default());
+        WorldGuard::with_static_guard(&mut world, cache, |guard| {
+            let context = FunctionCallContext::new(Language::Unknown);
+            assert!(scene_set_shadow_quality(context.clone(), 1)?);
+            assert!(!scene_set_shadow_quality(context.clone(), 5)?);
+            guard.with_world(|world| {
+                assert_eq!(world.resource::<DirectionalLightShadowMap>().size, 512);
+                assert!(
+                    world
+                        .get::<DirectionalLight>(light)
+                        .unwrap()
+                        .shadow_maps_enabled
+                );
+            })?;
+            assert!(scene_set_shadow_quality(context, 0)?);
+            Ok::<(), InteropError>(())
+        })?;
+        assert!(
+            !world
+                .get::<DirectionalLight>(light)
+                .unwrap()
+                .shadow_maps_enabled
+        );
+        Ok(())
+    }
 
     #[test]
     fn gltf_sky_and_weather_are_excluded_but_cutout_foliage_casts_shadows() {

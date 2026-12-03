@@ -305,6 +305,8 @@ function mountGrandPrix(session: PcSession, layout: Layout, changed: () => void,
   if (ready) label("resource-status", "gp-panel", session.resourceText, 14, { position: "absolute", left: 12, bottom: 58 });
   if (!ready && session.scoreSaveFailed) label("gp-score-error", "gp-panel", tr("Could not save the score", "成绩保存失败"), 16, { position: "absolute", left: 12, bottom: 58 });
   else if (completed && session.scoreRank) label("gp-score-rank", "gp-panel", tr(`Leaderboard · #${session.scoreRank}`, `排行榜 · 第 ${session.scoreRank} 名`), 16, { position: "absolute", left: 12, bottom: 58 });
+  if (!ready && session.cupSaveFailed) button("gp-save-retry", "gp-panel", tr("Retry saving Grand Prix", "重试保存大奖赛"),
+    () => { session.saveGrandPrix(); changed(); }, { position: "absolute", right: 12, bottom: 55, width: Math.floor((width - 34) / 2), height: 40 });
   const leave = () => { session.leaveGrandPrix(); changed(); };
   const footer = { position: "absolute", bottom: 8, width: Math.floor((width - 34) / 2), height: 44, padding: 4 };
   button("gp-exit", "gp-panel", completed ? tr("Back to Grand Prix", "返回大奖赛") : tr("Leave Grand Prix", "退出大奖赛"), leave, { ...footer, left: 12 });

@@ -3,7 +3,7 @@ import { DesktopKeyboard, pressedBinding } from "./keyboard.js";
 import { mountHud, pollButtons, readLayout, updateHud, updateTouchControls, updatePerformance, updateResourceStatus } from "./hud.js";
 import { FrameProfiler, type FrameMetrics } from "./performance.js";
 import { angleDelta, engineMaxSpeed, fixedStep, interpolate, type PickupPlacement, type Pose, type Race } from "./race.js";
-import { applyWindowSize, PcSession, parseSettings } from "./session.js";
+import { applyDisplay, PcSession, parseSettings, windowSizes } from "./session.js";
 import { trackData } from "./track-data.js";
 import { GameAudio } from "./sound.js";
 import { advanceWheelSpin, DesktopRaceCamera, kartFrame, raceCamera, wheelTransform } from "./kart-transform.js";
@@ -209,7 +209,9 @@ function applyEnvironment(scene: MapScene, flash = 0): void {
   } : environment;
   const illuminated = flash > 0 ? { ...lighting, ambient: lighting.ambient.map((channel) => channel + (1 - channel) * 0.35 * flash),
     brightness: lighting.brightness + 420 * flash } : lighting;
-  if (!setEnvironment(illuminated, environment.illuminance >= 30_000)) throw new Error(`Cannot set environment for ${scene.id}`);
+  const shadowQuality = mobile || typeof scene_set_shadow_quality !== "function" ? undefined : session.settings.shadowQuality;
+  const shadows = shadowQuality === undefined ? environment.illuminance >= 30_000 : shadowQuality > 0;
+  if (!setEnvironment(illuminated, shadows)) throw new Error(`Cannot set environment for ${scene.id}`);
 }
 function prepareRace(course: Course, race: Race): NonNullable<typeof preparedRace> {
   const track = prepareTrack(course);
@@ -394,7 +396,12 @@ function load(): void {
   const stored = storage_read("pc-race-settings-v1");
   session.settings = parseSettings(stored.state === "ok" ? stored.value : "{}"); session.screen = "main";
   delete session.menu.values.resolution;
-  if (!mobile && session.settings.windowSize) applyWindowSize(session.settings.windowSize);
+  session.menu.fullscreenDraft = undefined;
+  if (!mobile) {
+    if (session.settings.windowSize || session.settings.fullscreen) applyDisplay(session.settings.windowSize ?? windowSizes[0], session.settings.fullscreen ?? false);
+    if (typeof scene_set_render_scale === "function") scene_set_render_scale(session.settings.renderScale);
+    if (typeof scene_set_shadow_quality === "function" && session.settings.shadowQuality !== undefined) scene_set_shadow_quality(session.settings.shadowQuality);
+  }
   session.loadProfiles();
   session.storyChapter = undefined; session.storyResult = undefined;
   keyboard = new DesktopKeyboard();

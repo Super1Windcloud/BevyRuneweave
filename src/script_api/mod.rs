@@ -3,6 +3,7 @@
 mod actor;
 mod audio;
 mod camera;
+mod display;
 mod environment;
 mod input;
 mod network;
@@ -414,23 +415,27 @@ fn scene_set_3d_enabled(context: FunctionCallContext, enabled: bool) -> Result<b
             return false;
         };
         camera.is_active = enabled;
-        // Bevy's automatic UI camera selection considers order even when a
-        // camera is inactive. Keep retained UI on the active runtime camera.
-        let camera_2d = world
-            .query_filtered::<Entity, With<Camera2d>>()
-            .iter(world)
-            .next();
-        world.entity_mut(camera_3d).remove::<IsDefaultUiCamera>();
-        if let Some(camera_2d) = camera_2d {
-            world.entity_mut(camera_2d).remove::<IsDefaultUiCamera>();
-            world
-                .entity_mut(if enabled { camera_3d } else { camera_2d })
-                .insert(IsDefaultUiCamera);
-        } else if enabled {
-            world.entity_mut(camera_3d).insert(IsDefaultUiCamera);
-        }
+        let scaled = display::sync_scaled_scene_visibility(world, camera_3d, enabled);
+        select_scene_ui_camera(world, camera_3d, enabled && !scaled);
         true
     })
+}
+
+fn select_scene_ui_camera(world: &mut World, camera_3d: Entity, prefer_3d: bool) {
+    // The retained UI follows the window camera, even when a 3D pass renders to a texture.
+    let camera_2d = world
+        .query_filtered::<Entity, With<Camera2d>>()
+        .iter(world)
+        .next();
+    world.entity_mut(camera_3d).remove::<IsDefaultUiCamera>();
+    if let Some(camera_2d) = camera_2d {
+        world.entity_mut(camera_2d).remove::<IsDefaultUiCamera>();
+        world
+            .entity_mut(if prefer_3d { camera_3d } else { camera_2d })
+            .insert(IsDefaultUiCamera);
+    } else if prefer_3d {
+        world.entity_mut(camera_3d).insert(IsDefaultUiCamera);
+    }
 }
 
 fn scene_set_camera_2d(
@@ -594,35 +599,7 @@ fn window_set_size(
     width: f32,
     height: f32,
 ) -> Result<bool, InteropError> {
-    if !width.is_finite()
-        || !height.is_finite()
-        || width < 1.0
-        || height < 1.0
-        || width > 16_384.0
-        || height > 16_384.0
-    {
-        return Ok(false);
-    }
-
-    let world = context.world()?;
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    return world.with_world_mut(|world| {
-        let Some(mut window) = world
-            .query_filtered::<&mut Window, With<bevy::window::PrimaryWindow>>()
-            .iter_mut(world)
-            .next()
-        else {
-            return false;
-        };
-        window.resolution.set(width, height);
-        true
-    });
-
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    {
-        let _ = world;
-        Ok(false)
-    }
+    display::set_window(context, width, height, None)
 }
 
 #[cfg(target_os = "android")]
@@ -782,6 +759,7 @@ pub(crate) struct RuneweaveScriptApiPlugin;
 
 impl Plugin for RuneweaveScriptApiPlugin {
     fn build(&self, app: &mut App) {
+        display::install(app);
         let render_ready = RenderReadyFrame::default();
         if let Some(renderer) = app.get_sub_app_mut(RenderApp) {
             renderer.insert_resource(render_ready.clone()).add_systems(
@@ -848,6 +826,10 @@ impl Plugin for RuneweaveScriptApiPlugin {
             .register("scene_set_camera_2d", scene_set_camera_2d)
             .register("scene_set_camera_3d", scene_set_camera_3d)
             .register("scene_set_environment", scene_set_environment)
+            .register(
+                "scene_set_shadow_quality",
+                environment::scene_set_shadow_quality,
+            )
             .register("scene_set_transform", scene_set_transform)
             .register("scene_set_text", scene_set_text)
             .register("scene_despawn", scene_despawn)
@@ -867,6 +849,8 @@ impl Plugin for RuneweaveScriptApiPlugin {
             .register("app_locale", app_locale)
             .register("app_platform", || std::env::consts::OS.to_owned())
             .register("window_set_size", window_set_size)
+            .register("window_set_display", display::window_set_display)
+            .register("scene_set_render_scale", display::scene_set_render_scale)
             .register("window_safe_area", window_safe_area)
             .register("window_metrics", window_metrics)
             .register("input_key_pressed", input_key_pressed)

@@ -1,12 +1,12 @@
 import { menuData } from "./menu-data.js";
 import { setUiLanguage, sourceText, tr } from "./localization.js";
 import { optionPages, optionTabs, trackSections } from "./menu-state.js";
-import { applyWindowSize, windowSizes, type PcSession, type Screen } from "./session.js";
+import { applyDisplay, windowSizes, type PcSession, type Screen } from "./session.js";
 import { courseFor, courses } from "./courses.js";
 import { bindingConflict, isKeyAction, sensedKey } from "./keyboard.js";
 import { resetCameraProfile } from "./camera-settings.js";
 import { maxProfiles } from "./profiles.js";
-import { drawGrandPrixTracks, randomGrandPrixId } from "./grand-prix.js";
+import { drawGrandPrixTracks, grandPrixDirections, randomGrandPrixId } from "./grand-prix.js";
 
 function bindingAction(session: PcSession) {
   const dialog = session.menu.dialog;
@@ -85,6 +85,12 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
     m.randomTracks = drawGrandPrixTracks(m.randomTracks.length);
   } else if (page === "gp_info" && id === "sprint") {
     m.grandPrixSprint = !m.grandPrixSprint;
+  } else if (!mobile && page === "gp_info" && id === "direction") {
+    const index = grandPrixDirections.indexOf(session.settings.grandPrixDirection ?? "default");
+    session.settings.grandPrixDirection = grandPrixDirections[(index + 1) % grandPrixDirections.length];
+  } else if (!mobile && page === "gp_info" && id === "resume-cup") {
+    if (session.resumeGrandPrix()) start();
+    else m.status = tr("This Grand Prix save could not be loaded.", "无法载入这场大奖赛存档。");
   } else if (page === "gp_info" && id === "start") {
     if (!mobile && !["normal", "time-trial"].includes(m.raceMode)) popup("confirm_dialog", tr("Choose Normal Race or Time Trial for a Grand Prix.", "请先为大奖赛选择普通赛或计时赛。"), "preview");
     else if (session.beginGrandPrix()) start();
@@ -113,10 +119,14 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
     if (mobile) m.preview(); else m.status = "";
   } else if (!mobile && page === "options_display" && id === "apply_resolution") {
     const size = windowSizes.find((candidate) => candidate === (m.values.resolution ?? session.settings.windowSize ?? windowSizes[0]));
-    if (size && applyWindowSize(size)) {
+    const fullscreen = m.checked("fullscreen", session);
+    if (size && applyDisplay(size, fullscreen)) {
       session.settings.windowSize = size;
-      m.status = tr("Window size applied.", "已应用窗口尺寸。");
-    } else m.status = tr("The runtime could not change the window size.", "运行时未能调整窗口尺寸。");
+      session.settings.fullscreen = fullscreen;
+      m.fullscreenDraft = undefined;
+      m.status = fullscreen ? tr("Fullscreen applied.", "已切换到全屏。") : tr("Window size applied.", "已应用窗口尺寸。");
+    } else m.status = fullscreen ? tr("The runtime could not switch to fullscreen.", "运行时未能切换全屏。")
+      : tr("The runtime could not change the window size.", "运行时未能调整窗口尺寸。");
   }
   else if (id.startsWith("score:")) {
     if (mobile) popup("high_score_info_dialog", sourceText(m.selectedTrack.name));
@@ -167,6 +177,13 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   else if (id.startsWith("tab_new_") || id === "tab_existing_online" || id === "tab_offline") m.values["account-mode"] = id;
   else if (id === "next" && page === "register") popup("registration_terms", sourceText("Terms and Agreement"));
   else if (id === "custom" && page === "options_video") popup("custom_video_settings", sourceText("Graphics Settings"));
+  else if (!mobile && page === "custom_video_settings" && id === "apply" && m.shadowDraft !== undefined) {
+    const level = m.shadowDraft;
+    if (typeof scene_set_shadow_quality === "function" && scene_set_shadow_quality(level)) {
+      session.settings.shadowQuality = level;
+      m.close();
+    } else m.status = tr("The runtime could not change shadow quality.", "运行时未能调整阴影画质。");
+  }
   else if (id === "custom_camera") {
     popup("custom_camera_settings", sourceText("Camera Settings"));
     const camera = session.settings.camera;

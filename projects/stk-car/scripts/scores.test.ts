@@ -133,6 +133,31 @@ test("PC Time Trial records and replays AI fields separately from solo and norma
   assert.equal(store.record({ ...normal, aiCount: 4 }, { ...driver, seconds: 10 }).saved, false);
 });
 
+test("PC Grand Prix scores preserve the existing defaults and replay the chosen direction across rounds", () => {
+  const files = new Map<string, string>(), store = memoryStore(files), session = new PcSession(false, store);
+  const defaults = { mode: "grand-prix", id: menuData.grandPrix[0].id, aiCount: 1, sprint: true, difficulty: 1 } as const;
+  const reversed = { ...defaults, direction: "reverse" } as const;
+  store.record(defaults, { ...driver, seconds: 150 });
+  assert.ok(session.prepareScoreRace(reversed));
+  const gp = session.grandPrix!;
+  for (const course of gp.rounds) {
+    session.start();
+    assert.equal(session.raceReverse, true);
+    assert.equal(session.race.circuit.nodes[0], course.route.at(-1));
+    finishRound(session, 24);
+    gp.nextRound();
+  }
+  const reloaded = memoryStore(files);
+  assert.equal(reloaded.entries(defaults)[0].seconds, 150);
+  const board = reloaded.list("grand-prix").find(({ rules }) => rules.mode === "grand-prix" && rules.direction === "reverse")!;
+  assert.equal(board.entries[0].seconds, 24 * gp.rounds.length);
+  assert.ok(session.prepareScoreRace(board.rules));
+  session.start();
+  assert.equal(session.raceReverse, true);
+  assert.ok(session.prepareScoreRace(defaults));
+  assert.equal(session.raceReverse, false);
+});
+
 test("PC leaderboard tabs, score details and start use the saved race setup", () => {
   const game = load("en-US", "windows"), store = memoryStore(game.saved);
   const normal = { ...lighthouse, reverse: true, aiCount: 1, laps: 2, difficulty: 3 };

@@ -1,14 +1,14 @@
 import { courses } from "./courses.js";
-import { grandPrixCourses } from "./grand-prix.js";
+import { grandPrixCourses, grandPrixDirections, type GrandPrixDirection } from "./grand-prix.js";
 import { menuData } from "./menu-data.js";
 import { trackData } from "./track-data.js";
 
 export type ScoreMode = "normal" | "time-trial" | "grand-prix";
 type ScoreGroup = { id: string; difficulty: number } & (
-  { mode: "normal" | "time-trial"; reverse: boolean } | { mode: "grand-prix" }
+  { mode: "normal" | "time-trial"; reverse: boolean } | { mode: "grand-prix"; direction?: GrandPrixDirection }
 );
 export type ScoreRules = { id: string; difficulty: number; aiCount: number } & (
-  { mode: "normal" | "time-trial"; laps: number; reverse: boolean } | { mode: "grand-prix"; sprint: boolean; raceMode?: "normal" | "time-trial" }
+  { mode: "normal" | "time-trial"; laps: number; reverse: boolean } | { mode: "grand-prix"; sprint: boolean; raceMode?: "normal" | "time-trial"; direction?: GrandPrixDirection }
 );
 export interface ScoreEntry { seconds: number; kartId: string; player: string; }
 export interface ScoreBoard { id: string; rules: ScoreRules; entries: ScoreEntry[]; }
@@ -24,7 +24,10 @@ const modes = ["normal", "time-trial", "grand-prix"] as const;
 const difficulties = [0, 1, 2, 3];
 const scoreLimit = 5;
 const kartIds = new Set<string>(trackData.karts.map((kart) => kart.id));
-const groupKey = (group: ScoreGroup) => `scores-v1-${group.mode}-${group.id}-${group.difficulty}${group.mode === "grand-prix" ? "" : group.reverse ? "-r" : "-f"}`;
+const groupKey = (group: ScoreGroup) => {
+  const suffix = group.mode === "grand-prix" ? group.direction && group.direction !== "default" ? `-${group.direction}` : "" : group.reverse ? "-r" : "-f";
+  return `scores-v1-${group.mode}-${group.id}-${group.difficulty}${suffix}`;
+};
 const variantFor = (rules: ScoreRules) => rules.mode === "grand-prix" ? (rules.raceMode === "time-trial" ? 6 + rules.aiCount * 2 : (rules.aiCount - 1) * 2) + Number(rules.sprint)
   : (rules.laps - 1) * 4 + rules.aiCount;
 const boardId = (group: ScoreGroup, variant: number) => `${groupKey(group)}-${variant}`;
@@ -33,7 +36,7 @@ const validInt = (value: unknown, min: number, max: number): value is number =>
 
 function groups(mode: ScoreMode): ScoreGroup[] {
   if (mode === "grand-prix") return menuData.grandPrix.filter((event) => grandPrixCourses(event.id).length >= 2)
-    .flatMap(({ id }) => difficulties.map((difficulty) => ({ mode, id, difficulty })));
+    .flatMap(({ id }) => difficulties.flatMap((difficulty) => grandPrixDirections.map((direction) => ({ mode, id, difficulty, direction }))));
   return courses.flatMap(({ id }) => difficulties.flatMap((difficulty) => [false, true].map((reverse) => ({ mode, id, difficulty, reverse }))));
 }
 

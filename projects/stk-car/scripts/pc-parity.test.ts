@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { defaultCameraSettings } from "../modules/stk-car/game/src/camera-settings.ts";
-import { defaultCourse } from "../modules/stk-car/game/src/courses.ts";
-import { GrandPrix } from "../modules/stk-car/game/src/grand-prix.ts";
+import { courseFor, defaultCourse } from "../modules/stk-car/game/src/courses.ts";
+import { cupSaveKey, GrandPrix } from "../modules/stk-car/game/src/grand-prix.ts";
 import { DesktopRaceCamera } from "../modules/stk-car/game/src/kart-transform.ts";
 import { menuData } from "../modules/stk-car/game/src/menu-data.ts";
 import { defaultBindings, DesktopKeyboard } from "../modules/stk-car/game/src/keyboard.ts";
@@ -273,6 +273,64 @@ test("PC window size applies explicitly and restores the last successful selecti
   game.windowSize.accepts = true;
   game.callbacks.on_script_reloaded();
   assert.deepEqual(game.windowSize.requests, [[1600, 900], [1280, 720], [1600, 900]]);
+});
+test("PC fullscreen applies explicitly, restores on reload and returns to the selected window size", () => {
+  const game = load("en-US", "macos"), page = "gui:options_display";
+  const open = () => { game.click("options"); game.click("gui:options_audio:tab_display"); };
+  open(); game.click(`${page}:fullscreen`);
+  assert.deepEqual(game.windowSize.requests, []);
+  game.click(`${page}:apply_resolution`);
+  assert.equal(game.windowSize.fullscreen, true);
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).fullscreen, true);
+  game.callbacks.on_script_reloaded(); open();
+  assert.match(game.images.get(`${page}:fullscreen:face`) ?? "", /checked/);
+  game.click(`${page}:fullscreen`); game.click(`${page}:resolution:1600 × 900`); game.click(`${page}:apply_resolution`);
+  assert.equal(game.windowSize.fullscreen, false);
+  assert.deepEqual(game.windowSize.requests.at(-1), [1600, 900]);
+});
+test("PC render resolution persists only accepted settings and restores them on reload", () => {
+  const game = load("zh-CN", "windows"), scale = "gui:options_video:scale_rtts";
+  const open = () => { game.click("options"); game.click("gui:options_audio:tab_video"); };
+  open(); game.click(`${scale}:down`);
+  assert.deepEqual(game.renderScale.requests, [100, 95]);
+  game.renderScale.accepts = false;
+  game.click(`${scale}:down`);
+  assert.deepEqual(game.renderScale.requests, [100, 95, 90]);
+  assert.equal(game.texts.get(`${scale}:value:text`), "95%");
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).renderScale, 95);
+  game.renderScale.accepts = true;
+  game.callbacks.on_script_reloaded(); open();
+  assert.equal(game.renderScale.requests.at(-1), 95);
+  assert.equal(game.texts.get(`${scale}:value:text`), "95%");
+  for (let step = 0; step < 6; step++) game.click(`${scale}:up`);
+  assert.deepEqual(game.renderScale.requests.slice(-4), [100, 125, 150, 200]);
+  game.click(`${scale}:down`);
+  assert.equal(game.texts.get(`${scale}:value:text`), "150%");
+  const legacy = load("en-US", "macos", undefined, ["window_set_display", "scene_set_render_scale"]);
+  legacy.click("options"); legacy.click("gui:options_audio:tab_video"); legacy.click(`${scale}:down`);
+  assert.equal(legacy.texts.get(`${scale}:value:text`), "100%");
+  assert.ok([...legacy.texts.values()].includes("The runtime could not change the render resolution."));
+});
+test("PC shadow quality is applied only on confirmation and controls the loaded scene", () => {
+  const game = load("en-US", "windows"), dialog = "gui:custom_video_settings";
+  const openVideo = () => { game.click("options"); game.click("gui:options_audio:tab_video"); };
+  openVideo(); game.click("gui:options_video:custom"); game.click(`${dialog}:shadows:up`); game.press("Escape");
+  assert.deepEqual(game.shadowQuality.requests, []);
+  game.click("gui:options_video:custom");
+  assert.equal(game.texts.get(`${dialog}:shadows:value:text`), "2");
+  game.click(`${dialog}:shadows:up`); game.click(`${dialog}:apply`);
+  assert.deepEqual(game.shadowQuality.requests, [3]);
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).shadowQuality, 3);
+  game.callbacks.on_script_reloaded(); game.start();
+  assert.deepEqual(game.shadowQuality.requests, [3, 3]);
+  assert.equal(game.environment.updates.at(-1)?.shadows, true);
+  game.press("Escape"); game.click("pause-options"); game.click("gui:options_audio:tab_video"); game.click("gui:options_video:custom");
+  for (let i = 0; i < 3; i++) game.click(`${dialog}:shadows:down`);
+  game.shadowQuality.accepts = false; game.click(`${dialog}:apply`);
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).shadowQuality, 3);
+  game.shadowQuality.accepts = true; game.click(`${dialog}:apply`);
+  assert.equal(game.shadowQuality.requests.at(-1), 0);
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).shadowQuality, 0);
 });
 test("PC time trial uses the complete configured field without spawning bonus boxes", () => {
   for (let aiCount = 0; aiCount <= 3; aiCount++) {
@@ -593,6 +651,61 @@ test("PC random Grand Prix draws playable and distinct tracks and starts the dis
   }
   assert.equal(models.size, 3);
   assert.equal(game.texts.get("gp-race-round"), "Round 3 / 3");
+});
+test("PC Grand Prix cycles and persists direction modes and limits reverse to eligible tracks", (context) => {
+  const game = load("en-US", "macos");
+  for (let i = 0; i < 3; i++) game.press("Enter");
+  game.click(`gui:tracks_and_gp:gp:${menuData.grandPrix[0].id}`);
+  const direction = "gui:gp_info:direction";
+  for (const [rule, label] of [["forward", "All forward"], ["reverse", "Reverse available tracks"], ["random", "Random direction"], ["default", "Track defaults"]]) {
+    game.click(direction);
+    assert.match(game.texts.get(`${direction}:label:text`) ?? "", new RegExp(label));
+    assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).grandPrixDirection, rule);
+  }
+  const event = menuData.grandPrix[0], available = courseFor(event.tracks[0])!, missing = { ...available, id: "test-forward-only" };
+  const chance = context.mock.method(Math, "random", () => 0.75);
+  const mixed = new GrandPrix("Random direction", [available, missing], true, true, event.id, "normal", "random");
+  chance.mock.mockImplementation(() => 0.25);
+  assert.equal(mixed.reverse, true);
+  mixed.roundIndex = 1;
+  assert.equal(mixed.reverse, false);
+});
+test("PC Grand Prix resumes on the next round after reload with the original roster and direction", () => {
+  const game = load("en-US", "windows"), event = menuData.grandPrix[0];
+  const page = "gui:gp_info", key = cupSaveKey(event.id);
+  const openCup = () => {
+    for (let i = 0; i < 3; i++) game.press("Enter");
+    game.click(`gui:tracks_and_gp:gp:${event.id}`);
+  };
+  const endRound = () => {
+    for (let i = 0; i < 126; i++) game.frame();
+    game.press("Escape"); game.click("end-race");
+  };
+  openCup();
+  game.click(`${page}:direction`); game.click(`${page}:direction`);
+  game.click(`${page}:sprint`); game.click(`${page}:start`);
+  game.storageWriteFailures.add(key); endRound();
+  assert.ok(game.nodes.has("gp-save-retry"));
+  assert.equal(game.saved.has(key), false);
+  game.storageWriteFailures.delete(key); game.click("gp-save-retry");
+  const checkpoint = JSON.parse(game.saved.get(key)!);
+  assert.equal(checkpoint.completed, 1);
+  assert.equal(checkpoint.skipped, 1);
+  assert.equal(checkpoint.standings.length, 4);
+  assert.ok(checkpoint.reversePlan.every((reverse: boolean) => reverse));
+  game.callbacks.on_script_reloaded(); openCup();
+  assert.match(game.texts.get(`${page}:resume-cup:label:text`) ?? "", /Round 2/);
+  game.click(`${page}:resume-cup`);
+  assert.equal(game.texts.get("gp-race-round"), `Round 2 / ${event.tracks.length}`);
+  assert.equal(game.models.get("track"), courseFor(event.tracks[1])!.trackModel);
+  assert.equal(game.texts.get("lap"), "1 / 1");
+  for (let index = 1; index < event.tracks.length; index++) {
+    endRound();
+    if (index + 1 < event.tracks.length) game.click("gp-continue");
+  }
+  assert.equal(game.saved.has(key), false);
+  game.click("gp-exit");
+  assert.equal(game.nodes.has(`${page}:resume-cup`), false);
 });
 test("source hierarchy composes rotation and nonuniform scale without inheriting LOD prototype offsets", () => {
   const document = parseXml(`<?xml version="1.0"?><scene><!-- ignored --><object name="a'b" xyz='1 2 3'/></scene>`);

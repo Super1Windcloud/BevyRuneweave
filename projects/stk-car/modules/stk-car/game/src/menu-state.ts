@@ -10,7 +10,7 @@ import { cameraPresets, cameraRanges, isCameraOption, type CameraPreset, type Ca
 export interface MenuDialog { page: string; title: string; purpose?: string; }
 export interface MenuChoice { value: string | number; label: string; }
 interface MenuRange { min: number; max: number; step?: number; }
-const renderScales = [30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 125, 150, 200];
+export const renderScales = [30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 125, 150, 200];
 const settingRanges: Record<string, MenuRange> = {
   music_volume: { min: 0, max: 10 },
   sfx_volume: { min: 0, max: 10 },
@@ -42,6 +42,8 @@ export class MenuState {
   editing = "";
   bindingKey: string | undefined;
   cameraDraft: CameraProfile | undefined;
+  fullscreenDraft: boolean | undefined;
+  shadowDraft: number | undefined;
   status = "";
   track = defaultCourse.id;
   grandPrix = menuData.grandPrix[0]?.id ?? "";
@@ -66,15 +68,22 @@ export class MenuState {
   draftTracks: string[] = [];
   draftName = "";
   selectedRow = 0;
-  show(page: string): void { this.page = page; this.status = ""; this.editing = ""; }
+  show(page: string): void {
+    if (this.page === "options_display" && page !== this.page) {
+      this.fullscreenDraft = undefined;
+      delete this.values.resolution;
+    }
+    this.page = page; this.status = ""; this.editing = "";
+  }
   popup(page: string, title: string, purpose = ""): void { this.close(); this.dialog = { page, title, purpose }; }
-  close(): void { this.dialog = null; this.editing = ""; this.bindingKey = undefined; this.cameraDraft = undefined; this.status = ""; }
+  close(): void { this.dialog = null; this.editing = ""; this.bindingKey = undefined; this.cameraDraft = undefined; this.shadowDraft = undefined; this.status = ""; }
   get activePage(): string { return this.dialog?.page ?? this.page; }
   get selectedTrack() { return menuData.tracks.find((track) => track.id === this.track) ?? menuData.tracks.find((track) => track.id === "lighthouse")!; }
   key(id: string): string { return `${this.activePage}:${id}`; }
   text(id: string, fallback = ""): string { return this.fields[this.key(id)] ?? fallback; }
   setText(id: string, value: string): void { this.fields[this.key(id)] = value.slice(0, 96); }
   checked(id: string, session: PcSession): boolean {
+    if (id === "fullscreen") return this.fullscreenDraft ?? session.settings.fullscreen ?? false;
     if (id === "music_enabled") return session.settings.musicVolume > 0;
     if (id === "sfx_enabled") return session.settings.sfxVolume > 0;
     if (id === "option" || id === "reverse") return session.settings.reverse;
@@ -85,7 +94,8 @@ export class MenuState {
       const key = id === "music_enabled" ? "musicVolume" : "sfxVolume", last = `last-${key}`;
       if (session.settings[key]) { this.values[last] = session.settings[key]; session.settings[key] = 0; }
       else session.settings[key] = Number(this.values[last]) || 0.6;
-    } else if (id === "option" || id === "reverse") session.settings.reverse = !session.settings.reverse;
+    } else if (id === "fullscreen") { this.fullscreenDraft = !this.checked(id, session); this.status = ""; }
+    else if (id === "option" || id === "reverse") session.settings.reverse = !session.settings.reverse;
     else this.values[this.key(id)] = !this.checked(id, session);
   }
   choices(id: string): MenuChoice[] {
@@ -102,6 +112,8 @@ export class MenuState {
     if (this.cameraDraft && isCameraOption(id)) return this.cameraDraft[id];
     if (id === "music_volume") return Math.round(session.settings.musicVolume * 10);
     if (id === "sfx_volume") return Math.round(session.settings.sfxVolume * 10);
+    if (id === "scale_rtts") return Number(this.values[this.key(id)] ?? session.settings.renderScale);
+    if (id === "shadows") return this.shadowDraft ?? session.settings.shadowQuality ?? Number(this.values[this.key(id)] ?? 2);
     if (id === "target-value-spinner" || id === "laps") return session.settings.laps;
     if (id === "track-spinner" && this.page === "gp_info") return this.randomTracks.length;
     if (id === "ai-spinner") return this.page === "gp_info" ? session.settings.aiCount : Number(this.values[this.key(id)] ?? session.settings.aiCount);
@@ -141,6 +153,14 @@ export class MenuState {
       : Number((current + direction * step).toFixed(3));
     const value = Math.max(min, Math.min(max, next));
     if (this.cameraDraft && isCameraOption(id)) this.cameraDraft[id] = value;
+    else if (!mobile && id === "shadows") {
+      if (value !== current) this.shadowDraft = value;
+    } else if (!mobile && id === "scale_rtts") {
+      if (value === current) return;
+      const applied = typeof scene_set_render_scale === "function" && scene_set_render_scale(value);
+      if (applied) session.settings.renderScale = value;
+      this.status = applied ? "" : tr("The runtime could not change the render resolution.", "运行时未能调整渲染分辨率。");
+    }
     else if (id === "music_volume") session.settings.musicVolume = value / 10;
     else if (id === "sfx_volume") session.settings.sfxVolume = value / 10;
     else if (id === "target-value-spinner" || id === "laps") session.settings.laps = value;

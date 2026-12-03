@@ -55,6 +55,12 @@ declare function app_locale(): string;
 /** Native operating system; independent of language or input hardware. */
 declare function app_platform(): string;
 declare function window_set_size(width: number, height: number): boolean;
+/** Desktop window mode and logical windowed size. */
+declare function window_set_display(width: number, height: number, fullscreen: boolean): boolean;
+/** Desktop 3D render resolution as an integer percentage of the window (30–200). */
+declare function scene_set_render_scale(percent: number): boolean;
+/** Desktop directional shadows (0 off, 1–4 set the map resolution). */
+declare function scene_set_shadow_quality(level: number): boolean;
 declare function window_safe_area(): RuneweaveWindowSafeArea;
 declare function input_key_pressed(key: string): boolean;
 declare function input_key_just_pressed(key: string): boolean;

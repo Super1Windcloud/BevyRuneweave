@@ -11,7 +11,7 @@ import { windowSizes, type PcSession } from "./session.js";
 import { trackData } from "./track-data.js";
 import { courseFor, courses, sceneFor } from "./courses.js";
 import { kartMenuSource, menuGeometry, playerKartRects } from "./kart-layout.js";
-import { grandPrixCourses, randomGrandPrixId } from "./grand-prix.js";
+import { grandPrixCourses, randomGrandPrixId, type GrandPrixDirection } from "./grand-prix.js";
 import { bindingRows } from "./keyboard.js";
 import { appTitle, isSourceStoryIcon, isSourceWordmark } from "./branding.js";
 import { storyChapters, storyGoal, storyUnlocked } from "./story.js";
@@ -104,11 +104,16 @@ function scoreCourseName(rules: ScoreRules): string {
 function scoreDifficulty(difficulty: number): string {
   return tr(["Novice", "Intermediate", "Expert", "SuperTux"][difficulty], ["新手", "中级", "专家", "超级"][difficulty]);
 }
+function cupDirectionLabel(direction: GrandPrixDirection = "default"): string {
+  const labels = { default: tr("Track defaults", "赛程默认"), forward: tr("All forward", "全部正向"),
+    reverse: tr("Reverse available tracks", "可反向赛道全部反向"), random: tr("Random direction", "随机方向") };
+  return labels[direction];
+}
 function scoreFormat(rules: ScoreRules): string {
   if (rules.mode === "grand-prix") {
     const laps = rules.sprint ? tr("One lap per race", "每站一圈") : tr("Track laps", "赛道默认圈数");
     const mode = rules.raceMode === "time-trial" ? tr("Time Trial", "计时赛") : tr("Normal Race", "普通赛");
-    return `${mode} · ${laps}`;
+    return `${mode} · ${laps} · ${cupDirectionLabel(rules.direction)}`;
   }
   return tr(`${rules.laps} laps · ${rules.reverse ? "Reverse" : "Forward"}`, `${rules.laps} 圈 · ${rules.reverse ? "反向" : "正向"}`);
 }
@@ -318,6 +323,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
         ? { ...node.attributes, height: `${44 / scale + 10}` }
         : node.attributes;
       const children = node.children.filter((child) => {
+        if (mobile && currentPage === "options_display" && ["fullscreen", "fullscreenText"].includes(child.attributes.id)) return false;
         if (currentPage === "track_info" && child.attributes.id === "ai-blue-div" && m.raceMode !== "soccer") return false;
         return mobile || currentPage !== "high_score_selection" || !["tab_egg_hunt", "tab_lap_trial"].includes(child.attributes.id);
       });
@@ -548,24 +554,36 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       const playable = m.players === 1 && (random ? m.randomTracks : grandPrixCourses(m.grandPrix)).length >= 2;
       const chooseAi = !mobile && m.raceMode === "time-trial" && playable;
       const left = r.width * 0.48, right = left + 16, column = r.width - right, footer = r.height - 52;
-      if (tracks[0]) picture("gp-preview", tracks[0].image, rect(0, 50, left, footer - (random ? 106 : 58)));
-      const listHeight = footer - (chooseAi ? 150 : 106);
+      const directionRow = !mobile && playable;
+      const savedCup = !mobile && playable ? session.savedGrandPrix()?.cup : undefined;
+      const extraRows = Number(random) + Number(directionRow);
+      if (tracks[0]) picture("gp-preview", tracks[0].image, rect(0, 50, left, Math.max(24, footer - 58 - 48 * extraRows)));
+      const listHeight = footer - (chooseAi ? 150 : 106) - (savedCup ? 48 : 0);
       const count = Math.max(1, Math.floor(listHeight / 21));
       const visible = random && tracks.length > count ? count - 1 : tracks.length;
       const names = tracks.slice(0, visible).map((track, index) => `${index + 1}. ${sourceText(track.name)}`);
       if (visible < tracks.length) names.push(tr(`+ ${tracks.length - visible} more tracks`, `另有 ${tracks.length - visible} 条赛道`));
       text("gp-tracks", names.join("\n"), rect(right, 52, column, listHeight), 16, mobileText, "left");
       if (random) {
-        text("gp-track-count-label", tr("Tracks", "赛道数"), rect(0, footer - 48, left * 0.48, 44), 16, mobileText, "left");
+        const trackCountTop = footer - 48 * extraRows;
+        text("gp-track-count-label", tr("Tracks", "赛道数"), rect(0, trackCountTop, left * 0.48, 44), 16, mobileText, "left");
         drawSpinner(menuWidgetId(page, "track-spinner"), "track-spinner", { tag: "spinner", attributes: { min_value: "2", max_value: `${courses.length}` }, children: [] },
-          rect(left * 0.48, footer - 48, left * 0.52, 44));
+          rect(left * 0.48, trackCountTop, left * 0.52, 44));
       }
+      if (directionRow) button(menuWidgetId(page, "direction"), rect(0, footer - 48, left, 44),
+        `${tr("Direction", "方向")} · ${cupDirectionLabel(session.settings.grandPrixDirection)}`, action("direction"));
       button(menuWidgetId(page, random ? "reroll" : "single-race"), rect(0, footer, left, 48), random ? tr("Draw New Tracks", "重新抽签") : singleRaceLabel, action(random ? "reroll" : "single-race"));
       if (playable) {
         if (chooseAi) {
           text("gp-ai-label", tr("AI karts", "AI 赛车"), rect(right, footer - 94, column * 0.48, 42), 16, mobileText, "left");
           drawSpinner(menuWidgetId(page, "ai-spinner"), "ai-spinner", { tag: "spinner", attributes: { min_value: "0", max_value: "3" }, children: [] },
             rect(right + column * 0.48, footer - 94, column * 0.52, 42));
+        }
+        if (savedCup) {
+          const top = footer - (chooseAi ? 142 : 94);
+          const round = savedCup.roundIndex + 1, total = savedCup.rounds.length;
+          button(menuWidgetId(page, "resume-cup"), rect(right, top, column, 42),
+            tr(`Resume · Round ${round} / ${total}`, `继续 · 第 ${round} / ${total} 站`), action("resume-cup"));
         }
         const laps = m.grandPrixSprint ? tr("Format · One Lap", "赛制 · 每站一圈") : tr("Format · Track Defaults", "赛制 · 赛道默认圈数");
         button(menuWidgetId(page, "sprint"), rect(right, footer - 48, column, 44), laps, action("sprint"));
