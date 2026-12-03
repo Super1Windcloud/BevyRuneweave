@@ -24,7 +24,7 @@ export function kartFootprint(racer: Racer) {
 
 /** Oriented chassis footprints, using the packaged body/wheel bounds rather than center distance. */
 export function kartContact(a: Racer, b: Racer): KartContact | null {
-  if (a.finishedAt !== null || b.finishedAt !== null) return null;
+  if (a.finishedAt !== null || b.finishedAt !== null || a.rescueAnimation || b.rescueAnimation) return null;
   const first = kartFootprint(a), second = kartFootprint(b);
   if (first.top <= second.bottom || second.top <= first.bottom) return null;
   const dx = second.x - first.x, dz = second.z - first.z;

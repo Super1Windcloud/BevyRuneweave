@@ -2,6 +2,7 @@ import { kartCenterHeight, resolveKartContacts } from "./kart-collision.js";
 import type { SceneWalls } from "./scene-walls.js";
 import { activateZipper, DesktopPowerups, powerupSpeedFactor, type PowerupStack } from "./powerups.js";
 import { aiSteeringRate, DesktopAiDriving } from "./ai-driving.js";
+import { LapProgress, type LapCheckData } from "./lap-checks.js";
 
 export interface Vec3 { x: number; y: number; z: number; }
 export interface RouteNode { center: readonly number[]; width: number; }
@@ -34,7 +35,11 @@ export interface Racer extends Pose {
   shieldTime: number;
   gumTime: number;
   parachuteTime: number;
+  anvilTime: number;
+  squashTime: number;
+  swatterTime: number;
   zipperTime: number;
+  rescueAnimation?: { elapsed: number; from: Pose; to: Pose };
   finishedAt: number | null;
 }
 export interface PickupPlacement { kind: string; position: readonly number[]; normal?: readonly number[]; }
@@ -44,6 +49,9 @@ const clockTolerance = 1e-9;
 const startPenaltySeconds = 1;
 const startupBoostSeconds = 5;
 const desktopFinishDelay = 1;
+const rescueDuration = 1.2;
+const rescueTransferAt = rescueDuration * 0.4;
+const rescueLiftSpeed = 2 / rescueDuration;
 export const lastLapCueSeconds = 3;
 export const emptyControls = (): Controls => ({ throttle: 0, steer: 0, brake: false, drift: false, nitro: false, rescue: false, useItem: false });
 export const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value));
@@ -158,9 +166,11 @@ export class Race {
   private startupInputRecorded = false;
   private readonly finishDistanceOffset: number;
   private readonly desktopAi?: DesktopAiDriving;
+  private readonly lapChecks?: ReadonlyMap<Racer, LapProgress>;
+  private readonly safeRoad = new WeakMap<Racer, { distance: number; progress: number }>();
   constructor(readonly circuit: Circuit, pickups: readonly PickupPlacement[], readonly laps = 3,
     readonly options: RaceOptions = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" },
-    private readonly sceneWalls?: SceneWalls) {
+    private readonly sceneWalls?: SceneWalls, lapCourse?: { data: LapCheckData; reverse: boolean }) {
     this.countdown = options.desktopStart ? 2 : 3;
     if (options.desktopStart && options.aiCount > 0) this.desktopAi = new DesktopAiDriving();
     this.pickups = pickups.filter((pickup) => options.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
@@ -172,9 +182,10 @@ export class Race {
       const pose = this.startingPose(progress, lane);
       return { ...pose, previous: { ...pose }, id, kartId: kartIds[index], progress, routeDistance: circuit.wrap(progress), lane,
         speed: 0, sideSpeed: 0, nitro: 0, boost: 0, driftCharge: 0, steering: 0, offRoad: 0, stun: 0, wallImpact: 0, falseStart: false, startBoostApplied: false, item: false, zipperCount: options.mode === "time-trial" ? laps : 0,
-        shieldTime: 0, gumTime: 0, parachuteTime: 0, zipperTime: 0, finishedAt: null };
+        shieldTime: 0, gumTime: 0, parachuteTime: 0, anvilTime: 0, squashTime: 0, swatterTime: 0, zipperTime: 0, finishedAt: null };
     });
-    if (options.desktopItems && options.mode === "normal") this.powerups = new DesktopPowerups(circuit, this.racers, sceneWalls);
+    if (options.desktopItems && options.mode === "normal") this.powerups = new DesktopPowerups(circuit, this.racers, this.pickups, sceneWalls);
+    if (lapCourse) this.lapChecks = new Map(this.racers.map((racer) => [racer, new LapProgress(lapCourse.data, lapCourse.reverse)]));
     this.finishDistanceOffset = 5 - Math.min(...this.racers.map((racer) => racer.progress));
   }
   get player(): Racer { return this.racers[0]; }
@@ -186,13 +197,20 @@ export class Race {
     return !!this.options.desktopStart && this.player.falseStart && this.phase === "racing" && this.elapsed < startPenaltySeconds - clockTolerance;
   }
   get rank(): number { return this.ranking.indexOf(this.player) + 1; }
+  completedLaps(racer: Racer = this.player): number {
+    return this.lapChecks?.get(racer)?.laps ?? Math.floor(Math.max(0, racer.progress) / this.circuit.length);
+  }
+  private raceProgress(racer: Racer): number {
+    if (!this.lapChecks || racer.progress < 0) return racer.progress;
+    return this.completedLaps(racer) * this.circuit.length + racer.routeDistance;
+  }
   get showLastLap(): boolean {
     return this.phase === "racing" && this.lastLapNoticeAt !== undefined && this.elapsed - this.lastLapNoticeAt < lastLapCueSeconds;
   }
   get ranking(): Racer[] {
     return [...this.racers].sort((a, b) => this.endedEarly && (a === this.player || b === this.player) ? Number(a === this.player) - Number(b === this.player)
       : a.finishedAt !== null && b.finishedAt !== null ? a.finishedAt - b.finishedAt
-      : a.finishedAt !== null ? -1 : b.finishedAt !== null ? 1 : b.progress - a.progress);
+      : a.finishedAt !== null ? -1 : b.finishedAt !== null ? 1 : this.raceProgress(b) - this.raceProgress(a));
   }
   start(): void { if (this.phase === "ready") this.phase = "countdown"; }
   get canEndEarly(): boolean { return this.phase === "racing" && this.elapsed > 0; }
@@ -210,8 +228,9 @@ export class Race {
   }
   private estimateFinishTime(racer: Racer, rank: number): number {
     if (racer.finishedAt !== null) return racer.finishedAt;
-    const remaining = Math.max(0, this.circuit.length * this.laps - racer.progress);
-    const averageSpeed = (this.finishDistanceOffset + racer.progress) / this.elapsed;
+    const progress = this.raceProgress(racer);
+    const remaining = Math.max(0, this.circuit.length * this.laps - progress);
+    const averageSpeed = (this.finishDistanceOffset + progress) / this.elapsed;
     const estimate = this.elapsed + remaining / averageSpeed;
     return averageSpeed >= 0.01 && Number.isFinite(estimate) && estimate <= 59 * 60
       ? estimate : Math.max(59 * 60, this.elapsed) + rank + 1;
@@ -242,10 +261,42 @@ export class Race {
       roll: Math.atan((floor.slopeX * cos + floor.slopeZ * sin) / Math.hypot(1, forward)) };
   }
   rescue(racer = this.player): void {
-    this.desktopAi?.reset(racer);
     const pose = this.startingPose(racer.routeDistance, racer.lane);
-    Object.assign(racer, pose, { previous: { ...pose }, speed: 0, sideSpeed: 0, offRoad: 0, boost: 0, driftCharge: 0,
-      zipperTime: 0, shieldTime: 0, gumTime: 0, parachuteTime: 0 });
+    this.clearRescueEffects(racer);
+    Object.assign(racer, pose, { previous: { ...pose } });
+  }
+  private clearRescueEffects(racer: Racer): void {
+    this.desktopAi?.reset(racer);
+    Object.assign(racer, { rescueAnimation: undefined, speed: 0, sideSpeed: 0, offRoad: 0, boost: 0, driftCharge: 0,
+      zipperTime: 0, shieldTime: 0, gumTime: 0, parachuteTime: 0, anvilTime: 0, squashTime: 0, swatterTime: 0 });
+  }
+  private requestRescue(racer: Racer): void {
+    if (!this.options.desktopStart) { this.rescue(racer); return; }
+    if (racer.rescueAnimation || racer.finishedAt !== null) return;
+    const from = { x: racer.x, y: racer.y, z: racer.z, heading: racer.heading, pitch: racer.pitch, roll: racer.roll };
+    const safe = this.safeRoad.get(racer);
+    const distance = safe?.distance ?? racer.routeDistance;
+    const road = this.circuit.sample(distance);
+    this.clearRescueEffects(racer);
+    racer.progress = safe?.progress ?? racer.progress;
+    racer.routeDistance = distance;
+    racer.segment = road.segment;
+    racer.lane = 0;
+    racer.rescueAnimation = { elapsed: 0, from, to: this.startingPose(distance, 0) };
+  }
+  private advanceRescue(racer: Racer, dt: number): void {
+    const animation = racer.rescueAnimation!;
+    const previous = animation.elapsed;
+    animation.elapsed = Math.min(rescueDuration, previous + dt);
+    const underTransfer = animation.elapsed <= rescueTransferAt;
+    const pose = underTransfer ? animation.from : animation.to;
+    const liftTime = underTransfer ? animation.elapsed : rescueDuration - animation.elapsed;
+    Object.assign(racer, pose, { y: pose.y + rescueLiftSpeed * liftTime });
+    if (!underTransfer && previous <= rescueTransferAt) racer.previous = { ...pose, y: racer.y };
+    if (animation.elapsed >= rescueDuration - clockTolerance) {
+      Object.assign(racer, animation.to);
+      racer.rescueAnimation = undefined;
+    }
   }
   step(dt: number, controls: Controls): void {
     if (!Number.isFinite(dt) || dt <= 0 || dt > 0.05) return;
@@ -278,33 +329,35 @@ export class Race {
       else this.startupBoost = 0;
     }
     this.elapsed += dt;
-    const previousLap = Math.floor(player.progress / this.circuit.length);
-    if (player.finishedAt === null && playerControls.rescue) this.rescue(player);
+    const previousLap = this.completedLaps(player);
+    if (playerControls.rescue) this.requestRescue(player);
     const origins: { x: number; z: number }[] | undefined = this.sceneWalls ? [] : undefined;
     for (let i = 0; i < this.racers.length; i++) {
       const racer = this.racers[i];
       const finished = racer.finishedAt !== null;
+      if (racer.rescueAnimation) { this.advanceRescue(racer, dt); continue; }
       if (finished && !this.options.desktopStart) { racer.speed = 0; racer.sideSpeed = 0; continue; }
       racer.stun = Math.max(0, racer.stun - dt);
       racer.wallImpact = Math.max(0, racer.wallImpact - dt);
       racer.boost = Math.max(0, racer.boost - dt);
       racer.zipperTime = Math.max(0, racer.zipperTime - dt);
       this.powerups?.tickKart(racer, dt);
-      const origin = this.sceneWalls && { x: racer.x, z: racer.z };
+      const origin = (this.sceneWalls || this.lapChecks) && { x: racer.x, y: racer.y, z: racer.z };
       if (i === 0 && !finished) this.drive(racer, dt, playerControls);
       else this.driveAi(racer, i, dt, finished);
-      if (origin) this.hitSceneWall(racer, origin);
-      this.updateRoad(racer, dt, !finished);
+      if (this.sceneWalls && origin) this.hitSceneWall(racer, origin);
+      this.updateRoad(racer, dt, !finished, origin);
       if (origins) origins[i] = { x: racer.x, z: racer.z };
     }
     for (const racer of resolveKartContacts(this.racers)) {
       // Rebase route coordinates after separation without awarding collision-correction distance.
-      if (origins) this.hitSceneWall(racer, origins[this.racers.indexOf(racer)]);
+      const origin = origins?.[this.racers.indexOf(racer)];
+      if (origin) this.hitSceneWall(racer, origin);
       this.updateRoad(racer, dt, false);
     }
     for (const racer of this.racers) {
-      if (racer.finishedAt !== null) continue;
-      if (racer.progress >= this.circuit.length * this.laps) racer.finishedAt = this.elapsed;
+      if (racer.finishedAt !== null || racer.rescueAnimation) continue;
+      if (this.completedLaps(racer) >= this.laps) racer.finishedAt = this.elapsed;
       const centerHeight = kartCenterHeight(racer.kartId);
       for (let i = 0; i < this.pickups.length; i++) {
         const pickup = this.pickups[i];
@@ -314,6 +367,7 @@ export class Race {
           if (this.powerups) this.powerups.hitBanana(racer);
           else { racer.stun = 1; racer.speed *= 0.35; }
         }
+        else if (pickup.kind === "bubblegum" && this.powerups) this.powerups.hitGum(racer);
         else if (this.powerups) this.powerups.collect(racer, i, this.elapsed, this.ranking.indexOf(racer) + 1);
         else racer.item = true;
         pickup.cooldown = this.powerups ? 2 : 7;
@@ -329,14 +383,14 @@ export class Race {
       if (trap.lifetime <= 0) this.traps.splice(i, 1);
     }
     this.powerups?.step(dt);
-    const lap = Math.floor(player.progress / this.circuit.length);
+    const lap = this.completedLaps(player);
     if (lap > Math.max(0, previousLap) && this.lapTimes.length < lap) {
       this.lapTimes.push(this.elapsed - this.lapTime);
       this.lapTime = this.elapsed;
       if (this.options.desktopStart && this.laps > 1 && lap === this.laps - 1) this.lastLapNoticeAt = this.elapsed;
     }
     if (this.options.desktopStart && this.laps > 1 && this.lastLapSoundAt === undefined &&
-        this.racers.some((racer) => racer.progress >= this.circuit.length * (this.laps - 1))) this.lastLapSoundAt = this.elapsed;
+        this.racers.some((racer) => this.completedLaps(racer) >= this.laps - 1)) this.lastLapSoundAt = this.elapsed;
     if (player.finishedAt !== null) this.phase = this.options.desktopStart && this.elapsed - player.finishedAt < desktopFinishDelay - clockTolerance
       ? "finishing" : "finished";
   }
@@ -403,12 +457,14 @@ export class Race {
     racer.x += (Math.sin(racer.heading) * racer.speed + Math.cos(racer.heading) * racer.sideSpeed) * dt;
     racer.z += (-Math.cos(racer.heading) * racer.speed + Math.sin(racer.heading) * racer.sideSpeed) * dt;
   }
-  private updateRoad(racer: Racer, dt: number, advance = true): void {
+  private updateRoad(racer: Racer, dt: number, advance = true, origin?: Vec3): void {
     const road = this.circuit.project(racer.x, racer.z, racer.segment);
-    let delta = road.distance - racer.routeDistance;
+    const previousDistance = racer.routeDistance;
+    let delta = road.distance - previousDistance;
     if (delta > this.circuit.length / 2) delta -= this.circuit.length;
     if (delta < -this.circuit.length / 2) delta += this.circuit.length;
-    if (!advance || Math.abs(delta) <= Math.hypot(racer.speed, racer.sideSpeed) * dt * 3 + 0.5 && road.lateral < road.width * 0.8) {
+    const canAdvance = Math.abs(delta) <= Math.hypot(racer.speed, racer.sideSpeed) * dt * 3 + 0.5 && road.lateral < road.width * 0.8;
+    if (!advance || canAdvance) {
       if (advance) racer.progress = Math.max(-10, racer.progress + delta);
       racer.routeDistance = this.circuit.wrap(road.distance);
     }
@@ -424,11 +480,18 @@ export class Race {
       racer.roll = 0;
     }
     if (!advance) return;
+    if (this.options.desktopStart && canAdvance && road.lateral < road.width * 0.4 && Math.abs(racer.y - road.y) < 1.35)
+      this.safeRoad.set(racer, { distance: racer.routeDistance, progress: racer.progress });
+    if (origin && canAdvance && delta > 0) {
+      const wrap = road.distance < previousDistance && previousDistance > this.circuit.length * 0.9 && road.distance < this.circuit.length * 0.1;
+      const onRoad = road.lateral < road.width * 0.5 && origin.y - road.y >= -1 && origin.y - road.y <= 4;
+      this.lapChecks?.get(racer)?.advance(origin, racer, wrap && onRoad);
+    }
     if (road.lateral > road.width * 0.48) {
       racer.speed *= Math.exp(-dt * 1.5);
       racer.offRoad += dt;
     } else racer.offRoad = 0;
-    if (road.lateral > road.width * 1.5 || racer.offRoad > 3) this.rescue(racer);
+    if (road.lateral > road.width * 1.5 || racer.offRoad > 3) this.requestRescue(racer);
   }
   private driveAi(racer: Racer, index: number, dt: number, finished: boolean): void {
     const ahead = this.circuit.sample(racer.routeDistance + 12);
@@ -465,7 +528,7 @@ export class Race {
       return false;
     }
     const reserve = [Infinity, 0, 4, 8][this.options.difficulty] ?? Infinity;
-    const remaining = this.circuit.length * this.laps - racer.progress;
+    const remaining = this.circuit.length * this.laps - this.raceProgress(racer);
     if (racer.nitro <= (remaining > racer.speed * 8 ? reserve : 0) || this.options.difficulty === 0) return false;
     burnNitro(racer, dt);
     return true;

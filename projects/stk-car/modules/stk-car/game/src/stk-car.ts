@@ -26,8 +26,8 @@ const sound = new GameAudio();
 let showPerformance = !mobile;
 let lastMetrics: FrameMetrics | null = null;
 const wheelAngles = new Map<string, number>();
-const pickupVisible = new Map<number, boolean>();
-const propIds = new Set<string>();
+const pickupVisuals = new Map<number, { kind: string; visible: boolean }>();
+const propModels = new Map<string, string>();
 let accumulator = 0, uiClock = 0;
 let viewport = "", mountedScreen = "";
 let layout: Layout;
@@ -42,7 +42,7 @@ let weather: Weather | undefined;
 type SceneLoad = { kind: "race"; course: Course; paths: string[] } | { kind: "preview"; scene: MapScene; view: NonNullable<MapScene["view"]>; paths: string[] };
 let pendingLoad: SceneLoad | undefined;
 let scenePreview: { scene: MapScene; view: NonNullable<MapScene["view"]>; angle: number } | undefined;
-let preparedTrack: { id: string; models: string[] } | undefined;
+let preparedTrack: { id: string; models: string[]; weatherParticles: boolean } | undefined;
 type SceneWarmup = { models: string[]; elapsed: number; firstReadyFrame: number };
 let preparedRace: { key: string; actors: string[]; models: string[]; prewarm: SceneWarmup | undefined } | undefined;
 let detailWarmup: SceneWarmup | undefined;
@@ -93,6 +93,13 @@ function setPickupTransform(id: string, pickup: PickupPlacement, visible: boolea
   // Rx * Rz maps the model's up axis onto the sampled floor normal.
   scene_set_transform_3d(id, x, visible ? y : y - 1000, z,
     Math.atan2(nz, ny), 0, Math.asin(Math.max(-1, Math.min(1, -nx))), 1);
+}
+function pickupModel(kind: string): string {
+  return kind === "bubblegum" ? powerupModels.bubblegum : trackData.pickupModels[kind as keyof typeof trackData.pickupModels];
+}
+function updateItemModel(id: string, model: string): boolean {
+  const path = resources.path(model);
+  return !!path && scene_set_model(id, path);
 }
 function refreshUi(): void {
   if (session.screen !== "downloading") pendingLoad = undefined;
@@ -159,7 +166,7 @@ function retryHomeResources(): void {
 }
 function clearScene(): void {
   scene_clear(); worldReady = false; preparedTrack = undefined; preparedRace = undefined; previewId = ""; weather = undefined;
-  propIds.clear();
+  propModels.clear();
 }
 function preparePreview(): void {
   if (previewId === session.settings.kartId) return;
@@ -184,7 +191,8 @@ function renderPreview(dt: number): void {
   }
 }
 function prepareTrack(scene: MapScene): string[] {
-  if (preparedTrack?.id === scene.id && !worldReady) return preparedTrack.models;
+  const weatherParticles = mobile || (session.settings.particles ?? 2) === 2;
+  if (preparedTrack?.id === scene.id && preparedTrack.weatherParticles === weatherParticles && !worldReady) return preparedTrack.models;
   clearScene();
   const models: string[] = [];
   const add = (id: string, path: string) => { spawn(id, path, zeroPose()); models.push(id); };
@@ -193,9 +201,9 @@ function prepareTrack(scene: MapScene): string[] {
   if (scene.skyModel) add("sky", scene.skyModel);
   if (scene.weather) {
     weather = new Weather(scene.weather);
-    add(weatherId, weatherModel(scene.weather.kind));
+    if (weatherParticles) add(weatherId, weatherModel(scene.weather.kind));
   }
-  preparedTrack = { id: scene.id, models };
+  preparedTrack = { id: scene.id, models, weatherParticles };
   return models;
 }
 function applyEnvironment(scene: MapScene, flash = 0): void {
@@ -229,7 +237,7 @@ function prepareRace(course: Course, race: Race): NonNullable<typeof preparedRac
   }
   for (let i = 0; i < race.pickups.length; i++) {
     const pickup = race.pickups[i], id = `pickup-${i}`, [x, y, z] = pickup.position;
-    add(id, trackData.pickupModels[pickup.kind as keyof typeof trackData.pickupModels], { x, y, z, heading: 0, pitch: 0 });
+    add(id, pickupModel(pickup.kind), { x, y, z, heading: 0, pitch: 0 });
     setPickupTransform(id, pickup, true);
   }
   const models = [...track, ...actors];
@@ -264,7 +272,7 @@ function loadScene(load: SceneLoad): void {
   if (!session.grandPrix && !session.storyChapter) session.settings.trackId = course.id;
   session.start(); accumulator = 0; uiClock = 0; lookBack = false;
   keyboard = new DesktopKeyboard();
-  wheelAngles.clear(); pickupVisible.clear();
+  wheelAngles.clear(); pickupVisuals.clear();
   camera = { ...session.race.player };
   desktopCamera = new DesktopRaceCamera();
   const raceScene = prepareRace(course, session.race);
@@ -348,22 +356,31 @@ function render(alpha: number, dt: number): void {
   followCamera(race, mobile ? camera : target, lookBack, dt);
   for (let i = 0; i < race.pickups.length; i++) {
     const pickup = race.pickups[i], visible = pickup.cooldown <= 0;
-    if (pickupVisible.get(i) === visible) continue;
-    setPickupTransform(`pickup-${i}`, pickup, visible); pickupVisible.set(i, visible);
+    const last = pickupVisuals.get(i), id = `pickup-${i}`;
+    if (last?.kind === pickup.kind && last.visible === visible) continue;
+    if (last?.kind !== pickup.kind && !updateItemModel(id, pickupModel(pickup.kind))) continue;
+    setPickupTransform(id, pickup, visible);
+    pickupVisuals.set(i, { kind: pickup.kind, visible });
   }
   const active = new Set<string>();
   for (const trap of race.traps) {
     const id = `trap-${trap.x.toFixed(3)}-${trap.z.toFixed(3)}`; active.add(id);
-    if (!propIds.has(id)) { spawn(id, trackData.pickupModels.banana, { ...trap, heading: 0, pitch: 0 }); propIds.add(id); }
+    if (!propModels.has(id)) {
+      spawn(id, trackData.pickupModels.banana, { ...trap, heading: 0, pitch: 0 });
+      propModels.set(id, trackData.pickupModels.banana);
+    }
   }
   if (race.powerups) {
     for (const prop of race.powerups.props) {
       const id = `powerup-${prop.id}`;
+      const model = prop.kind === "bubblegum" && race.powerups.switched ? pickupModel("big-nitro") : powerupModels[prop.kind];
       const heading = prop.kind === "bowling" ? Math.atan2(prop.vx, -prop.vz) : 0;
       const pitch = prop.kind === "bowling" ? prop.spin : 0;
       active.add(id);
-      if (!propIds.has(id)) {
-        spawn(id, powerupModels[prop.kind], { ...prop, heading, pitch }); propIds.add(id);
+      if (!propModels.has(id)) {
+        spawn(id, model, { ...prop, heading, pitch }); propModels.set(id, model);
+      } else if (prop.kind === "bubblegum" && propModels.get(id) !== model && updateItemModel(id, model)) {
+        propModels.set(id, model);
       } else if (prop.kind === "bowling") scene_set_transform_3d(id, prop.x, prop.y, prop.z, pitch, -heading, 0, 1);
     }
     for (const racer of race.racers) {
@@ -371,11 +388,11 @@ function render(alpha: number, dt: number): void {
       const id = `powerup-shield-${racer.id}`, pose = interpolate(racer, alpha);
       pose.y += kartCenterHeight(racer.kartId);
       active.add(id);
-      if (!propIds.has(id)) { spawn(id, powerupModels.shield, pose); propIds.add(id); }
+      if (!propModels.has(id)) { spawn(id, powerupModels.shield, pose); propModels.set(id, powerupModels.shield); }
       else scene_set_transform_3d(id, pose.x, pose.y, pose.z, pose.pitch, -pose.heading, 0, 1);
     }
   }
-  for (const id of propIds) if (!active.has(id)) { scene_despawn(id); propIds.delete(id); }
+  for (const id of propModels.keys()) if (!active.has(id)) { scene_despawn(id); propModels.delete(id); }
 }
 function followCamera(race: Race, pose: Pose, rear: boolean, dt = 0): void {
   const { kartId, speed } = race.player;
@@ -389,7 +406,7 @@ function followCamera(race: Race, pose: Pose, rear: boolean, dt = 0): void {
 function renderWeather(scene: MapScene, x: number, y: number, z: number, heading: number, dt: number): void {
   if (!weather) return;
   const { offset, flash } = weather.update(dt);
-  scene_set_transform_3d(weatherId, x, y + offset, z, 0, -heading, 0, 1);
+  if (preparedTrack?.weatherParticles) scene_set_transform_3d(weatherId, x, y + offset, z, 0, -heading, 0, 1);
   if (flash !== undefined) applyEnvironment(scene, flash);
 }
 function load(): void {
@@ -413,7 +430,7 @@ function load(): void {
   setUiLanguage(session.settings.language); session.menu.close(); session.menuHistory = [];
   clearScene(); scene_set_3d_enabled(false);
   scenePreview = undefined; warmup = undefined;
-  accumulator = 0; uiClock = 0; wheelAngles.clear(); pickupVisible.clear(); refreshUi();
+  accumulator = 0; uiClock = 0; wheelAngles.clear(); pickupVisuals.clear(); refreshUi();
   resources.ensure(raceResources(session.course), 0); resources.tick(); resourceStatus();
   sound.update(session, 0);
 }

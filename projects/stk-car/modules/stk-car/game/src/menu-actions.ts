@@ -7,7 +7,7 @@ import { bindingConflict, isKeyAction, sensedKey } from "./keyboard.js";
 import { resetCameraProfile } from "./camera-settings.js";
 import { maxProfiles } from "./profiles.js";
 import { drawGrandPrixTracks, grandPrixDirections, randomGrandPrixId } from "./grand-prix.js";
-import { applyGraphics, defaultGraphics, type GraphicsSettings } from "./graphics-settings.js";
+import { applyGraphics, customGraphicsLevel, defaultGraphics, type GraphicsSettings } from "./graphics-settings.js";
 import { maxCupRounds, validCupRounds } from "./custom-cup.js";
 
 function bindingAction(session: PcSession) {
@@ -189,13 +189,19 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
     const graphics = m.graphicsDraft, previous = session.settings.graphics ?? defaultGraphics;
     const settingsChanged = graphics && (Object.keys(previous) as (keyof GraphicsSettings)[]).some((key) => graphics[key] !== previous[key]);
     const graphicsFailed = settingsChanged && !applyGraphics(graphics);
-    if (settingsChanged && !graphicsFailed) session.settings.graphics = { ...graphics };
+    if (settingsChanged && !graphicsFailed) { session.settings.graphics = { ...graphics }; session.settings.graphicsLevel = customGraphicsLevel; }
     const level = m.shadowDraft;
     const shadowsFailed = level !== undefined && (typeof scene_set_shadow_quality !== "function" || !scene_set_shadow_quality(level));
-    if (level !== undefined && !shadowsFailed) { session.settings.shadowQuality = level; m.shadowDraft = undefined; }
+    if (level !== undefined && !shadowsFailed) { session.settings.shadowQuality = level; session.settings.graphicsLevel = customGraphicsLevel; m.shadowDraft = undefined; }
     if (graphicsFailed) m.status = tr("The runtime could not apply the graphics settings.", "运行时未能应用画质设置。");
     else if (shadowsFailed) m.status = tr("The runtime could not change shadow quality.", "运行时未能调整阴影画质。");
-    else m.close();
+    else {
+      if (m.particlesDraft !== undefined) {
+        session.settings.particles = m.particlesDraft;
+        session.settings.graphicsLevel = customGraphicsLevel;
+      }
+      m.close();
+    }
   }
   else if (id === "custom_camera") {
     popup("custom_camera_settings", sourceText("Camera Settings"));

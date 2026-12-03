@@ -45,7 +45,7 @@ export class DesktopAiDriving {
       return { gap, lane: this.lateral(position, circuit.sample(projected.distance)) };
     };
     for (const other of race.racers) {
-      if (other === racer || other.finishedAt !== null) continue;
+      if (other === racer || other.finishedAt !== null || other.rescueAnimation) continue;
       const ahead = locate(other);
       if (!ahead || Math.abs(other.y - circuit.sample(other.routeDistance).y) > 1.35) continue;
       const sameHeading = Math.abs(angleDelta(racer.heading - other.heading)) < 0.28;
@@ -57,13 +57,16 @@ export class DesktopAiDriving {
       if (item.cooldown > 0 || Math.hypot(item.position[0] - racer.x, item.position[2] - racer.z) > look + 4) continue;
       const [x, y, z] = item.position, ahead = locate({ x, y, z });
       if (!ahead) continue;
-      if (item.kind === "banana") obstacles.push({ ...ahead, clearance: 1.6, speed: 0 });
+      if (item.kind === "banana" || item.kind === "bubblegum") obstacles.push({ ...ahead, clearance: 1.6, speed: 0 });
       else if (item.kind === "item" ? !racer.powerup && !racer.item : item.kind.endsWith("-nitro") && racer.nitro < nitroCapacity - 2) pickups.push(ahead);
     }
     for (const prop of race.powerups?.props ?? []) {
       if (prop.owner === racer) continue;
       const ahead = locate(prop);
-      if (ahead) obstacles.push({ ...ahead, clearance: 1.6, speed: 0 });
+      if (!ahead) continue;
+      if (prop.kind === "bubblegum" && race.powerups?.switched) {
+        if (racer.nitro < nitroCapacity - 2) pickups.push(ahead);
+      } else obstacles.push({ ...ahead, clearance: 1.6, speed: 0 });
     }
     for (const trap of race.traps) {
       if (trap.owner === racer.id) continue;

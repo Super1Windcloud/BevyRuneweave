@@ -102,7 +102,8 @@ test("settings gauges keep the labels, fill and controls aligned on desktop and 
     gauge("gui:options_video:gfx_level", "3", 2 / 7);
     gauge("gui:options_video:blur_level", "2", 1);
     game.click("gui:options_video:custom");
-    for (const [id, label, fraction] of [["shadows", "2", 0.5], ["particles_effects", "1", 0], ["image_quality", "2", 1], ["geometry_detail", "2", 0.4]] as const) {
+    const desktop = platform === "macos";
+    for (const [id, label, fraction] of [["shadows", "2", 0.5], ["particles_effects", desktop ? "Enabled" : "1", desktop ? 1 : 0], ["image_quality", "2", 1], ["geometry_detail", "2", 0.4]] as const) {
       gauge(`gui:custom_video_settings:${id}`, label, fraction);
     }
     game.press("Escape");

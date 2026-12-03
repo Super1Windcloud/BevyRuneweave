@@ -79,6 +79,36 @@ test("rescue and reverse cannot award a lap; item activation consumes one item",
   assert.ok(race.player.progress <= progress);
   assert.equal(race.lapTimes.length, 0);
 });
+test("PC manual and automatic rescue use the last drivable surface and lock driving until landing", () => {
+  const route = new Circuit([[0, 0, 0], [0, 0, -100], [100, 0, -100], [100, 0, 0]].map((center) => ({ center, width: 12 })));
+  for (const manual of [true, false]) {
+    const race = new Race(route, [{ kind: "item", position: [20, 0.2, -20] }], 3,
+      { desktopStart: true, desktopItems: true, difficulty: 1, aiCount: 0, mode: "normal", kartId: "tux" });
+    const player = race.player;
+    race.phase = "racing";
+    Object.assign(player, route.sample(20, 1), { routeDistance: 20, progress: 20 });
+    race.step(fixedStep, emptyControls());
+    Object.assign(player, { x: 20, sideSpeed: 2, shieldTime: 10, powerup: { kind: "zipper", count: 1, readyAt: 0 } });
+    race.step(fixedStep, { ...emptyControls(), rescue: manual });
+    assert.ok(player.rescueAnimation);
+    assert.equal(player.shieldTime, 0);
+    assert.equal(race.pickups[0].cooldown, 0);
+    const input = { ...emptyControls(), throttle: 1, useItem: true, rescue: true };
+    for (let i = 0; i < 24; i++) race.step(fixedStep, input);
+    assert.ok(player.x > 19 && player.y > 0.3);
+    for (let i = 0; i < 48; i++) race.step(fixedStep, input);
+    assert.ok(player.rescueAnimation && Math.abs(player.x) < 1e-6 && player.y > 0.7);
+    for (let i = 0; i < 72; i++) race.step(fixedStep, emptyControls());
+    assert.equal(player.rescueAnimation, undefined);
+    assert.equal(player.y, 0);
+    assert.equal(player.speed, 0);
+    assert.equal(player.powerup?.kind, "zipper");
+    assert.equal(player.progress, 20);
+    assert.equal(race.completedLaps(), 0);
+    race.step(fixedStep, { ...emptyControls(), throttle: 1 });
+    assert.ok(player.speed > 0);
+  }
+});
 test("simulation gives the same result at 30 and 120 render frames per second", () => {
   function run(fps: number): Race {
     const race = new Race(circuit, []); start(race);

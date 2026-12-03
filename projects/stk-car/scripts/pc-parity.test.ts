@@ -348,6 +348,44 @@ test("PC directional lighting, FXAA and bloom commit on Apply and restore on rel
   game.callbacks.on_script_reloaded();
   assert.deepEqual(game.graphics.requests, Array.from({ length: 3 }, () => [false, true, true]));
 });
+test("PC graphics presets set the supported renderer options and roll back after a rejected shadow request", () => {
+  const game = load("en-US", "windows"), gauge = "gui:options_video:gfx_level";
+  const open = () => { game.click("options"); game.click("gui:options_audio:tab_video"); };
+  open(); game.click(`${gauge}:up`);
+  assert.deepEqual(game.graphics.requests.at(-1), [true, true, false]);
+  assert.equal(game.shadowQuality.requests.at(-1), 0);
+  game.shadowQuality.accepts = false; game.click(`${gauge}:up`);
+  assert.deepEqual(game.graphics.requests.slice(-2), [[true, true, true], [true, true, false]]);
+  assert.equal(game.texts.get(`${gauge}:value:text`), "4");
+  game.shadowQuality.accepts = true; game.click(`${gauge}:up`);
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).graphicsLevel, 5);
+  assert.equal(game.shadowQuality.requests.at(-1), 1);
+  game.callbacks.on_script_reloaded(); open();
+  assert.equal(game.texts.get(`${gauge}:value:text`), "5");
+  assert.deepEqual(game.graphics.requests.at(-1), [true, true, true]);
+  game.click("gui:options_video:custom"); game.click("gui:custom_video_settings:bloom"); game.click("gui:custom_video_settings:apply");
+  assert.equal(game.texts.get(`${gauge}:value:text`), "Custom");
+});
+test("PC weather particles honor the preset and applied custom settings on the next launch", () => {
+  const game = load("en-US", "windows"), level = "gui:options_video:gfx_level", particles = "gui:custom_video_settings:particles_effects";
+  const open = () => { game.click("options"); game.click("gui:options_audio:tab_video"); };
+  const reload = () => { game.callbacks.on_script_reloaded(); game.settle(); };
+  open(); game.click(`${level}:down`); game.click(`${level}:down`);
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).particles, 1);
+  reload(); game.start();
+  assert.equal(game.models.has("track-weather"), false);
+  reload(); open(); game.click("gui:options_video:custom");
+  assert.equal(game.texts.get(`${particles}:value:text`), "Important only");
+  game.click(`${particles}:down`);
+  assert.equal(game.texts.get(`${particles}:value:text`), "Disabled");
+  game.press("Escape");
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).particles, 1);
+  game.click("gui:options_video:custom"); game.click(`${particles}:up`); game.click("gui:custom_video_settings:apply");
+  assert.equal(game.texts.get(`${level}:value:text`), "Custom");
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).particles, 2);
+  reload(); game.start();
+  assert.equal(game.models.get("track-weather"), "models/weather-rain.glb");
+});
 test("PC time trial uses the complete configured field without spawning bonus boxes", () => {
   for (let aiCount = 0; aiCount <= 3; aiCount++) {
     const session = new PcSession();

@@ -582,7 +582,7 @@ export function updateHud(session: PcSession): void {
   const signal = race.startSignal;
   const signalText = signal === "ready" ? tr("Ready!", "预备！") : signal === "set" ? tr("Set!", "准备！")
     : signal === "go" ? tr("GO!", "开始！") : "";
-  setLabel("lap", `${Math.min(race.laps, Math.floor(Math.max(0, player.progress) / race.circuit.length) + 1)} / ${race.laps}`, 30);
+  setLabel("lap", `${Math.min(race.laps, race.completedLaps(player) + 1)} / ${race.laps}`, 30);
   setLabel("time", formatTime(player.finishedAt ?? race.elapsed), 25);
   setLabel("speed", `${Math.round(Math.abs(player.speed) * 3.6)}`, 29);
   setLabel("status", race.phase === "finishing" ? tr("Finish!", "冲线！") : race.showLastLap ? tr("Final lap!", "最后一圈！")
@@ -599,10 +599,12 @@ export function updateHud(session: PcSession): void {
   const itemLabels = {
     zipper: tr("Zipper", "加速"), banana: tr("Banana", "香蕉"), bowling: tr("Bowling ball", "保龄球"),
     bubblegum: tr("Bubblegum", "泡泡糖"), parachute: tr("Parachute", "降落伞"),
+    switch: tr("Switch", "道具交换"), swatter: tr("Swatter", "拍子"), anvil: tr("Anvil", "铁砧"),
   };
   const itemIcons = {
     zipper: "ui/zipper_collect.png", banana: "ui/banana.png", bowling: "ui/source/gui/icons/bowling-icon.png",
     bubblegum: "ui/source/gui/icons/bubblegum-icon.png", parachute: "ui/source/gui/icons/parachute-icon.png",
+    switch: "ui/source/gui/icons/swap-icon.png", swatter: "ui/source/gui/icons/swatter-icon.png", anvil: "ui/source/gui/icons/anchor-icon.png",
   };
   const fire = keyboardKeyLabel(session.settings.keyboard.fire);
   const itemName = item === "banana" ? tr("Drop banana", "放置香蕉") : item ? itemLabels[item] : "";
@@ -615,7 +617,8 @@ export function updateHud(session: PcSession): void {
   if (labels.get("item-icon") !== itemPath) { ui_set_image("item-icon", itemPath); labels.set("item-icon", itemPath); }
   if (race.powerups) setLabel("powerup-effect", [
     player.shieldTime > 0 ? tr(`Shield · ${Math.ceil(player.shieldTime)} s`, `护盾 · ${Math.ceil(player.shieldTime)} 秒`) : "",
-    player.gumTime > 0 || player.parachuteTime > 0 ? tr("Slowed", "减速中") : "",
+    player.gumTime > 0 || player.parachuteTime > 0 || player.anvilTime > 0 || player.squashTime > 0 ? tr("Slowed", "减速中") : "",
+    player.swatterTime > 0 ? tr(`Swatter · ${Math.ceil(player.swatterTime)} s`, `拍子 · ${Math.ceil(player.swatterTime)} 秒`) : "",
   ].filter(Boolean).join(" · "), 15);
   style("nitro-fill", { height: `${player.nitro / nitroCapacity * 100}%` });
   if (dimensions.mobile && session.screen === "race") {

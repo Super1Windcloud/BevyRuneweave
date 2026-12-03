@@ -26,7 +26,7 @@
     };
   }
   function kartContact(a, b) {
-    if (a.finishedAt !== null || b.finishedAt !== null) return null;
+    if (a.finishedAt !== null || b.finishedAt !== null || a.rescueAnimation || b.rescueAnimation) return null;
     const first = kartFootprint(a), second = kartFootprint(b);
     if (first.top <= second.bottom || second.top <= first.bottom) return null;
     const dx = second.x - first.x, dz = second.z - first.z;
@@ -94,7 +94,15 @@
   };
   var ballRadius = 0.32;
   var propLife = 20;
-  var supportedItems = [[0, "bubblegum"], [2, "bowling"], [3, "zipper"], [8, "parachute"]];
+  var supportedItems = [[0, "bubblegum"], [2, "bowling"], [3, "zipper"], [5, "switch"], [6, "swatter"], [8, "parachute"], [9, "anvil"]];
+  var switchDuration = 5;
+  var swatterDuration = 10;
+  var switchKinds = {
+    item: "banana",
+    banana: "item",
+    "small-nitro": "bubblegum",
+    "big-nitro": "bubblegum"
+  };
   function bonusPowerup(roll, rank, field, elapsed = Infinity) {
     const smaller = racePowerupWeights.findLast((entry) => entry.field <= field) ?? racePowerupWeights[0];
     const larger = racePowerupWeights.find((entry) => entry.field >= field) ?? smaller;
@@ -120,23 +128,38 @@
     }
     return { kind: "zipper", count: 1 };
   }
-  var powerupSpeedFactor = (racer) => racer.gumTime > 0 ? 0.3 : racer.parachuteTime > 0 ? 0.55 : 1;
+  function powerupSpeedFactor(racer) {
+    if (racer.anvilTime > 0) return 0.2;
+    if (racer.gumTime > 0) return 0.3;
+    if (racer.squashTime > 0) return 0.5;
+    if (racer.parachuteTime > 0) return 0.55;
+    return 1;
+  }
   function absorbHit(racer) {
     if (racer.shieldTime <= 0) return false;
     racer.shieldTime = 0;
     return true;
   }
   var DesktopPowerups = class {
-    constructor(circuit, racers, walls) {
+    constructor(circuit, racers, pickups, walls) {
       this.circuit = circuit;
       this.racers = racers;
+      this.pickups = pickups;
       this.walls = walls;
+      this.originalPickups = pickups.map(({ kind }) => kind);
     }
     circuit;
     racers;
+    pickups;
     walls;
     props = [];
     serial = 0;
+    switchTime = 0;
+    originalPickups;
+    swatterSwings = /* @__PURE__ */ new WeakMap();
+    get switched() {
+      return this.switchTime > 0;
+    }
     collect(racer, index, time, rank) {
       const tick = Math.floor(time * 12);
       let value = Math.imul((index + 1) * 31 + tick + rank * 23, 2246822507);
@@ -149,10 +172,19 @@
       racer.stun = 1;
       racer.speed *= 0.35;
     }
+    hitGum(racer) {
+      if (!absorbHit(racer)) {
+        racer.gumTime = 1;
+        racer.speed *= 0.3;
+      }
+    }
     tickKart(racer, dt) {
       racer.shieldTime = Math.max(0, racer.shieldTime - dt);
       racer.gumTime = Math.max(0, racer.gumTime - dt);
       racer.parachuteTime = Math.max(0, racer.parachuteTime - dt);
+      racer.anvilTime = Math.max(0, racer.anvilTime - dt);
+      racer.squashTime = Math.max(0, racer.squashTime - dt);
+      racer.swatterTime = Math.max(0, racer.swatterTime - dt);
     }
     use(racer, rear, time, ranking) {
       const item = racer.powerup;
@@ -188,9 +220,27 @@
         }
         case "parachute":
           for (const target of ranking.slice(0, ranking.indexOf(racer))) {
-            if (target.finishedAt === null && !absorbHit(target)) target.parachuteTime = Math.max(target.parachuteTime, 2.5);
+            if (target.finishedAt === null && !target.rescueAnimation && !absorbHit(target)) target.parachuteTime = Math.max(target.parachuteTime, 2.5);
           }
           break;
+        case "switch":
+          this.setSwitch(!this.switched);
+          break;
+        case "swatter":
+          racer.swatterTime = swatterDuration;
+          this.swatterSwings.delete(racer);
+          break;
+        case "anvil": {
+          const leader = ranking[0];
+          if (leader && leader !== racer && leader.finishedAt === null && !leader.rescueAnimation) {
+            leader.shieldTime = 0;
+            leader.parachuteTime = 0;
+            leader.swatterTime = 0;
+            leader.anvilTime = 2;
+            leader.speed *= 0.1;
+          }
+          break;
+        }
       }
       item.readyAt = time + 1.8;
       if (--item.count <= 0) racer.powerup = void 0;
@@ -200,11 +250,14 @@
       if (!item || item.readyAt > time || racer.stun > 0) return;
       if (item.kind === "zipper" && (racer.speed < 8 || turn > 0.3)) return;
       if (item.kind === "bubblegum" && racer.shieldTime > 0) return;
-      if (item.kind === "parachute" && !ranking.slice(0, ranking.indexOf(racer)).some((target) => target.finishedAt === null)) return;
+      if (item.kind === "parachute" && !ranking.slice(0, ranking.indexOf(racer)).some((target) => target.finishedAt === null && !target.rescueAnimation)) return;
+      if (item.kind === "anvil" && (ranking[0] === racer || ranking[0]?.finishedAt !== null || ranking[0].rescueAnimation)) return;
+      if (item.kind === "swatter" && (racer.swatterTime > 0 || !this.swatterTarget(racer, 9))) return;
+      if (item.kind === "switch" && (this.switched || ranking[0] === racer)) return;
       if (item.kind === "bowling") {
         const forwardX = Math.sin(racer.heading), forwardZ = -Math.cos(racer.heading);
         for (const target of ranking) {
-          if (target === racer || target.finishedAt !== null || Math.abs(target.y - racer.y) > 0.85) continue;
+          if (target === racer || target.finishedAt !== null || target.rescueAnimation || Math.abs(target.y - racer.y) > 0.85) continue;
           const dx = target.x - racer.x, dz = target.z - racer.z, ahead = dx * forwardX + dz * forwardZ;
           const lateral = dx * forwardZ - dz * forwardX;
           if (Math.abs(ahead) >= 3 && Math.abs(ahead) <= 25 && Math.abs(lateral) <= 1.1) {
@@ -217,11 +270,50 @@
       this.use(racer, false, time, ranking);
     }
     step(dt) {
+      if (this.switched) {
+        if (this.switchTime <= dt + 1e-9) this.setSwitch(false);
+        else this.switchTime -= dt;
+      }
+      for (const racer of this.racers) this.swingSwatter(racer);
       for (let i = this.props.length - 1; i >= 0; i--) {
         const prop = this.props[i];
         prop.age += dt;
         if (prop.age >= propLife || (prop.kind === "bowling" ? this.roll(prop, dt) : this.trap(prop))) this.props.splice(i, 1);
       }
+    }
+    setSwitch(switched) {
+      this.switchTime = switched ? switchDuration : 0;
+      for (const [index, pickup] of this.pickups.entries()) {
+        const original = this.originalPickups[index];
+        pickup.kind = switched ? switchKinds[original] ?? original : original;
+      }
+    }
+    swatterTarget(owner, radius) {
+      let best, distance = radius;
+      const x = owner.x - 0.4 * Math.sin(owner.heading), z = owner.z + 0.4 * Math.cos(owner.heading);
+      for (const target of this.racers) {
+        if (target === owner || target.finishedAt !== null || target.rescueAnimation || target.stun > 0 || target.squashTime > 0 || Math.abs(target.y - owner.y) > 0.85) continue;
+        const gap = Math.hypot(target.x - x, target.y - owner.y, target.z - z);
+        if (gap < distance) {
+          best = target;
+          distance = gap;
+        }
+      }
+      return best;
+    }
+    swingSwatter(owner) {
+      const time = owner.swatterTime;
+      if (owner.finishedAt !== null || time > swatterDuration - 0.5 || time <= 0.75) return;
+      const swing = this.swatterSwings.get(owner);
+      if (swing && time > swing.recoverAt) {
+        if (time <= swing.strikeAt) {
+          const target = this.swatterTarget(owner, 3);
+          if (target && !absorbHit(target)) target.squashTime = 5;
+          swing.strikeAt = 0;
+        }
+        return;
+      }
+      if (this.swatterTarget(owner, 3)) this.swatterSwings.set(owner, { strikeAt: time - 1 / 6, recoverAt: time - 2 / 3 });
     }
     ground(x, z, height, segment) {
       const road = this.circuit.project(x, z, segment);
@@ -240,11 +332,9 @@
     }
     trap(prop) {
       for (const racer of this.racers) {
-        if (racer.finishedAt !== null || prop.owner === racer && prop.age < 2 || Math.abs(racer.y - prop.y) > 0.8 || Math.hypot(racer.x - prop.x, racer.z - prop.z) > 0.9) continue;
-        if (!absorbHit(racer)) {
-          racer.gumTime = 1;
-          racer.speed *= 0.3;
-        }
+        if (racer.finishedAt !== null || racer.rescueAnimation || prop.owner === racer && prop.age < 2 || Math.abs(racer.y - prop.y) > 0.8 || Math.hypot(racer.x - prop.x, racer.z - prop.z) > 0.9) continue;
+        if (this.switched) racer.nitro = Math.min(nitroCapacity, racer.nitro + 3);
+        else this.hitGum(racer);
         return true;
       }
       return false;
@@ -259,7 +349,7 @@
       const distanceSquared = dx * dx + dz * dz;
       let hit, nearest = Infinity;
       for (const racer of this.racers) {
-        if (racer.finishedAt !== null || racer === ball.owner && ball.age < 2) continue;
+        if (racer.finishedAt !== null || racer.rescueAnimation || racer === ball.owner && ball.age < 2) continue;
         const x = racer.x - ball.x, z = racer.z - ball.z;
         const t = Math.max(0, Math.min(limit, (x * dx + z * dz) / distanceSquared));
         const y = ball.y + (next.y - ball.y) * t;
@@ -331,7 +421,7 @@
         return { gap, lane: this.lateral(position2, circuit.sample(projected.distance)) };
       };
       for (const other of race.racers) {
-        if (other === racer || other.finishedAt !== null) continue;
+        if (other === racer || other.finishedAt !== null || other.rescueAnimation) continue;
         const ahead = locate(other);
         if (!ahead || Math.abs(other.y - circuit.sample(other.routeDistance).y) > 1.35) continue;
         const sameHeading = Math.abs(angleDelta(racer.heading - other.heading)) < 0.28;
@@ -343,13 +433,16 @@
         if (item.cooldown > 0 || Math.hypot(item.position[0] - racer.x, item.position[2] - racer.z) > look + 4) continue;
         const [x, y, z] = item.position, ahead = locate({ x, y, z });
         if (!ahead) continue;
-        if (item.kind === "banana") obstacles.push({ ...ahead, clearance: 1.6, speed: 0 });
+        if (item.kind === "banana" || item.kind === "bubblegum") obstacles.push({ ...ahead, clearance: 1.6, speed: 0 });
         else if (item.kind === "item" ? !racer.powerup && !racer.item : item.kind.endsWith("-nitro") && racer.nitro < nitroCapacity - 2) pickups.push(ahead);
       }
       for (const prop of race.powerups?.props ?? []) {
         if (prop.owner === racer) continue;
         const ahead = locate(prop);
-        if (ahead) obstacles.push({ ...ahead, clearance: 1.6, speed: 0 });
+        if (!ahead) continue;
+        if (prop.kind === "bubblegum" && race.powerups?.switched) {
+          if (racer.nitro < nitroCapacity - 2) pickups.push(ahead);
+        } else obstacles.push({ ...ahead, clearance: 1.6, speed: 0 });
       }
       for (const trap of race.traps) {
         if (trap.owner === racer.id) continue;
@@ -393,6 +486,41 @@
     }
   };
 
+  // modules/stk-car/game/src/lap-checks.ts
+  function crosses(from, to, { a, b }) {
+    const dx = to.x - from.x, dz = to.z - from.z;
+    const gx = b[0] - a[0], gz = b[2] - a[2];
+    const determinant = dx * gz - dz * gx;
+    if (Math.abs(determinant) < 1e-8) return false;
+    const qx = a[0] - from.x, qz = a[2] - from.z;
+    const travel = (qx * gz - qz * gx) / determinant;
+    const gate = (qx * dz - qz * dx) / determinant;
+    if (travel <= 0 || travel > 1 || gate < 0 || gate > 1) return false;
+    const height = from.y + (to.y - from.y) * travel - (a[1] + (b[1] - a[1]) * gate);
+    return height >= -1.15 && height <= 4;
+  }
+  var LapProgress = class {
+    constructor(checks, reverse) {
+      this.checks = checks;
+      this.groups = reverse ? [...checks.groups].reverse() : checks.groups;
+    }
+    checks;
+    laps = 0;
+    next = 0;
+    groups;
+    advance(from, to, mainFinish) {
+      const gates = this.groups[this.next];
+      if (gates) {
+        if (gates.some((gate) => crosses(from, to, gate))) this.next++;
+        return;
+      }
+      if (mainFinish || this.checks.finish.some((gate) => crosses(from, to, gate))) {
+        this.laps++;
+        this.next = 0;
+      }
+    }
+  };
+
   // modules/stk-car/game/src/race.ts
   var nitroCapacity = 20;
   var fixedStep = 1 / 120;
@@ -400,6 +528,9 @@
   var startPenaltySeconds = 1;
   var startupBoostSeconds = 5;
   var desktopFinishDelay = 1;
+  var rescueDuration = 1.2;
+  var rescueTransferAt = rescueDuration * 0.4;
+  var rescueLiftSpeed = 2 / rescueDuration;
   var lastLapCueSeconds = 3;
   var emptyControls = () => ({ throttle: 0, steer: 0, brake: false, drift: false, nitro: false, rescue: false, useItem: false });
   var clamp = (value, low, high) => Math.max(low, Math.min(high, value));
@@ -504,7 +635,7 @@
     }
   };
   var Race = class {
-    constructor(circuit, pickups, laps = 3, options2 = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" }, sceneWalls) {
+    constructor(circuit, pickups, laps = 3, options2 = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" }, sceneWalls, lapCourse) {
       this.circuit = circuit;
       this.laps = laps;
       this.options = options2;
@@ -542,11 +673,15 @@
           shieldTime: 0,
           gumTime: 0,
           parachuteTime: 0,
+          anvilTime: 0,
+          squashTime: 0,
+          swatterTime: 0,
           zipperTime: 0,
           finishedAt: null
         };
       });
-      if (options2.desktopItems && options2.mode === "normal") this.powerups = new DesktopPowerups(circuit, this.racers, sceneWalls);
+      if (options2.desktopItems && options2.mode === "normal") this.powerups = new DesktopPowerups(circuit, this.racers, this.pickups, sceneWalls);
+      if (lapCourse) this.lapChecks = new Map(this.racers.map((racer) => [racer, new LapProgress(lapCourse.data, lapCourse.reverse)]));
       this.finishDistanceOffset = 5 - Math.min(...this.racers.map((racer) => racer.progress));
     }
     circuit;
@@ -569,6 +704,8 @@
     startupInputRecorded = false;
     finishDistanceOffset;
     desktopAi;
+    lapChecks;
+    safeRoad = /* @__PURE__ */ new WeakMap();
     get player() {
       return this.racers[0];
     }
@@ -582,11 +719,18 @@
     get rank() {
       return this.ranking.indexOf(this.player) + 1;
     }
+    completedLaps(racer = this.player) {
+      return this.lapChecks?.get(racer)?.laps ?? Math.floor(Math.max(0, racer.progress) / this.circuit.length);
+    }
+    raceProgress(racer) {
+      if (!this.lapChecks || racer.progress < 0) return racer.progress;
+      return this.completedLaps(racer) * this.circuit.length + racer.routeDistance;
+    }
     get showLastLap() {
       return this.phase === "racing" && this.lastLapNoticeAt !== void 0 && this.elapsed - this.lastLapNoticeAt < lastLapCueSeconds;
     }
     get ranking() {
-      return [...this.racers].sort((a, b) => this.endedEarly && (a === this.player || b === this.player) ? Number(a === this.player) - Number(b === this.player) : a.finishedAt !== null && b.finishedAt !== null ? a.finishedAt - b.finishedAt : a.finishedAt !== null ? -1 : b.finishedAt !== null ? 1 : b.progress - a.progress);
+      return [...this.racers].sort((a, b) => this.endedEarly && (a === this.player || b === this.player) ? Number(a === this.player) - Number(b === this.player) : a.finishedAt !== null && b.finishedAt !== null ? a.finishedAt - b.finishedAt : a.finishedAt !== null ? -1 : b.finishedAt !== null ? 1 : this.raceProgress(b) - this.raceProgress(a));
     }
     start() {
       if (this.phase === "ready") this.phase = "countdown";
@@ -608,8 +752,9 @@
     }
     estimateFinishTime(racer, rank) {
       if (racer.finishedAt !== null) return racer.finishedAt;
-      const remaining = Math.max(0, this.circuit.length * this.laps - racer.progress);
-      const averageSpeed = (this.finishDistanceOffset + racer.progress) / this.elapsed;
+      const progress = this.raceProgress(racer);
+      const remaining = Math.max(0, this.circuit.length * this.laps - progress);
+      const averageSpeed = (this.finishDistanceOffset + progress) / this.elapsed;
       const estimate = this.elapsed + remaining / averageSpeed;
       return averageSpeed >= 0.01 && Number.isFinite(estimate) && estimate <= 59 * 60 ? estimate : Math.max(59 * 60, this.elapsed) + rank + 1;
     }
@@ -642,10 +787,14 @@
       };
     }
     rescue(racer = this.player) {
-      this.desktopAi?.reset(racer);
       const pose = this.startingPose(racer.routeDistance, racer.lane);
-      Object.assign(racer, pose, {
-        previous: { ...pose },
+      this.clearRescueEffects(racer);
+      Object.assign(racer, pose, { previous: { ...pose } });
+    }
+    clearRescueEffects(racer) {
+      this.desktopAi?.reset(racer);
+      Object.assign(racer, {
+        rescueAnimation: void 0,
         speed: 0,
         sideSpeed: 0,
         offRoad: 0,
@@ -654,8 +803,42 @@
         zipperTime: 0,
         shieldTime: 0,
         gumTime: 0,
-        parachuteTime: 0
+        parachuteTime: 0,
+        anvilTime: 0,
+        squashTime: 0,
+        swatterTime: 0
       });
+    }
+    requestRescue(racer) {
+      if (!this.options.desktopStart) {
+        this.rescue(racer);
+        return;
+      }
+      if (racer.rescueAnimation || racer.finishedAt !== null) return;
+      const from = { x: racer.x, y: racer.y, z: racer.z, heading: racer.heading, pitch: racer.pitch, roll: racer.roll };
+      const safe = this.safeRoad.get(racer);
+      const distance = safe?.distance ?? racer.routeDistance;
+      const road = this.circuit.sample(distance);
+      this.clearRescueEffects(racer);
+      racer.progress = safe?.progress ?? racer.progress;
+      racer.routeDistance = distance;
+      racer.segment = road.segment;
+      racer.lane = 0;
+      racer.rescueAnimation = { elapsed: 0, from, to: this.startingPose(distance, 0) };
+    }
+    advanceRescue(racer, dt) {
+      const animation = racer.rescueAnimation;
+      const previous = animation.elapsed;
+      animation.elapsed = Math.min(rescueDuration, previous + dt);
+      const underTransfer = animation.elapsed <= rescueTransferAt;
+      const pose = underTransfer ? animation.from : animation.to;
+      const liftTime = underTransfer ? animation.elapsed : rescueDuration - animation.elapsed;
+      Object.assign(racer, pose, { y: pose.y + rescueLiftSpeed * liftTime });
+      if (!underTransfer && previous <= rescueTransferAt) racer.previous = { ...pose, y: racer.y };
+      if (animation.elapsed >= rescueDuration - clockTolerance) {
+        Object.assign(racer, animation.to);
+        racer.rescueAnimation = void 0;
+      }
     }
     step(dt, controls) {
       if (!Number.isFinite(dt) || dt <= 0 || dt > 0.05) return;
@@ -687,12 +870,16 @@
         else this.startupBoost = 0;
       }
       this.elapsed += dt;
-      const previousLap = Math.floor(player.progress / this.circuit.length);
-      if (player.finishedAt === null && playerControls.rescue) this.rescue(player);
+      const previousLap = this.completedLaps(player);
+      if (playerControls.rescue) this.requestRescue(player);
       const origins = this.sceneWalls ? [] : void 0;
       for (let i = 0; i < this.racers.length; i++) {
         const racer = this.racers[i];
         const finished = racer.finishedAt !== null;
+        if (racer.rescueAnimation) {
+          this.advanceRescue(racer, dt);
+          continue;
+        }
         if (finished && !this.options.desktopStart) {
           racer.speed = 0;
           racer.sideSpeed = 0;
@@ -703,20 +890,21 @@
         racer.boost = Math.max(0, racer.boost - dt);
         racer.zipperTime = Math.max(0, racer.zipperTime - dt);
         this.powerups?.tickKart(racer, dt);
-        const origin = this.sceneWalls && { x: racer.x, z: racer.z };
+        const origin = (this.sceneWalls || this.lapChecks) && { x: racer.x, y: racer.y, z: racer.z };
         if (i === 0 && !finished) this.drive(racer, dt, playerControls);
         else this.driveAi(racer, i, dt, finished);
-        if (origin) this.hitSceneWall(racer, origin);
-        this.updateRoad(racer, dt, !finished);
+        if (this.sceneWalls && origin) this.hitSceneWall(racer, origin);
+        this.updateRoad(racer, dt, !finished, origin);
         if (origins) origins[i] = { x: racer.x, z: racer.z };
       }
       for (const racer of resolveKartContacts(this.racers)) {
-        if (origins) this.hitSceneWall(racer, origins[this.racers.indexOf(racer)]);
+        const origin = origins?.[this.racers.indexOf(racer)];
+        if (origin) this.hitSceneWall(racer, origin);
         this.updateRoad(racer, dt, false);
       }
       for (const racer of this.racers) {
-        if (racer.finishedAt !== null) continue;
-        if (racer.progress >= this.circuit.length * this.laps) racer.finishedAt = this.elapsed;
+        if (racer.finishedAt !== null || racer.rescueAnimation) continue;
+        if (this.completedLaps(racer) >= this.laps) racer.finishedAt = this.elapsed;
         const centerHeight = kartCenterHeight(racer.kartId);
         for (let i = 0; i < this.pickups.length; i++) {
           const pickup = this.pickups[i];
@@ -728,7 +916,8 @@
               racer.stun = 1;
               racer.speed *= 0.35;
             }
-          } else if (this.powerups) this.powerups.collect(racer, i, this.elapsed, this.ranking.indexOf(racer) + 1);
+          } else if (pickup.kind === "bubblegum" && this.powerups) this.powerups.hitGum(racer);
+          else if (this.powerups) this.powerups.collect(racer, i, this.elapsed, this.ranking.indexOf(racer) + 1);
           else racer.item = true;
           pickup.cooldown = this.powerups ? 2 : 7;
         }
@@ -745,13 +934,13 @@
         if (trap.lifetime <= 0) this.traps.splice(i, 1);
       }
       this.powerups?.step(dt);
-      const lap = Math.floor(player.progress / this.circuit.length);
+      const lap = this.completedLaps(player);
       if (lap > Math.max(0, previousLap) && this.lapTimes.length < lap) {
         this.lapTimes.push(this.elapsed - this.lapTime);
         this.lapTime = this.elapsed;
         if (this.options.desktopStart && this.laps > 1 && lap === this.laps - 1) this.lastLapNoticeAt = this.elapsed;
       }
-      if (this.options.desktopStart && this.laps > 1 && this.lastLapSoundAt === void 0 && this.racers.some((racer) => racer.progress >= this.circuit.length * (this.laps - 1))) this.lastLapSoundAt = this.elapsed;
+      if (this.options.desktopStart && this.laps > 1 && this.lastLapSoundAt === void 0 && this.racers.some((racer) => this.completedLaps(racer) >= this.laps - 1)) this.lastLapSoundAt = this.elapsed;
       if (player.finishedAt !== null) this.phase = this.options.desktopStart && this.elapsed - player.finishedAt < desktopFinishDelay - clockTolerance ? "finishing" : "finished";
     }
     hitSceneWall(racer, origin) {
@@ -821,12 +1010,14 @@
       racer.x += (Math.sin(racer.heading) * racer.speed + Math.cos(racer.heading) * racer.sideSpeed) * dt;
       racer.z += (-Math.cos(racer.heading) * racer.speed + Math.sin(racer.heading) * racer.sideSpeed) * dt;
     }
-    updateRoad(racer, dt, advance = true) {
+    updateRoad(racer, dt, advance = true, origin) {
       const road = this.circuit.project(racer.x, racer.z, racer.segment);
-      let delta = road.distance - racer.routeDistance;
+      const previousDistance = racer.routeDistance;
+      let delta = road.distance - previousDistance;
       if (delta > this.circuit.length / 2) delta -= this.circuit.length;
       if (delta < -this.circuit.length / 2) delta += this.circuit.length;
-      if (!advance || Math.abs(delta) <= Math.hypot(racer.speed, racer.sideSpeed) * dt * 3 + 0.5 && road.lateral < road.width * 0.8) {
+      const canAdvance = Math.abs(delta) <= Math.hypot(racer.speed, racer.sideSpeed) * dt * 3 + 0.5 && road.lateral < road.width * 0.8;
+      if (!advance || canAdvance) {
         if (advance) racer.progress = Math.max(-10, racer.progress + delta);
         racer.routeDistance = this.circuit.wrap(road.distance);
       }
@@ -840,11 +1031,18 @@
         racer.roll = 0;
       }
       if (!advance) return;
+      if (this.options.desktopStart && canAdvance && road.lateral < road.width * 0.4 && Math.abs(racer.y - road.y) < 1.35)
+        this.safeRoad.set(racer, { distance: racer.routeDistance, progress: racer.progress });
+      if (origin && canAdvance && delta > 0) {
+        const wrap = road.distance < previousDistance && previousDistance > this.circuit.length * 0.9 && road.distance < this.circuit.length * 0.1;
+        const onRoad = road.lateral < road.width * 0.5 && origin.y - road.y >= -1 && origin.y - road.y <= 4;
+        this.lapChecks?.get(racer)?.advance(origin, racer, wrap && onRoad);
+      }
       if (road.lateral > road.width * 0.48) {
         racer.speed *= Math.exp(-dt * 1.5);
         racer.offRoad += dt;
       } else racer.offRoad = 0;
-      if (road.lateral > road.width * 1.5 || racer.offRoad > 3) this.rescue(racer);
+      if (road.lateral > road.width * 1.5 || racer.offRoad > 3) this.requestRescue(racer);
     }
     driveAi(racer, index, dt, finished) {
       const ahead = this.circuit.sample(racer.routeDistance + 12);
@@ -879,7 +1077,7 @@
         return false;
       }
       const reserve = [Infinity, 0, 4, 8][this.options.difficulty] ?? Infinity;
-      const remaining = this.circuit.length * this.laps - racer.progress;
+      const remaining = this.circuit.length * this.laps - this.raceProgress(racer);
       if (racer.nitro <= (remaining > racer.speed * 8 ? reserve : 0) || this.options.difficulty === 0) return false;
       burnNitro(racer, dt);
       return true;
@@ -1777,6 +1975,16 @@
   // modules/stk-car/game/src/graphics-settings.ts
   var options = { dynamiclight: "lighting", mlaa: "fxaa", bloom: "bloom" };
   var defaultGraphics = { lighting: true, fxaa: false, bloom: false };
+  var customGraphicsLevel = 8;
+  var graphicsPresets = [
+    { lighting: false, fxaa: false, bloom: false, shadows: 0, particles: 1 },
+    { lighting: false, fxaa: false, bloom: false, shadows: 0, particles: 2 },
+    { lighting: true, fxaa: false, bloom: false, shadows: 0, particles: 2 },
+    { lighting: true, fxaa: true, bloom: false, shadows: 0, particles: 2 },
+    { lighting: true, fxaa: true, bloom: true, shadows: 1, particles: 2 },
+    { lighting: true, fxaa: true, bloom: true, shadows: 2, particles: 2 },
+    { lighting: true, fxaa: true, bloom: true, shadows: 4, particles: 2 }
+  ];
   function graphicsOption(id) {
     return Object.hasOwn(options, id) ? options[id] : void 0;
   }
@@ -1788,6 +1996,16 @@
   }
   function applyGraphics({ lighting, fxaa, bloom }) {
     return typeof scene_set_graphics === "function" && scene_set_graphics(lighting, fxaa, bloom);
+  }
+  function applyGraphicsPreset(level, previous) {
+    const preset = graphicsPresets[level - 1];
+    if (!preset || typeof scene_set_shadow_quality !== "function") return void 0;
+    const { shadows, lighting, fxaa, bloom } = preset;
+    const graphics = { lighting, fxaa, bloom };
+    if (!applyGraphics(graphics)) return void 0;
+    if (scene_set_shadow_quality(shadows)) return graphics;
+    applyGraphics(previous);
+    return void 0;
   }
 
   // modules/stk-car/game/src/menu-state.ts
@@ -1829,6 +2047,7 @@
     cameraDraft;
     fullscreenDraft;
     shadowDraft;
+    particlesDraft;
     graphicsDraft;
     status = "";
     track = defaultCourse.id;
@@ -1879,6 +2098,7 @@
       this.cameraDraft = void 0;
       this.shadowDraft = void 0;
       this.graphicsDraft = void 0;
+      this.particlesDraft = void 0;
       this.status = "";
     }
     get activePage() {
@@ -1951,7 +2171,9 @@
       if (id === "music_volume") return Math.round(session2.settings.musicVolume * 10);
       if (id === "sfx_volume") return Math.round(session2.settings.sfxVolume * 10);
       if (id === "scale_rtts") return Number(this.values[this.key(id)] ?? session2.settings.renderScale);
+      if (id === "gfx_level") return session2.settings.graphicsLevel ?? Number(this.values[this.key(id)] ?? (session2.settings.graphics || session2.settings.shadowQuality !== void 0 ? customGraphicsLevel : 3));
       if (id === "shadows") return this.shadowDraft ?? session2.settings.shadowQuality ?? Number(this.values[this.key(id)] ?? 2);
+      if (id === "particles_effects" && this.graphicsDraft) return this.particlesDraft ?? session2.settings.particles ?? 2;
       if (id === "target-value-spinner" || id === "laps") return session2.settings.laps;
       if (id === "track-spinner" && this.page === "gp_info") return this.randomTracks.length;
       if (id === "ai-spinner") return this.page === "gp_info" ? session2.settings.aiCount : Number(this.values[this.key(id)] ?? session2.settings.aiCount);
@@ -1976,6 +2198,7 @@
     }
     range(id, attributes) {
       if (isCameraOption(id)) return cameraRanges[id];
+      if (id === "particles_effects" && this.graphicsDraft) return { min: 0, max: 2 };
       return settingRanges[id] ?? { min: Number(attributes.min_value ?? 0), max: Number(attributes.max_value ?? 10) };
     }
     adjust(id, direction, session2, { min, max, step = 1 }, mobile2) {
@@ -2001,9 +2224,24 @@
       }
       if (id === "ai-spinner") min = 0;
       const current = this.number(id, session2);
+      if (!mobile2 && id === "gfx_level") {
+        if (current === customGraphicsLevel && direction > 0) return;
+        const level = Math.max(1, Math.min(graphicsPresets.length, current + direction));
+        if (level === current) return;
+        const graphics = applyGraphicsPreset(level, session2.settings.graphics ?? defaultGraphics);
+        if (graphics) {
+          session2.settings.graphics = graphics;
+          session2.settings.shadowQuality = graphicsPresets[level - 1].shadows;
+          session2.settings.particles = graphicsPresets[level - 1].particles;
+          session2.settings.graphicsLevel = level;
+        }
+        this.status = graphics ? "" : tr("The runtime could not apply this graphics preset.", "\u8FD0\u884C\u65F6\u672A\u80FD\u5E94\u7528\u6B64\u753B\u8D28\u9884\u8BBE\u3002");
+        return;
+      }
       const next = id === "scale_rtts" ? (direction === 1 ? renderScales.find((value2) => value2 > current) : renderScales.findLast((value2) => value2 < current)) ?? current : Number((current + direction * step).toFixed(3));
       const value = Math.max(min, Math.min(max, next));
       if (this.cameraDraft && isCameraOption(id)) this.cameraDraft[id] = value;
+      else if (!mobile2 && id === "particles_effects") this.particlesDraft = value === (session2.settings.particles ?? 2) ? void 0 : value;
       else if (!mobile2 && id === "shadows") {
         if (value !== current) this.shadowDraft = value;
       } else if (!mobile2 && id === "scale_rtts") {
@@ -2034,6 +2272,8 @@
         return choices.find((choice) => choice.value === value2)?.label ?? `${value2}`;
       }
       const value = this.number(id, session2);
+      if (!mobile2 && id === "gfx_level" && value === customGraphicsLevel) return tr("Custom", "\u81EA\u5B9A\u4E49");
+      if (!mobile2 && id === "particles_effects") return [tr("Disabled", "\u5173\u95ED"), tr("Important only", "\u4EC5\u91CD\u8981\u6548\u679C"), tr("Enabled", "\u542F\u7528")][value];
       return id === "scale_rtts" || id === "font_size" ? `${value}%` : `${value}`;
     }
     preview() {
@@ -2713,6 +2953,31 @@
     }
   }
 
+  // modules/stk-car/game/src/lap-check-data.ts
+  var lapChecks = {
+    "hacienda": { "groups": [[{ "a": [64.36, -0.4, -87.06], "b": [64.36, -0.4, -113.05] }], [{ "a": [231.02, -0.4, -87.06], "b": [231.02, -0.4, -113.05] }], [{ "a": [292.42, 3.96, -177.24], "b": [275.88, 3.96, -157.19] }, { "a": [280.86, 4.15, -163.23], "b": [275.28, -2.27, -156.47] }], [{ "a": [242.52, 4.14, -54.28], "b": [216.72, 4.14, -51.09] }], [{ "a": [152.89, -19.95, 33.17], "b": [127.49, -19.95, 27.66] }], [{ "a": [49.41, -10.68, 106.4], "b": [73.85, -10.68, 97.53] }]], "finish": [{ "a": [-6.06, -0.45, -0.02], "b": [-4.01, -0.45, -0.02] }, { "a": [4.02, -0.45, 0.02], "b": [6.07, -0.45, 0.02] }] },
+    "lighthouse": { "groups": [[{ "a": [9.22, -16.37, 2.69], "b": [4.74, -16.37, 29.03] }], [{ "a": [-70.25, -30.42, 91.35], "b": [-103.98, -30.42, 92.14] }], [{ "a": [44.25, -15.47, 87.66], "b": [41.84, -15.47, 127.1] }]], "finish": [{ "a": [18.93, -14.16, 45.79], "b": [18.93, -14.16, 35.38] }, { "a": [18.93, -14.16, 67.3], "b": [18.93, -14.16, 56.89] }] },
+    "abyss": { "groups": [[{ "a": [129.96, 11.33, 118.54], "b": [141.93, 11.33, 104.22] }], [{ "a": [-46.3, 18.43, 147.27], "b": [-25.58, 18.43, 147.27] }], [{ "a": [-22.6, 1.55, -5.63], "b": [-22.6, 1.55, 15.09] }]], "finish": [{ "a": [-6.83, 1.4, 126.93], "b": [-6.85, 1.78, 122.99] }, { "a": [-6.83, 1.4, 136.74], "b": [-6.85, 1.78, 140.67] }] },
+    "black_forest": { "groups": [[{ "a": [-84.81, 3.76, -25.37], "b": [-64.12, 3.76, -45.14] }], [{ "a": [19.21, 0.29, 17.02], "b": [18.91, 0.29, -11.6] }], [{ "a": [-8.18, -10.56, -24.69], "b": [11.06, -10.56, -45.87] }], [{ "a": [13.44, -13.52, -83.82], "b": [-6.6, -13.52, -104.25] }], [{ "a": [43.26, -13.57, -97.86], "b": [53.02, -13.57, -124.76] }], [{ "a": [128.37, -12.6, -85.24], "b": [98.41, -12.6, -104.18] }], [{ "a": [202.06, -1.56, -193.32], "b": [170.68, -1.06, -221.44] }], [{ "a": [139.48, 23.4, -460.43], "b": [139.14, 23.4, -416.39] }, { "a": [400.12, 37.91, -328.43], "b": [426.13, 37.91, -292.9] }], [{ "a": [210.65, 36.52, -342.39], "b": [229.68, 36.52, -302.67] }, { "a": [477.16, 48, -508.93], "b": [456.61, 48, -469.98] }], [{ "a": [169.05, 26.62, -543.67], "b": [169.51, 26.62, -588.19] }], [{ "a": [25.09, 7.65, -477], "b": [-6.42, 10.94, -563.02] }], [{ "a": [-74.22, 11.2, -488.65], "b": [-89.51, 11.2, -490.48] }, { "a": [-120.26, 8.11, -520.57], "b": [-125.92, 8.11, -525.04] }], [{ "a": [-157.73, 8.8, -397.01], "b": [-184.42, 8.8, -397.77] }], [{ "a": [-128.72, 2.35, -323.57], "b": [-134.26, 2.35, -297.45] }, { "a": [-144.7, 14.27, -303.64], "b": [-151.98, 19.83, -285] }], [{ "a": [32.26, -5.83, -359.2], "b": [16.99, -5.83, -341.52] }, { "a": [-44.2, 35.23, -286.77], "b": [-61.31, 35.81, -266.28] }], [{ "a": [31.62, -14.39, -156.22], "b": [16.46, -14.39, -178.42] }, { "a": [-56.06, 27.74, -195.53], "b": [-71.22, 27.74, -217.74] }], [{ "a": [-120.98, 0.86, -121.96], "b": [-141.09, 0.86, -122.25] }, { "a": [-157.54, 21.14, -165.99], "b": [-168.08, 25.06, -175.56] }]], "finish": [] },
+    "candela_city": { "groups": [[{ "a": [-274.96, -11.06, 8.93], "b": [-237.56, -11.06, 25.96] }], [{ "a": [-312.76, -11.06, -101.1], "b": [-278.91, -11.06, -98.7] }]], "finish": [] },
+    "cocoa_temple": { "groups": [[{ "a": [281.82, 17.95, 42.82], "b": [270.62, 17.95, 58.4] }], [{ "a": [-38.02, -1.96, 222.26], "b": [-61.97, -1.96, 228] }]], "finish": [] },
+    "cornfield_crossing": { "groups": [[{ "a": [189.89, 4.82, -52.45], "b": [173.63, 3.27, -52.45] }], [{ "a": [128.35, -6.2, 246.91], "b": [112.09, -7.77, 246.91] }]], "finish": [] },
+    "fortmagma": { "groups": [[{ "a": [-134.04, 24.99, 97.16], "b": [-134.16, 24.99, 125.33] }], [{ "a": [-25.06, 41.15, 50.84], "b": [-25.47, 41.15, 25.89] }], [{ "a": [-48.11, 22.78, 99.54], "b": [-62.17, 22.78, 82.4] }, { "a": [-60.84, 22.48, -0.6], "b": [-45.68, 22.48, -22.95] }]], "finish": [] },
+    "gran_paradiso_island": { "groups": [[{ "a": [-97.2, 4.56, -115.17], "b": [-99.68, 4.56, -140.46] }], [{ "a": [-70.26, -4.6, -16.93], "b": [-61.06, -4.6, -40.16] }, { "a": [-83.69, 6.16, 9.69], "b": [-105.39, 6.16, -2.7] }], [{ "a": [109.04, 12.89, 82.2], "b": [102.37, 12.99, 63.48] }], [{ "a": [88.39, 20.52, -10.58], "b": [68.72, 20.65, -13.42] }]], "finish": [] },
+    "mines": { "groups": [[{ "a": [96.53, -0.25, -21.88], "b": [102.69, -0.25, -46] }], [{ "a": [138.94, -6.57, 105.37], "b": [138.71, -6.57, 94.51] }], [{ "a": [162.62, -6.72, 238.25], "b": [145.04, -6.72, 233.54] }], [{ "a": [62.59, -12.74, 291.28], "b": [62.17, -12.74, 276.76] }], [{ "a": [-28.23, -9.03, 251.49], "b": [-48.3, -7.7, 256.84] }]], "finish": [{ "a": [-6.05, 0.11, -8.96], "b": [-4.2, 0.11, -8.84] }, { "a": [4.38, 0.11, -8.37], "b": [5.52, 0.11, -8.26] }] },
+    "minigolf": { "groups": [[{ "a": [-90.04, -8.4, -37.24], "b": [-90.04, -8.4, -8.32] }], [{ "a": [72.01, -6.74, -47.27], "b": [72.01, -6.74, -31.05] }], [{ "a": [102.09, -3.33, -85.99], "b": [87.58, -3.33, -72.3] }]], "finish": [] },
+    "olivermath": { "groups": [[{ "a": [-9.19, 0.6, -30.86], "b": [-9.31, 0.6, -90.36] }], [{ "a": [-63.05, 0.01, 41.34], "b": [-90.53, 0.01, 56.04] }]], "finish": [{ "a": [-18.87, -0.09, 5.06], "b": [-21.96, -0.09, 5.06] }, { "a": [-5.13, -0.09, 6.2], "b": [-8.22, -0.09, 6.2] }] },
+    "ravenbridge_mansion": { "groups": [[{ "a": [14.14, 29.71, 261.83], "b": [41.09, 29.71, 261.28] }], [{ "a": [143.42, -12.66, 92.69], "b": [177.31, -12.66, 151.15] }]], "finish": [{ "a": [0.66, -1.7, 72.83], "b": [1.97, -1.7, 72.77] }, { "a": [-11.76, -1.67, 73.41], "b": [-10.3, -1.7, 73.34] }] },
+    "sandtrack": { "groups": [[{ "a": [3.66, -141.73, -150.51], "b": [-32.56, -141.25, -137.05] }], [{ "a": [-169.66, -141.52, -85.81], "b": [-132.39, -138.85, -95.67] }], [{ "a": [-273.78, -152.5, 81.93], "b": [-251.04, -153.64, 52.17] }], [{ "a": [8.53, -135.32, 150.46], "b": [-3.73, -136.47, 115.08] }]], "finish": [{ "a": [-4.71, -140.38, -8.29], "b": [-2.71, -140.38, -8.29] }, { "a": [5.3, -140.38, -8.06], "b": [7.3, -140.38, -8.06] }] },
+    "scotland": { "groups": [[{ "a": [-81.39, -4.35, -55.39], "b": [-114.67, -4.24, -47.84] }], [{ "a": [104.79, 0.04, -126.28], "b": [88.13, 0.16, -156.07] }], [{ "a": [225.98, 1.62, 48.75], "b": [225.09, 1.73, 14.63] }]], "finish": [] },
+    "snowmountain": { "groups": [[{ "a": [-38.92, 2.8, -66.44], "b": [-36.26, 2.8, -87.42] }], [{ "a": [-101.04, 7.44, 32.16], "b": [-97.55, 7.44, 5.13] }], [{ "a": [-65.54, 2.72, -20.33], "b": [-64.98, 2.72, -45.45] }], [{ "a": [-76.11, 1.5, 120.69], "b": [-77.25, 1.5, 91.38] }], [{ "a": [-80.87, 10.8, 57.33], "b": [-81.76, 10.8, 34.34] }], [{ "a": [21.07, 11.77, 59.07], "b": [13.67, 11.77, 37.29] }], [{ "a": [74.89, 1.78, 5.84], "b": [51.88, 1.78, 5.62] }]], "finish": [] },
+    "snowtuxpeak": { "groups": [[{ "a": [-341.17, 10.64, -65.25], "b": [-328.78, 10.3, -54.17] }], [{ "a": [-347.3, 17.59, 86.31], "b": [-331.6, 17.59, 77.61] }], [{ "a": [-291.06, 37.61, -12.82], "b": [-299.91, 37.61, -35.7] }], [{ "a": [-113.83, 1.4, 47.93], "b": [-133.91, 1.4, 46.01] }]], "finish": [] },
+    "stk_enterprise": { "groups": [[{ "a": [188.05, 9.61, 190.18], "b": [188.05, 9.61, 178.77] }], [{ "a": [189.31, 9.23, 32.01], "b": [239.42, 9.23, 32.01] }], [{ "a": [104.63, 5.21, -142.39], "b": [154.74, 5.21, -142.39] }]], "finish": [] },
+    "volcano_island": { "groups": [[{ "a": [23.19, 19.14, -120.94], "b": [27.64, 19.14, -142.23] }], [{ "a": [37.39, 35.5, -2.74], "b": [0.63, 35.5, -24.58] }], [{ "a": [40.94, 20.22, 122.75], "b": [40.9, 20.22, 100.25] }], [{ "a": [67.08, 13.73, -116.9], "b": [66.17, 13.73, -130.37] }]], "finish": [{ "a": [-30.84, 13.75, 131.6], "b": [-29.5, 13.75, 101.63] }, { "a": [-32.44, 11.61, 168.24], "b": [-31.24, 14.48, 141.41] }] },
+    "xr591": { "groups": [[{ "a": [-0.16, -9.77, -89.68], "b": [20.72, -9.61, -91.37] }], [{ "a": [51.95, 16.39, -24.77], "b": [73.39, 16.93, -21.71] }], [{ "a": [-89.8, 14.65, -25.1], "b": [-104.32, 19.42, -7.81] }], [{ "a": [-82.02, -7.59, 82.28], "b": [-65.76, -7.59, 77.93] }], [{ "a": [-30.38, -5.86, 70.26], "b": [-37.11, -5.72, 47.42] }], [{ "a": [9.46, -4.78, 127.98], "b": [5.41, -5.49, 95.49] }]], "finish": [] },
+    "zengarden": { "groups": [[{ "a": [-78.25, -0.65, -0.96], "b": [-48.35, 2.13, -31.64] }], [{ "a": [-156.09, -0.03, -40.76], "b": [-149.95, 0.58, -50.89] }], [{ "a": [-144.26, 0.22, -0.3], "b": [-140.97, 0.22, -15.87] }], [{ "a": [-133.41, 2.98, 29.17], "b": [-133.4, 2.98, 11.84] }], [{ "a": [-68.35, 0.4, 56.07], "b": [-63.67, 0.4, 37.22] }]], "finish": [{ "a": [-13.31, 1.52, 2.64], "b": [-3.62, 0.33, 2.97] }, { "a": [5.72, 0.22, 3.35], "b": [15.21, -1.82, 2.97] }] }
+  };
+
   // modules/stk-car/game/src/session.ts
   var windowSizes = ["1280 \xD7 720", "1600 \xD7 900", "1920 \xD7 1080"];
   function applyDisplay(size, fullscreen) {
@@ -2746,6 +3011,9 @@
       if (typeof data.shadowQuality === "number" && Number.isInteger(data.shadowQuality) && data.shadowQuality >= 0 && data.shadowQuality <= 4) defaults2.shadowQuality = data.shadowQuality;
       const graphics = parseGraphics(data.graphics);
       if (graphics) defaults2.graphics = graphics;
+      if (typeof data.graphicsLevel === "number" && Number.isInteger(data.graphicsLevel) && data.graphicsLevel >= 1 && data.graphicsLevel <= customGraphicsLevel)
+        defaults2.graphicsLevel = data.graphicsLevel;
+      if (data.particles === 0 || data.particles === 1 || data.particles === 2) defaults2.particles = data.particles;
       const direction = grandPrixDirections.find((choice) => choice === data.grandPrixDirection);
       if (direction) defaults2.grandPrixDirection = direction;
       if (typeof data.steeringAssist === "boolean") defaults2.steeringAssist = data.steeringAssist;
@@ -2910,7 +3178,9 @@
     }
     createRace(course, walls) {
       const gp = this.grandPrix, desktopStart = !this.mobile;
-      const route = this.raceReverse ? [...course.route].reverse() : course.route;
+      const reverse = this.raceReverse;
+      const route = reverse ? [...course.route].reverse() : course.route;
+      const lapCourse = desktopStart && lapChecks[course.id] ? { data: lapChecks[course.id], reverse } : void 0;
       const chapter = this.storyChapter;
       if (chapter) {
         const { goal, difficulty } = chapter;
@@ -2920,11 +3190,11 @@
           mode: goal.mode,
           aiCount: goal.mode === "normal" ? goal.aiCount : 0,
           desktopStart
-        }, walls);
+        }, walls, lapCourse);
       }
       const laps = gp?.laps ?? this.settings.laps;
       const options2 = gp ? { ...this.settings, mode: gp.mode, aiCount: gp.mode === "normal" ? Math.max(1, this.settings.aiCount) : this.settings.aiCount } : this.settings;
-      return new Race(new Circuit(route), course.pickups, laps, { ...options2, desktopStart, desktopItems: !this.mobile }, walls);
+      return new Race(new Circuit(route), course.pickups, laps, { ...options2, desktopStart, desktopItems: !this.mobile }, walls, lapCourse);
     }
     start() {
       this.race = this.createRace(this.course, wallsForCourse(this.course.id, this.raceReverse));
@@ -3330,16 +3600,26 @@
       const graphics = m.graphicsDraft, previous = session2.settings.graphics ?? defaultGraphics;
       const settingsChanged = graphics && Object.keys(previous).some((key) => graphics[key] !== previous[key]);
       const graphicsFailed = settingsChanged && !applyGraphics(graphics);
-      if (settingsChanged && !graphicsFailed) session2.settings.graphics = { ...graphics };
+      if (settingsChanged && !graphicsFailed) {
+        session2.settings.graphics = { ...graphics };
+        session2.settings.graphicsLevel = customGraphicsLevel;
+      }
       const level = m.shadowDraft;
       const shadowsFailed = level !== void 0 && (typeof scene_set_shadow_quality !== "function" || !scene_set_shadow_quality(level));
       if (level !== void 0 && !shadowsFailed) {
         session2.settings.shadowQuality = level;
+        session2.settings.graphicsLevel = customGraphicsLevel;
         m.shadowDraft = void 0;
       }
       if (graphicsFailed) m.status = tr("The runtime could not apply the graphics settings.", "\u8FD0\u884C\u65F6\u672A\u80FD\u5E94\u7528\u753B\u8D28\u8BBE\u7F6E\u3002");
       else if (shadowsFailed) m.status = tr("The runtime could not change shadow quality.", "\u8FD0\u884C\u65F6\u672A\u80FD\u8C03\u6574\u9634\u5F71\u753B\u8D28\u3002");
-      else m.close();
+      else {
+        if (m.particlesDraft !== void 0) {
+          session2.settings.particles = m.particlesDraft;
+          session2.settings.graphicsLevel = customGraphicsLevel;
+        }
+        m.close();
+      }
     } else if (id === "custom_camera") {
       popup("custom_camera_settings", sourceText("Camera Settings"));
       const camera2 = session2.settings.camera;
@@ -5232,7 +5512,7 @@
     const race = session2.race, player = race.player;
     const signal = race.startSignal;
     const signalText = signal === "ready" ? tr("Ready!", "\u9884\u5907\uFF01") : signal === "set" ? tr("Set!", "\u51C6\u5907\uFF01") : signal === "go" ? tr("GO!", "\u5F00\u59CB\uFF01") : "";
-    setLabel("lap", `${Math.min(race.laps, Math.floor(Math.max(0, player.progress) / race.circuit.length) + 1)} / ${race.laps}`, 30);
+    setLabel("lap", `${Math.min(race.laps, race.completedLaps(player) + 1)} / ${race.laps}`, 30);
     setLabel("time", formatTime(player.finishedAt ?? race.elapsed), 25);
     setLabel("speed", `${Math.round(Math.abs(player.speed) * 3.6)}`, 29);
     setLabel("status", race.phase === "finishing" ? tr("Finish!", "\u51B2\u7EBF\uFF01") : race.showLastLap ? tr("Final lap!", "\u6700\u540E\u4E00\u5708\uFF01") : race.phase === "countdown" || signal === "go" && race.options.desktopStart ? signalText : !race.options.desktopStart && player.falseStart && race.elapsed < 1 ? tr("False start!", "\u62A2\u8DD1\uFF01") : player.offRoad > 0.3 ? tr("Off Road", "\u9A76\u79BB\u8D5B\u9053") : player.driftCharge >= 1 ? tr("Turbo Ready", "\u52A0\u901F\u5C31\u7EEA") : signalText, 48);
@@ -5247,14 +5527,20 @@
       banana: tr("Banana", "\u9999\u8549"),
       bowling: tr("Bowling ball", "\u4FDD\u9F84\u7403"),
       bubblegum: tr("Bubblegum", "\u6CE1\u6CE1\u7CD6"),
-      parachute: tr("Parachute", "\u964D\u843D\u4F1E")
+      parachute: tr("Parachute", "\u964D\u843D\u4F1E"),
+      switch: tr("Switch", "\u9053\u5177\u4EA4\u6362"),
+      swatter: tr("Swatter", "\u62CD\u5B50"),
+      anvil: tr("Anvil", "\u94C1\u7827")
     };
     const itemIcons = {
       zipper: "ui/zipper_collect.png",
       banana: "ui/banana.png",
       bowling: "ui/source/gui/icons/bowling-icon.png",
       bubblegum: "ui/source/gui/icons/bubblegum-icon.png",
-      parachute: "ui/source/gui/icons/parachute-icon.png"
+      parachute: "ui/source/gui/icons/parachute-icon.png",
+      switch: "ui/source/gui/icons/swap-icon.png",
+      swatter: "ui/source/gui/icons/swatter-icon.png",
+      anvil: "ui/source/gui/icons/anchor-icon.png"
     };
     const fire = keyboardKeyLabel(session2.settings.keyboard.fire);
     const itemName = item === "banana" ? tr("Drop banana", "\u653E\u7F6E\u9999\u8549") : item ? itemLabels[item] : "";
@@ -5268,7 +5554,8 @@
     }
     if (race.powerups) setLabel("powerup-effect", [
       player.shieldTime > 0 ? tr(`Shield \xB7 ${Math.ceil(player.shieldTime)} s`, `\u62A4\u76FE \xB7 ${Math.ceil(player.shieldTime)} \u79D2`) : "",
-      player.gumTime > 0 || player.parachuteTime > 0 ? tr("Slowed", "\u51CF\u901F\u4E2D") : ""
+      player.gumTime > 0 || player.parachuteTime > 0 || player.anvilTime > 0 || player.squashTime > 0 ? tr("Slowed", "\u51CF\u901F\u4E2D") : "",
+      player.swatterTime > 0 ? tr(`Swatter \xB7 ${Math.ceil(player.swatterTime)} s`, `\u62CD\u5B50 \xB7 ${Math.ceil(player.swatterTime)} \u79D2`) : ""
     ].filter(Boolean).join(" \xB7 "), 15);
     style("nitro-fill", { height: `${player.nitro / nitroCapacity * 100}%` });
     if (dimensions.mobile && session2.screen === "race") {
@@ -5467,8 +5754,8 @@
   var showPerformance = !mobile;
   var lastMetrics = null;
   var wheelAngles = /* @__PURE__ */ new Map();
-  var pickupVisible = /* @__PURE__ */ new Map();
-  var propIds = /* @__PURE__ */ new Set();
+  var pickupVisuals = /* @__PURE__ */ new Map();
+  var propModels = /* @__PURE__ */ new Map();
   var accumulator = 0;
   var uiClock = 0;
   var viewport = "";
@@ -5538,6 +5825,13 @@
       Math.asin(Math.max(-1, Math.min(1, -nx))),
       1
     );
+  }
+  function pickupModel(kind) {
+    return kind === "bubblegum" ? powerupModels.bubblegum : trackData.pickupModels[kind];
+  }
+  function updateItemModel(id, model) {
+    const path = resources.path(model);
+    return !!path && scene_set_model(id, path);
   }
   function refreshUi() {
     if (session.screen !== "downloading") pendingLoad = void 0;
@@ -5619,7 +5913,7 @@
     preparedRace = void 0;
     previewId = "";
     weather = void 0;
-    propIds.clear();
+    propModels.clear();
   }
   function preparePreview() {
     if (previewId === session.settings.kartId) return;
@@ -5645,7 +5939,8 @@
     }
   }
   function prepareTrack(scene) {
-    if (preparedTrack?.id === scene.id && !worldReady) return preparedTrack.models;
+    const weatherParticles = mobile || (session.settings.particles ?? 2) === 2;
+    if (preparedTrack?.id === scene.id && preparedTrack.weatherParticles === weatherParticles && !worldReady) return preparedTrack.models;
     clearScene();
     const models = [];
     const add = (id, path) => {
@@ -5657,9 +5952,9 @@
     if (scene.skyModel) add("sky", scene.skyModel);
     if (scene.weather) {
       weather = new Weather(scene.weather);
-      add(weatherId, weatherModel(scene.weather.kind));
+      if (weatherParticles) add(weatherId, weatherModel(scene.weather.kind));
     }
-    preparedTrack = { id: scene.id, models };
+    preparedTrack = { id: scene.id, models, weatherParticles };
     return models;
   }
   function applyEnvironment(scene, flash = 0) {
@@ -5699,7 +5994,7 @@
     }
     for (let i = 0; i < race.pickups.length; i++) {
       const pickup = race.pickups[i], id = `pickup-${i}`, [x, y, z] = pickup.position;
-      add(id, trackData.pickupModels[pickup.kind], { x, y, z, heading: 0, pitch: 0 });
+      add(id, pickupModel(pickup.kind), { x, y, z, heading: 0, pitch: 0 });
       setPickupTransform(id, pickup, true);
     }
     const models = [...track, ...actors];
@@ -5741,7 +6036,7 @@
     lookBack = false;
     keyboard = new DesktopKeyboard();
     wheelAngles.clear();
-    pickupVisible.clear();
+    pickupVisuals.clear();
     camera = { ...session.race.player };
     desktopCamera = new DesktopRaceCamera();
     const raceScene = prepareRace(course, session.race);
@@ -5830,28 +6125,33 @@
     followCamera(race, mobile ? camera : target, lookBack, dt);
     for (let i = 0; i < race.pickups.length; i++) {
       const pickup = race.pickups[i], visible = pickup.cooldown <= 0;
-      if (pickupVisible.get(i) === visible) continue;
-      setPickupTransform(`pickup-${i}`, pickup, visible);
-      pickupVisible.set(i, visible);
+      const last = pickupVisuals.get(i), id = `pickup-${i}`;
+      if (last?.kind === pickup.kind && last.visible === visible) continue;
+      if (last?.kind !== pickup.kind && !updateItemModel(id, pickupModel(pickup.kind))) continue;
+      setPickupTransform(id, pickup, visible);
+      pickupVisuals.set(i, { kind: pickup.kind, visible });
     }
     const active = /* @__PURE__ */ new Set();
     for (const trap of race.traps) {
       const id = `trap-${trap.x.toFixed(3)}-${trap.z.toFixed(3)}`;
       active.add(id);
-      if (!propIds.has(id)) {
+      if (!propModels.has(id)) {
         spawn2(id, trackData.pickupModels.banana, { ...trap, heading: 0, pitch: 0 });
-        propIds.add(id);
+        propModels.set(id, trackData.pickupModels.banana);
       }
     }
     if (race.powerups) {
       for (const prop of race.powerups.props) {
         const id = `powerup-${prop.id}`;
+        const model = prop.kind === "bubblegum" && race.powerups.switched ? pickupModel("big-nitro") : powerupModels[prop.kind];
         const heading2 = prop.kind === "bowling" ? Math.atan2(prop.vx, -prop.vz) : 0;
         const pitch = prop.kind === "bowling" ? prop.spin : 0;
         active.add(id);
-        if (!propIds.has(id)) {
-          spawn2(id, powerupModels[prop.kind], { ...prop, heading: heading2, pitch });
-          propIds.add(id);
+        if (!propModels.has(id)) {
+          spawn2(id, model, { ...prop, heading: heading2, pitch });
+          propModels.set(id, model);
+        } else if (prop.kind === "bubblegum" && propModels.get(id) !== model && updateItemModel(id, model)) {
+          propModels.set(id, model);
         } else if (prop.kind === "bowling") scene_set_transform_3d(id, prop.x, prop.y, prop.z, pitch, -heading2, 0, 1);
       }
       for (const racer of race.racers) {
@@ -5859,15 +6159,15 @@
         const id = `powerup-shield-${racer.id}`, pose = interpolate(racer, alpha);
         pose.y += kartCenterHeight(racer.kartId);
         active.add(id);
-        if (!propIds.has(id)) {
+        if (!propModels.has(id)) {
           spawn2(id, powerupModels.shield, pose);
-          propIds.add(id);
+          propModels.set(id, powerupModels.shield);
         } else scene_set_transform_3d(id, pose.x, pose.y, pose.z, pose.pitch, -pose.heading, 0, 1);
       }
     }
-    for (const id of propIds) if (!active.has(id)) {
+    for (const id of propModels.keys()) if (!active.has(id)) {
       scene_despawn(id);
-      propIds.delete(id);
+      propModels.delete(id);
     }
   }
   function followCamera(race, pose, rear, dt = 0) {
@@ -5881,7 +6181,7 @@
   function renderWeather(scene, x, y, z, heading2, dt) {
     if (!weather) return;
     const { offset, flash } = weather.update(dt);
-    scene_set_transform_3d(weatherId, x, y + offset, z, 0, -heading2, 0, 1);
+    if (preparedTrack?.weatherParticles) scene_set_transform_3d(weatherId, x, y + offset, z, 0, -heading2, 0, 1);
     if (flash !== void 0) applyEnvironment(scene, flash);
   }
   function load() {
@@ -5914,7 +6214,7 @@
     accumulator = 0;
     uiClock = 0;
     wheelAngles.clear();
-    pickupVisible.clear();
+    pickupVisuals.clear();
     refreshUi();
     resources.ensure(raceResources(session.course), 0);
     resources.tick();

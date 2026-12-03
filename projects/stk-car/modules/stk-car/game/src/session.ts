@@ -13,13 +13,14 @@ import { evaluateStoryRace, parseStoryProgress, storyChapters, storyStorageKey, 
 import { ScoreStore, type ScoreRules } from "./scores.js";
 import type { MinimapPlacement } from "./hud-layout.js";
 import { parseProfiles, profileStorageKey, type PlayerProfile } from "./profiles.js";
-import { parseGraphics, type GraphicsSettings } from "./graphics-settings.js";
+import { customGraphicsLevel, parseGraphics, type GraphicsSettings } from "./graphics-settings.js";
 import { customCupStorageKey, maxCustomCups, parseCustomCups, validCupRounds, type CupRound, type CustomCups } from "./custom-cup.js";
+import { lapChecks } from "./lap-check-data.js";
 
 export type Screen = "main" | "kart" | "setup" | "tracks" | "track-info" | "scene-preview" | "options" | "help" | "notice" | "menu" | "race" | "paused" | "finished" | "downloading" | "scene-loading" | "gp-ready";
 export const windowSizes = ["1280 × 720", "1600 × 900", "1920 × 1080"] as const;
 type WindowSize = typeof windowSizes[number];
-export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; keyboard: KeyBindings; camera: CameraSettings; minimap: MinimapPlacement; windowSize?: WindowSize; fullscreen?: boolean; renderScale: number; shadowQuality?: number; graphics?: GraphicsSettings; grandPrixDirection?: GrandPrixDirection; }
+export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; keyboard: KeyBindings; camera: CameraSettings; minimap: MinimapPlacement; windowSize?: WindowSize; fullscreen?: boolean; renderScale: number; shadowQuality?: number; graphics?: GraphicsSettings; graphicsLevel?: number; particles?: number; grandPrixDirection?: GrandPrixDirection; }
 
 export function applyDisplay(size: WindowSize, fullscreen: boolean): boolean {
   const [width, height] = size.split(" × ").map(Number);
@@ -49,6 +50,9 @@ export function parseSettings(value: string): Settings {
     if (typeof data.shadowQuality === "number" && Number.isInteger(data.shadowQuality) && data.shadowQuality >= 0 && data.shadowQuality <= 4) defaults.shadowQuality = data.shadowQuality;
     const graphics = parseGraphics(data.graphics);
     if (graphics) defaults.graphics = graphics;
+    if (typeof data.graphicsLevel === "number" && Number.isInteger(data.graphicsLevel) && data.graphicsLevel >= 1 && data.graphicsLevel <= customGraphicsLevel)
+      defaults.graphicsLevel = data.graphicsLevel;
+    if (data.particles === 0 || data.particles === 1 || data.particles === 2) defaults.particles = data.particles;
     const direction = grandPrixDirections.find((choice) => choice === data.grandPrixDirection);
     if (direction) defaults.grandPrixDirection = direction;
     if (typeof data.steeringAssist === "boolean") defaults.steeringAssist = data.steeringAssist;
@@ -182,16 +186,18 @@ export class PcSession {
   }
   createRace(course: Course, walls?: SceneWalls): Race {
     const gp = this.grandPrix, desktopStart = !this.mobile;
-    const route = this.raceReverse ? [...course.route].reverse() : course.route;
+    const reverse = this.raceReverse;
+    const route = reverse ? [...course.route].reverse() : course.route;
+    const lapCourse = desktopStart && lapChecks[course.id] ? { data: lapChecks[course.id], reverse } : undefined;
     const chapter = this.storyChapter;
     if (chapter) {
       const { goal, difficulty } = chapter;
       return new Race(new Circuit(route), course.pickups, 1, { kartId: this.settings.kartId, difficulty, mode: goal.mode,
-        aiCount: goal.mode === "normal" ? goal.aiCount : 0, desktopStart }, walls);
+        aiCount: goal.mode === "normal" ? goal.aiCount : 0, desktopStart }, walls, lapCourse);
     }
     const laps = gp?.laps ?? this.settings.laps;
     const options = gp ? { ...this.settings, mode: gp.mode, aiCount: gp.mode === "normal" ? Math.max(1, this.settings.aiCount) : this.settings.aiCount } : this.settings;
-    return new Race(new Circuit(route), course.pickups, laps, { ...options, desktopStart, desktopItems: !this.mobile }, walls);
+    return new Race(new Circuit(route), course.pickups, laps, { ...options, desktopStart, desktopItems: !this.mobile }, walls, lapCourse);
   }
   start(): void {
     this.race = this.createRace(this.course, wallsForCourse(this.course.id, this.raceReverse));

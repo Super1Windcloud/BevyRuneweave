@@ -6,7 +6,7 @@ import type { ScoreBoard, ScoreMode } from "./scores.js";
 import type { PlayerProfile } from "./profiles.js";
 import { drawGrandPrixTracks } from "./grand-prix.js";
 import { cameraPresets, cameraRanges, isCameraOption, type CameraPreset, type CameraProfile } from "./camera-settings.js";
-import { graphicsOption, type GraphicsSettings } from "./graphics-settings.js";
+import { applyGraphicsPreset, customGraphicsLevel, defaultGraphics, graphicsOption, graphicsPresets, type GraphicsSettings } from "./graphics-settings.js";
 import { cupTrackCanReverse, type CupRound } from "./custom-cup.js";
 
 export interface MenuDialog { page: string; title: string; purpose?: string; }
@@ -46,6 +46,7 @@ export class MenuState {
   cameraDraft: CameraProfile | undefined;
   fullscreenDraft: boolean | undefined;
   shadowDraft: number | undefined;
+  particlesDraft: number | undefined;
   graphicsDraft: GraphicsSettings | undefined;
   status = "";
   track = defaultCourse.id;
@@ -82,7 +83,7 @@ export class MenuState {
     this.page = page; this.status = ""; this.editing = "";
   }
   popup(page: string, title: string, purpose = ""): void { this.close(); this.dialog = { page, title, purpose }; }
-  close(): void { this.dialog = null; this.editing = ""; this.bindingKey = undefined; this.cameraDraft = undefined; this.shadowDraft = undefined; this.graphicsDraft = undefined; this.status = ""; }
+  close(): void { this.dialog = null; this.editing = ""; this.bindingKey = undefined; this.cameraDraft = undefined; this.shadowDraft = undefined; this.graphicsDraft = undefined; this.particlesDraft = undefined; this.status = ""; }
   get activePage(): string { return this.dialog?.page ?? this.page; }
   get selectedTrack() { return menuData.tracks.find((track) => track.id === this.track) ?? menuData.tracks.find((track) => track.id === "lighthouse")!; }
   key(id: string): string { return `${this.activePage}:${id}`; }
@@ -127,7 +128,9 @@ export class MenuState {
     if (id === "music_volume") return Math.round(session.settings.musicVolume * 10);
     if (id === "sfx_volume") return Math.round(session.settings.sfxVolume * 10);
     if (id === "scale_rtts") return Number(this.values[this.key(id)] ?? session.settings.renderScale);
+    if (id === "gfx_level") return session.settings.graphicsLevel ?? Number(this.values[this.key(id)] ?? (session.settings.graphics || session.settings.shadowQuality !== undefined ? customGraphicsLevel : 3));
     if (id === "shadows") return this.shadowDraft ?? session.settings.shadowQuality ?? Number(this.values[this.key(id)] ?? 2);
+    if (id === "particles_effects" && this.graphicsDraft) return this.particlesDraft ?? session.settings.particles ?? 2;
     if (id === "target-value-spinner" || id === "laps") return session.settings.laps;
     if (id === "track-spinner" && this.page === "gp_info") return this.randomTracks.length;
     if (id === "ai-spinner") return this.page === "gp_info" ? session.settings.aiCount : Number(this.values[this.key(id)] ?? session.settings.aiCount);
@@ -141,6 +144,7 @@ export class MenuState {
   }
   range(id: string, attributes: Record<string, string>): MenuRange {
     if (isCameraOption(id)) return cameraRanges[id];
+    if (id === "particles_effects" && this.graphicsDraft) return { min: 0, max: 2 };
     return settingRanges[id] ?? { min: Number(attributes.min_value ?? 0), max: Number(attributes.max_value ?? 10) };
   }
   adjust(id: string, direction: -1 | 1, session: PcSession, { min, max, step = 1 }: MenuRange, mobile: boolean): void {
@@ -162,11 +166,26 @@ export class MenuState {
     if (id === "target-value-spinner" || id === "laps") { min = 1; max = 20; }
     if (id === "ai-spinner") min = 0;
     const current = this.number(id, session);
+    if (!mobile && id === "gfx_level") {
+      if (current === customGraphicsLevel && direction > 0) return;
+      const level = Math.max(1, Math.min(graphicsPresets.length, current + direction));
+      if (level === current) return;
+      const graphics = applyGraphicsPreset(level, session.settings.graphics ?? defaultGraphics);
+      if (graphics) {
+        session.settings.graphics = graphics;
+        session.settings.shadowQuality = graphicsPresets[level - 1].shadows;
+        session.settings.particles = graphicsPresets[level - 1].particles;
+        session.settings.graphicsLevel = level;
+      }
+      this.status = graphics ? "" : tr("The runtime could not apply this graphics preset.", "运行时未能应用此画质预设。");
+      return;
+    }
     const next = id === "scale_rtts"
       ? (direction === 1 ? renderScales.find((value) => value > current) : renderScales.findLast((value) => value < current)) ?? current
       : Number((current + direction * step).toFixed(3));
     const value = Math.max(min, Math.min(max, next));
     if (this.cameraDraft && isCameraOption(id)) this.cameraDraft[id] = value;
+    else if (!mobile && id === "particles_effects") this.particlesDraft = value === (session.settings.particles ?? 2) ? undefined : value;
     else if (!mobile && id === "shadows") {
       if (value !== current) this.shadowDraft = value;
     } else if (!mobile && id === "scale_rtts") {
@@ -193,6 +212,8 @@ export class MenuState {
     const choices = this.choices(id);
     if (choices.length) { const value = this.values[this.key(id)] ?? choices[0].value; return choices.find((choice) => choice.value === value)?.label ?? `${value}`; }
     const value = this.number(id, session);
+    if (!mobile && id === "gfx_level" && value === customGraphicsLevel) return tr("Custom", "自定义");
+    if (!mobile && id === "particles_effects") return [tr("Disabled", "关闭"), tr("Important only", "仅重要效果"), tr("Enabled", "启用")][value];
     return id === "scale_rtts" || id === "font_size" ? `${value}%` : `${value}`;
   }
   preview(): void { this.status = tr("Interface preview. This service or game mode is not connected yet.", "界面预览：此服务或游戏模式暂未接入。"); }
