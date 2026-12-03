@@ -1,6 +1,7 @@
 import { kartCenterHeight } from "./kart-collision.js";
 import type { Circuit, Racer, Vec3 } from "./race.js";
 import type { SceneWalls } from "./scene-walls.js";
+import { noExplosiveItemsSeconds, racePowerupWeights } from "./powerup-weight-data.js";
 
 export type PowerupKind = "zipper" | "bubblegum" | "bowling" | "parachute";
 export interface PowerupStack { kind: PowerupKind; count: number; readyAt: number; }
@@ -22,19 +23,28 @@ export type RacePowerupProp = Bowling | Gum;
 const ballRadius = 0.32;
 const propLife = 20;
 
-/** Bias the supported items by position. The catch-up items gain weight toward the back of the grid. */
-export function bonusPowerup(roll: number, rank: number, field: number): Pick<PowerupStack, "kind" | "count"> {
-  const behind = field > 1 ? (rank - 1) / (field - 1) : 0;
-  const weights: { kind: PowerupKind; count: number; weight: number }[] = [
-    { kind: "bowling", count: 1, weight: 5 - 3 * behind },
-    { kind: "bubblegum", count: 1, weight: 3 },
-    { kind: "zipper", count: 1, weight: 2 + 4 * behind },
-    { kind: "parachute", count: 1, weight: 2 * behind },
-    { kind: "bowling", count: 3, weight: behind },
-    { kind: "zipper", count: 3, weight: 2 * behind },
-  ];
-  let ticket = roll * weights.reduce((sum, option) => sum + option.weight, 0);
-  for (const { kind, count, weight } of weights) {
+const supportedItems = [[0, "bubblegum"], [2, "bowling"], [3, "zipper"], [8, "parachute"]] as const;
+
+/** Interpolate once for field size and again for rank, rounding after each interpolation. */
+export function bonusPowerup(roll: number, rank: number, field: number, elapsed = Infinity): Pick<PowerupStack, "kind" | "count"> {
+  const smaller = racePowerupWeights.findLast((entry) => entry.field <= field) ?? racePowerupWeights[0];
+  const larger = racePowerupWeights.find((entry) => entry.field >= field) ?? smaller;
+  const fieldRatio = smaller === larger ? 0 : (field - smaller.field) / (larger.field - smaller.field);
+  const section = field <= 1 ? 0 : Math.max(0, Math.min(1, (rank - 1) / (field - 1))) * (smaller.sections.length - 1);
+  const before = Math.floor(section), after = Math.ceil(section), rankRatio = section - before;
+  const interpolate = (a: number, b: number, fraction: number) => Math.round(a + (b - a) * fraction);
+  const weight = (index: number) => interpolate(
+    interpolate(smaller.sections[before][index], larger.sections[before][index], fieldRatio),
+    interpolate(smaller.sections[after][index], larger.sections[after][index], fieldRatio), rankRatio);
+  const early = elapsed < noExplosiveItemsSeconds;
+  const pool = [1, 3].flatMap((count) => supportedItems.map(([index, kind]) => {
+    const offset = count === 3 ? 10 : 0;
+    // Cake and rubber ball become bowling balls in the opening seconds.
+    const substitute = early && kind === "bowling" ? weight(offset + 1) + weight(offset + 7) : 0;
+    return { kind, count, weight: weight(offset + index) + substitute };
+  }));
+  let ticket = roll * pool.reduce((sum, option) => sum + option.weight, 0);
+  for (const { kind, count, weight } of pool) {
     ticket -= weight;
     if (ticket < 0) return { kind, count };
   }
@@ -60,7 +70,7 @@ export class DesktopPowerups {
     let value = Math.imul((index + 1) * 31 + tick + rank * 23, 0x85ebca6b);
     value = Math.imul(value ^ (value >>> 16), 0xc2b2ae35);
     const roll = ((value ^ (value >>> 13)) >>> 0) / 0x100000000;
-    racer.powerup = { ...bonusPowerup(roll, rank, this.racers.length), readyAt: time + 0.8 };
+    racer.powerup = { ...bonusPowerup(roll, rank, this.racers.length, time), readyAt: time + 0.8 };
   }
 
   hitBanana(racer: Racer): void {

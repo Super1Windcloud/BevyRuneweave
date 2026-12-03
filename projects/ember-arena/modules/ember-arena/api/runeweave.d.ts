@@ -74,6 +74,8 @@ declare function window_set_display(width: number, height: number, fullscreen: b
 declare function scene_set_render_scale(percent: number): boolean;
 /** Desktop directional shadows (0 off, 1–4 set the map resolution). */
 declare function scene_set_shadow_quality(level: number): boolean;
+/** Set desktop directional lighting, FXAA and bloom. */
+declare function scene_set_graphics(lighting: boolean, fxaa: boolean, bloom: boolean): boolean;
 declare function window_safe_area(): RuneweaveWindowSafeArea;
 declare function input_key_pressed(key: string): boolean;
 declare function input_key_just_pressed(key: string): boolean;

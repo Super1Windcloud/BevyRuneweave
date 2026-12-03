@@ -1,6 +1,7 @@
 import { kartCenterHeight, resolveKartContacts } from "./kart-collision.js";
 import type { SceneWalls } from "./scene-walls.js";
 import { activateZipper, DesktopPowerups, powerupSpeedFactor, type PowerupStack } from "./powerups.js";
+import { aiSteeringRate, DesktopAiDriving } from "./ai-driving.js";
 
 export interface Vec3 { x: number; y: number; z: number; }
 export interface RouteNode { center: readonly number[]; width: number; }
@@ -42,6 +43,7 @@ export const fixedStep = 1 / 120;
 const clockTolerance = 1e-9;
 const startPenaltySeconds = 1;
 const startupBoostSeconds = 5;
+const desktopFinishDelay = 1;
 export const lastLapCueSeconds = 3;
 export const emptyControls = (): Controls => ({ throttle: 0, steer: 0, brake: false, drift: false, nitro: false, rescue: false, useItem: false });
 export const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value));
@@ -92,8 +94,12 @@ export class Circuit {
   wrap(distance: number): number { return ((distance % this.length) + this.length) % this.length; }
   sample(distance: number, lane = 0): Pose & { segment: number; width: number } {
     const s = this.wrap(distance);
-    let segment = 0;
-    while (segment + 1 < this.nodes.length && this.distances[segment + 1] <= s) segment++;
+    let segment = 0, end = this.nodes.length;
+    while (segment + 1 < end) {
+      const middle = (segment + end) >>> 1;
+      if (this.distances[middle] <= s) segment = middle;
+      else end = middle;
+    }
     const a = this.nodes[segment];
     const b = this.nodes[(segment + 1) % this.nodes.length];
     const length = this.distances[segment + 1] - this.distances[segment];
@@ -140,7 +146,7 @@ export class Race {
   readonly pickups: Pickup[];
   readonly traps: { x: number; z: number; y: number; lifetime: number; owner: string }[] = [];
   readonly powerups?: DesktopPowerups;
-  phase: "ready" | "countdown" | "racing" | "finished" = "ready";
+  phase: "ready" | "countdown" | "racing" | "finishing" | "finished" = "ready";
   countdown: number;
   elapsed = 0;
   endedEarly = false;
@@ -151,10 +157,12 @@ export class Race {
   private startupBoost = 0;
   private startupInputRecorded = false;
   private readonly finishDistanceOffset: number;
+  private readonly desktopAi?: DesktopAiDriving;
   constructor(readonly circuit: Circuit, pickups: readonly PickupPlacement[], readonly laps = 3,
     readonly options: RaceOptions = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" },
     private readonly sceneWalls?: SceneWalls) {
     this.countdown = options.desktopStart ? 2 : 3;
+    if (options.desktopStart && options.aiCount > 0) this.desktopAi = new DesktopAiDriving();
     this.pickups = pickups.filter((pickup) => options.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
     const kartIds = [options.kartId, ...["tux", "pidgin", "wilber", "suzanne"].filter((id) => id !== options.kartId)];
     const count = options.mode === "time-trial" && !options.desktopStart ? 1 : clamp(Math.floor(options.aiCount), 0, 3) + 1;
@@ -234,6 +242,7 @@ export class Race {
       roll: Math.atan((floor.slopeX * cos + floor.slopeZ * sin) / Math.hypot(1, forward)) };
   }
   rescue(racer = this.player): void {
+    this.desktopAi?.reset(racer);
     const pose = this.startingPose(racer.routeDistance, racer.lane);
     Object.assign(racer, pose, { previous: { ...pose }, speed: 0, sideSpeed: 0, offRoad: 0, boost: 0, driftCharge: 0,
       zipperTime: 0, shieldTime: 0, gumTime: 0, parachuteTime: 0 });
@@ -261,7 +270,7 @@ export class Race {
       }
       return;
     }
-    if (this.phase !== "racing") return;
+    if (this.phase !== "racing" && this.phase !== "finishing") return;
     const player = this.player;
     const playerControls = this.startPenaltyActive ? { ...controls, throttle: 0, brake: false, nitro: false, rescue: false } : controls;
     if (this.options.desktopStart && this.elapsed === 0) {
@@ -270,21 +279,22 @@ export class Race {
     }
     this.elapsed += dt;
     const previousLap = Math.floor(player.progress / this.circuit.length);
-    if (playerControls.rescue) this.rescue(player);
+    if (player.finishedAt === null && playerControls.rescue) this.rescue(player);
     const origins: { x: number; z: number }[] | undefined = this.sceneWalls ? [] : undefined;
     for (let i = 0; i < this.racers.length; i++) {
       const racer = this.racers[i];
-      if (racer.finishedAt !== null) { racer.speed = 0; racer.sideSpeed = 0; continue; }
+      const finished = racer.finishedAt !== null;
+      if (finished && !this.options.desktopStart) { racer.speed = 0; racer.sideSpeed = 0; continue; }
       racer.stun = Math.max(0, racer.stun - dt);
       racer.wallImpact = Math.max(0, racer.wallImpact - dt);
       racer.boost = Math.max(0, racer.boost - dt);
       racer.zipperTime = Math.max(0, racer.zipperTime - dt);
       this.powerups?.tickKart(racer, dt);
       const origin = this.sceneWalls && { x: racer.x, z: racer.z };
-      if (i === 0) this.drive(racer, dt, playerControls);
-      else this.driveAi(racer, i, dt);
+      if (i === 0 && !finished) this.drive(racer, dt, playerControls);
+      else this.driveAi(racer, i, dt, finished);
       if (origin) this.hitSceneWall(racer, origin);
-      this.updateRoad(racer, dt);
+      this.updateRoad(racer, dt, !finished);
       if (origins) origins[i] = { x: racer.x, z: racer.z };
     }
     for (const racer of resolveKartContacts(this.racers)) {
@@ -327,7 +337,8 @@ export class Race {
     }
     if (this.options.desktopStart && this.laps > 1 && this.lastLapSoundAt === undefined &&
         this.racers.some((racer) => racer.progress >= this.circuit.length * (this.laps - 1))) this.lastLapSoundAt = this.elapsed;
-    if (player.finishedAt !== null) this.phase = "finished";
+    if (player.finishedAt !== null) this.phase = this.options.desktopStart && this.elapsed - player.finishedAt < desktopFinishDelay - clockTolerance
+      ? "finishing" : "finished";
   }
   private hitSceneWall(racer: Racer, origin: { x: number; z: number }): void {
     if ((this.sceneWalls?.resolve(racer, origin) ?? 0) > 2) {
@@ -419,23 +430,26 @@ export class Race {
     } else racer.offRoad = 0;
     if (road.lateral > road.width * 1.5 || racer.offRoad > 3) this.rescue(racer);
   }
-  private driveAi(racer: Racer, index: number, dt: number): void {
+  private driveAi(racer: Racer, index: number, dt: number, finished: boolean): void {
     const ahead = this.circuit.sample(racer.routeDistance + 12);
     const turn = Math.abs(angleDelta(ahead.heading - racer.heading));
-    if (this.powerups && racer.powerup) this.powerups.useAi(racer, this.elapsed, turn, this.ranking);
+    if (!finished && this.powerups && racer.powerup) this.powerups.useAi(racer, this.elapsed, turn, this.ranking);
     const baseSpeed = 25 * [0.6, 0.8, 0.92, 1][clamp(Math.floor(this.options.difficulty), 0, 3)];
     const cruiseSpeed = baseSpeed * (0.78 + index * 0.025) - Math.min(6, turn * 5);
+    const plan = finished ? undefined : this.desktopAi?.guide(this, racer);
     const speedFactor = powerupSpeedFactor(racer);
-    const nitro = this.options.desktopStart && racer.stun === 0 && racer.offRoad === 0 && speedFactor === 1 &&
-      racer.zipperTime === 0 && racer.speed >= cruiseSpeed * 0.85 && this.boostAiOnStraight(racer, turn, dt);
-    const targetSpeed = racer.stun > 0 ? 8 : (cruiseSpeed + (nitro ? 5 : 15 * Math.min(1, racer.zipperTime))) * speedFactor;
+    const nitro = !finished && this.options.desktopStart && racer.stun === 0 && racer.offRoad === 0 && speedFactor === 1 &&
+      racer.zipperTime === 0 && racer.speed >= cruiseSpeed * 0.85 && (plan?.speedLimit ?? Infinity) >= cruiseSpeed + 5 && this.boostAiOnStraight(racer, turn, dt);
+    const boost = Math.max(nitro ? 5 : 0, 15 * Math.min(1, racer.zipperTime), plan?.draftBoost ?? 0);
+    const targetSpeed = finished ? cruiseSpeed * 0.45 : racer.stun > 0 ? 8 : Math.min(cruiseSpeed + boost, plan?.speedLimit ?? Infinity) * speedFactor;
     racer.speed += clamp(targetSpeed - racer.speed, -16 * dt, (nitro ? 15 : 9) * dt);
     const distance = racer.speed * dt;
-    const lane = racer.lane + Math.sin(this.elapsed * 0.7 + index) * 0.3;
+    const lane = finished ? racer.lane : plan?.lane ?? racer.lane + Math.sin(this.elapsed * 0.7 + index) * 0.3;
     const origin = this.circuit.sample(racer.routeDistance, lane), pose = this.circuit.sample(racer.routeDistance + distance, lane);
     // Follow the same route, but keep collision displacement and return to the lane at a bounded rate.
     const cos = Math.cos(origin.heading), sin = Math.sin(origin.heading);
-    const correction = clamp(((origin.x - racer.x) * cos + (origin.z - racer.z) * sin) * 2, -1.5, 1.5);
+    const steeringRate = plan ? aiSteeringRate : 1.5;
+    const correction = clamp(((origin.x - racer.x) * cos + (origin.z - racer.z) * sin) * 2, -steeringRate, steeringRate);
     racer.sideSpeed *= Math.exp(-dt * 8);
     racer.x += pose.x - origin.x + cos * (racer.sideSpeed + correction) * dt;
     racer.z += pose.z - origin.z + sin * (racer.sideSpeed + correction) * dt;

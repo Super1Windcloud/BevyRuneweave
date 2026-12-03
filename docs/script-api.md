@@ -56,6 +56,7 @@ Use it for mouse focus feedback; `ui_button_just_pressed` remains the activation
 | `window_set_display(width, height, fullscreen)` | Requests a windowed size or borderless fullscreen on the current display. Width and height use the same validation as `window_set_size`. Fullscreen follows the monitor dimensions. |
 | `scene_set_render_scale(percent)` | Renders the desktop 3D scene at 30–200% of the physical window size. 100% restores the direct window path. The retained UI remains on the window at native resolution. |
 | `scene_set_shadow_quality(level)` | Controls desktop directional shadows. 0 disables them. Levels 1–4 enable shadows at 512, 1024, 2048 and 4096 pixels per cascade. |
+| `scene_set_graphics(lighting, fxaa, bloom)` | Configures desktop directional lighting and the 3D camera's FXAA and bloom. Ambient light stays active when directional lighting is disabled. Turning off FXAA restores the camera's previous MSAA mode. Turning off bloom restores the camera's previous HDR state. |
 | `window_safe_area()` | Returns the native safe rectangle in the same centered world coordinates as the primary pointer. |
 | `window_metrics()` | Returns logical window pixel `width` and `height` for retained UI, or zero dimensions when there is no primary window. Pointer coordinates remain virtual world units. |
 
@@ -182,7 +183,7 @@ macOS, and Linux. It returns `true` when the primary window accepts a finite siz
 game in immersive full-screen mode, and return `false` for every script resize request. This keeps
 one portable script contract without allowing gameplay code to break mobile full-screen behavior.
 
-The display, render scale and shadow quality functions above return `false` on Android and iOS.
+The display, render scale, shadow quality and graphics functions above return `false` on Android and iOS.
 The render scale function requires the runtime's full-window 3D and 2D cameras and can limit the
 effective scale to the GPU texture size and an approximately 33-megapixel framebuffer. The display
 function reports whether the runtime accepted the request. The window manager determines the final

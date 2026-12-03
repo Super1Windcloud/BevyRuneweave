@@ -6,6 +6,39 @@ use bevy::{
 use bevy_mod_scripting::bindings::{FunctionCallContext, InteropError, WorldExtensions};
 use serde::Deserialize;
 
+#[derive(Component, Clone, Copy)]
+struct MutedSun {
+    illuminance: f32,
+    shadows: bool,
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn set_directional_lighting(world: &mut World, enabled: bool) {
+    let lights: Vec<_> = world
+        .query_filtered::<Entity, With<DirectionalLight>>()
+        .iter(world)
+        .collect();
+    for id in lights {
+        let mut entity = world.entity_mut(id);
+        if enabled {
+            if let Some(sun) = entity.take::<MutedSun>() {
+                let mut light = entity.get_mut::<DirectionalLight>().unwrap();
+                light.illuminance = sun.illuminance;
+                light.shadow_maps_enabled = sun.shadows;
+            }
+        } else if !entity.contains::<MutedSun>() {
+            let mut light = entity.get_mut::<DirectionalLight>().unwrap();
+            let sun = MutedSun {
+                illuminance: light.illuminance,
+                shadows: light.shadow_maps_enabled,
+            };
+            light.illuminance = 0.0;
+            light.shadow_maps_enabled = false;
+            entity.insert(sun);
+        }
+    }
+}
+
 pub(super) fn scene_set_shadow_quality(
     context: FunctionCallContext,
     level: u32,
@@ -23,8 +56,15 @@ pub(super) fn scene_set_shadow_quality(
         if size != 0 && map.size != size {
             map.size = size;
         }
-        for mut light in world.query::<&mut DirectionalLight>().iter_mut(world) {
-            light.shadow_maps_enabled = size != 0;
+        for (mut light, muted) in world
+            .query::<(&mut DirectionalLight, Option<&mut MutedSun>)>()
+            .iter_mut(world)
+        {
+            if let Some(mut muted) = muted {
+                muted.shadows = size != 0;
+            } else {
+                light.shadow_maps_enabled = size != 0;
+            }
         }
         true
     });
@@ -136,14 +176,19 @@ pub(super) fn scene_set_environment(
                 },
             )
             .rotation;
-        for (mut light, mut transform) in world
-            .query::<(&mut DirectionalLight, &mut Transform)>()
+        for (mut light, mut transform, muted) in world
+            .query::<(&mut DirectionalLight, &mut Transform, Option<&mut MutedSun>)>()
             .iter_mut(world)
         {
             let [r, g, b] = spec.sun;
             light.color = Color::srgb(r, g, b);
-            light.illuminance = spec.illuminance;
-            light.shadow_maps_enabled = spec.shadows;
+            if let Some(mut muted) = muted {
+                muted.illuminance = spec.illuminance;
+                muted.shadows = spec.shadows;
+            } else {
+                light.illuminance = spec.illuminance;
+                light.shadow_maps_enabled = spec.shadows;
+            }
             transform.rotation = rotation;
         }
         for camera in cameras {

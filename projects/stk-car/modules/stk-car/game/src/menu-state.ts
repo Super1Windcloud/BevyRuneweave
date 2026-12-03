@@ -6,6 +6,8 @@ import type { ScoreBoard, ScoreMode } from "./scores.js";
 import type { PlayerProfile } from "./profiles.js";
 import { drawGrandPrixTracks } from "./grand-prix.js";
 import { cameraPresets, cameraRanges, isCameraOption, type CameraPreset, type CameraProfile } from "./camera-settings.js";
+import { graphicsOption, type GraphicsSettings } from "./graphics-settings.js";
+import { cupTrackCanReverse, type CupRound } from "./custom-cup.js";
 
 export interface MenuDialog { page: string; title: string; purpose?: string; }
 export interface MenuChoice { value: string | number; label: string; }
@@ -44,6 +46,7 @@ export class MenuState {
   cameraDraft: CameraProfile | undefined;
   fullscreenDraft: boolean | undefined;
   shadowDraft: number | undefined;
+  graphicsDraft: GraphicsSettings | undefined;
   status = "";
   track = defaultCourse.id;
   grandPrix = menuData.grandPrix[0]?.id ?? "";
@@ -65,8 +68,11 @@ export class MenuState {
   players = 1;
   achievement = 0;
   listPages: Record<string, number> = {};
-  draftTracks: string[] = [];
+  draftRounds: CupRound[] = [];
   draftName = "";
+  draftCupId: string | undefined;
+  draftRound: CupRound | undefined;
+  replacingRound = false;
   selectedRow = 0;
   show(page: string): void {
     if (this.page === "options_display" && page !== this.page) {
@@ -76,13 +82,16 @@ export class MenuState {
     this.page = page; this.status = ""; this.editing = "";
   }
   popup(page: string, title: string, purpose = ""): void { this.close(); this.dialog = { page, title, purpose }; }
-  close(): void { this.dialog = null; this.editing = ""; this.bindingKey = undefined; this.cameraDraft = undefined; this.shadowDraft = undefined; this.status = ""; }
+  close(): void { this.dialog = null; this.editing = ""; this.bindingKey = undefined; this.cameraDraft = undefined; this.shadowDraft = undefined; this.graphicsDraft = undefined; this.status = ""; }
   get activePage(): string { return this.dialog?.page ?? this.page; }
   get selectedTrack() { return menuData.tracks.find((track) => track.id === this.track) ?? menuData.tracks.find((track) => track.id === "lighthouse")!; }
   key(id: string): string { return `${this.activePage}:${id}`; }
   text(id: string, fallback = ""): string { return this.fields[this.key(id)] ?? fallback; }
   setText(id: string, value: string): void { this.fields[this.key(id)] = value.slice(0, 96); }
   checked(id: string, session: PcSession): boolean {
+    if (id === "reverse" && this.activePage === "edit_track") return this.draftRound?.reverse ?? false;
+    const graphics = graphicsOption(id);
+    if (graphics && this.graphicsDraft) return this.graphicsDraft[graphics];
     if (id === "fullscreen") return this.fullscreenDraft ?? session.settings.fullscreen ?? false;
     if (id === "music_enabled") return session.settings.musicVolume > 0;
     if (id === "sfx_enabled") return session.settings.sfxVolume > 0;
@@ -90,7 +99,11 @@ export class MenuState {
     return Boolean(this.values[this.key(id)]);
   }
   toggle(id: string, session: PcSession): void {
-    if (id === "music_enabled" || id === "sfx_enabled") {
+    const graphics = graphicsOption(id);
+    if (id === "reverse" && this.activePage === "edit_track") {
+      if (this.draftRound && cupTrackCanReverse(this.draftRound.track)) this.draftRound.reverse = !this.draftRound.reverse;
+    } else if (graphics && this.graphicsDraft) this.graphicsDraft[graphics] = !this.graphicsDraft[graphics];
+    else if (id === "music_enabled" || id === "sfx_enabled") {
       const key = id === "music_enabled" ? "musicVolume" : "sfxVolume", last = `last-${key}`;
       if (session.settings[key]) { this.values[last] = session.settings[key]; session.settings[key] = 0; }
       else session.settings[key] = Number(this.values[last]) || 0.6;
@@ -109,6 +122,7 @@ export class MenuState {
     return (options[id] ?? []).map((value) => ({ value, label: sourceText(value) }));
   }
   number(id: string, session: PcSession): number {
+    if (id === "laps" && this.activePage === "edit_track") return this.draftRound?.laps ?? 1;
     if (this.cameraDraft && isCameraOption(id)) return this.cameraDraft[id];
     if (id === "music_volume") return Math.round(session.settings.musicVolume * 10);
     if (id === "sfx_volume") return Math.round(session.settings.sfxVolume * 10);
@@ -163,7 +177,9 @@ export class MenuState {
     }
     else if (id === "music_volume") session.settings.musicVolume = value / 10;
     else if (id === "sfx_volume") session.settings.sfxVolume = value / 10;
-    else if (id === "target-value-spinner" || id === "laps") session.settings.laps = value;
+    else if (id === "laps" && this.activePage === "edit_track") {
+      if (this.draftRound) this.draftRound.laps = value;
+    } else if (id === "target-value-spinner" || id === "laps") session.settings.laps = value;
     else if (id === "track-spinner" && this.page === "gp_info") this.randomTracks = drawGrandPrixTracks(Math.min(value, courses.length), this.randomTracks);
     else if (id === "ai-spinner" && this.page === "gp_info") {
       session.settings.aiCount = value;

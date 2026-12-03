@@ -2,6 +2,7 @@ import { courseFor, courses, type Course } from "./courses.js";
 import { menuData } from "./menu-data.js";
 import type { Race, RaceOptions } from "./race.js";
 import { trackData } from "./track-data.js";
+import { cupTrackCanReverse, type CustomCup } from "./custom-cup.js";
 
 const desktopPoints = [[0], [1, 0], [2, 1, 0], [4, 2, 1, 0]];
 const mobilePoints = [5, 3, 2, 1];
@@ -36,6 +37,7 @@ interface CupCheckpoint {
   tracks: string[]; reversePlan: boolean[]; completed: number; skipped: number; standings: Standing[];
   mode: RaceOptions["mode"]; direction: GrandPrixDirection; sprint: boolean;
   kartId: string; difficulty: number; aiCount: number;
+  revision?: number;
 }
 
 const kartIds = new Set<string>(trackData.karts.map(({ id }) => id));
@@ -43,7 +45,7 @@ const racerIds = ["tux", "comet", "pepper", "ocean"];
 const validInt = (value: unknown, min: number, max: number): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 
-export function restoreGrandPrix(id: string, name: string, value: string): { cup: GrandPrix; kartId: string; difficulty: number; aiCount: number } | undefined {
+export function restoreGrandPrix(id: string, name: string, value: string, custom?: CustomCup): { cup: GrandPrix; kartId: string; difficulty: number; aiCount: number } | undefined {
   let saved: Partial<CupCheckpoint>;
   try { saved = JSON.parse(value); } catch { return undefined; }
   if (!saved || !Array.isArray(saved.tracks) || saved.tracks.length < 2 || saved.tracks.length > courses.length ||
@@ -55,7 +57,8 @@ export function restoreGrandPrix(id: string, name: string, value: string): { cup
       !Array.isArray(saved.standings) || saved.standings.length !== saved.aiCount + 1) return undefined;
   const rounds = saved.tracks.map(courseFor);
   if (!rounds.every((course) => course !== undefined)) return undefined;
-  if (id !== randomGrandPrixId && saved.tracks.join("/") !== grandPrixCourses(id).map((round) => round.id).join("/")) return undefined;
+  const expected = custom?.rounds.map((round) => round.track) ?? grandPrixCourses(id).map((round) => round.id);
+  if (id !== randomGrandPrixId && (saved.tracks.join("/") !== expected.join("/") || saved.revision !== custom?.revision)) return undefined;
   if (id === randomGrandPrixId && new Set(saved.tracks).size !== rounds.length) return undefined;
   const standings = new Map<string, Standing>();
   for (const row of saved.standings) {
@@ -65,7 +68,7 @@ export function restoreGrandPrix(id: string, name: string, value: string): { cup
     standings.set(row.id, row);
   }
   if (standings.get("tux")?.kartId !== saved.kartId) return undefined;
-  const cup = new GrandPrix(name, rounds, saved.sprint, true, id, saved.mode, saved.direction, saved.reversePlan);
+  const cup = new GrandPrix(name, rounds, saved.sprint, true, id, saved.mode, saved.direction, saved.reversePlan, custom);
   cup.restoreStandings(saved.completed, saved.skipped, standings);
   return { cup, kartId: saved.kartId, difficulty: saved.difficulty, aiCount: saved.aiCount };
 }
@@ -78,14 +81,14 @@ export class GrandPrix {
   private readonly reversed: readonly boolean[];
 
   constructor(readonly name: string, readonly rounds: readonly Course[], readonly sprint: boolean, readonly desktopRules = true, readonly id = "",
-    readonly mode: RaceOptions["mode"] = "normal", readonly direction: GrandPrixDirection = "default", reversePlan?: readonly boolean[]) {
+    readonly mode: RaceOptions["mode"] = "normal", readonly direction: GrandPrixDirection = "default", reversePlan?: readonly boolean[], readonly custom?: CustomCup) {
     const preset = menuData.grandPrix.find((event) => event.id === id);
-    const reversible = new Set(menuData.tracks.filter(({ reverse }) => reverse).map(({ id }) => id));
-    this.reversed = rounds.map((course, index) => reversible.has(course.id) && (reversePlan?.[index] ??
-      (direction === "reverse" || direction === "random" && Math.random() >= 0.5 || direction === "default" && !!preset?.reversed?.[index])));
+    this.reversed = rounds.map((course, index) => cupTrackCanReverse(course.id) && (reversePlan?.[index] ??
+      (direction === "reverse" || direction === "random" && Math.random() >= 0.5 || direction === "default" && (custom?.rounds[index]?.reverse ?? !!preset?.reversed?.[index]))));
   }
 
   get course(): Course { return this.rounds[this.roundIndex]; }
+  get laps(): number { return this.sprint ? 1 : this.custom?.rounds[this.roundIndex]?.laps ?? this.course.defaultLaps; }
   get reverse(): boolean { return this.reversed[this.roundIndex] ?? false; }
   get finished(): boolean { return this.completedRounds === this.rounds.length; }
   get standings(): Standing[] {
@@ -96,7 +99,7 @@ export class GrandPrix {
     const { kartId, difficulty } = race.options;
     return { tracks: this.rounds.map(({ id }) => id), reversePlan: [...this.reversed], completed: this.completedRounds,
       skipped: this.skippedRounds, standings: [...this.standingsById.values()], mode: this.mode, direction: this.direction,
-      sprint: this.sprint, kartId, difficulty, aiCount: race.racers.length - 1 };
+      sprint: this.sprint, kartId, difficulty, aiCount: race.racers.length - 1, revision: this.custom?.revision };
   }
 
   restoreStandings(completed: number, skipped: number, standings: Map<string, Standing>): void {

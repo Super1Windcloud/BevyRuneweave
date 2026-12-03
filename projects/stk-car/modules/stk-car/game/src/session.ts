@@ -13,11 +13,13 @@ import { evaluateStoryRace, parseStoryProgress, storyChapters, storyStorageKey, 
 import { ScoreStore, type ScoreRules } from "./scores.js";
 import type { MinimapPlacement } from "./hud-layout.js";
 import { parseProfiles, profileStorageKey, type PlayerProfile } from "./profiles.js";
+import { parseGraphics, type GraphicsSettings } from "./graphics-settings.js";
+import { customCupStorageKey, maxCustomCups, parseCustomCups, validCupRounds, type CupRound, type CustomCups } from "./custom-cup.js";
 
 export type Screen = "main" | "kart" | "setup" | "tracks" | "track-info" | "scene-preview" | "options" | "help" | "notice" | "menu" | "race" | "paused" | "finished" | "downloading" | "scene-loading" | "gp-ready";
 export const windowSizes = ["1280 × 720", "1600 × 900", "1920 × 1080"] as const;
 type WindowSize = typeof windowSizes[number];
-export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; keyboard: KeyBindings; camera: CameraSettings; minimap: MinimapPlacement; windowSize?: WindowSize; fullscreen?: boolean; renderScale: number; shadowQuality?: number; grandPrixDirection?: GrandPrixDirection; }
+export interface Settings { trackId: string; kartId: string; difficulty: number; mode: "normal" | "time-trial"; laps: number; aiCount: number; reverse: boolean; wasd: boolean; steeringAssist: boolean; musicVolume: number; sfxVolume: number; language: UiLanguage; keyboard: KeyBindings; camera: CameraSettings; minimap: MinimapPlacement; windowSize?: WindowSize; fullscreen?: boolean; renderScale: number; shadowQuality?: number; graphics?: GraphicsSettings; grandPrixDirection?: GrandPrixDirection; }
 
 export function applyDisplay(size: WindowSize, fullscreen: boolean): boolean {
   const [width, height] = size.split(" × ").map(Number);
@@ -45,6 +47,8 @@ export function parseSettings(value: string): Settings {
     if (typeof data.fullscreen === "boolean") defaults.fullscreen = data.fullscreen;
     if (typeof data.renderScale === "number" && renderScales.includes(data.renderScale)) defaults.renderScale = data.renderScale;
     if (typeof data.shadowQuality === "number" && Number.isInteger(data.shadowQuality) && data.shadowQuality >= 0 && data.shadowQuality <= 4) defaults.shadowQuality = data.shadowQuality;
+    const graphics = parseGraphics(data.graphics);
+    if (graphics) defaults.graphics = graphics;
     const direction = grandPrixDirections.find((choice) => choice === data.grandPrixDirection);
     if (direction) defaults.grandPrixDirection = direction;
     if (typeof data.steeringAssist === "boolean") defaults.steeringAssist = data.steeringAssist;
@@ -67,6 +71,7 @@ export class PcSession {
   resourceFailed = false;
   resultLapPage = 0;
   grandPrix: GrandPrix | undefined;
+  private customLibrary: CustomCups | undefined = { nextId: 1, cups: [] };
   cupSaveFailed = false;
   private mobileStoryProgress: StoryProgress = {};
   storyChapter: StoryChapter | undefined;
@@ -75,6 +80,49 @@ export class PcSession {
   menu = new MenuState();
   menuHistory: { screen: Screen; page: string }[] = [];
   constructor(private readonly mobile = false, readonly scores = new ScoreStore()) {}
+  get customCups() { return this.customLibrary?.cups ?? []; }
+  get cupEntries() {
+    return [...menuData.grandPrix, ...this.customCups.map(({ id, name, rounds }) => ({ id, name, tracks: rounds.map(({ track }) => track) }))];
+  }
+  get customCup() { return this.customCups.find((cup) => cup.id === this.menu.grandPrix); }
+  get cupEntry() { return this.cupEntries.find((cup) => cup.id === this.menu.grandPrix); }
+  get cupRounds(): Course[] {
+    if (!this.mobile && this.menu.grandPrix === randomGrandPrixId) return [...this.menu.randomTracks];
+    const custom = this.customCup;
+    return custom ? custom.rounds.map(({ track }) => courseFor(track)!) : grandPrixCourses(this.menu.grandPrix);
+  }
+  loadCustomCups(): void {
+    if (this.mobile) return;
+    const stored = storage_read(customCupStorageKey);
+    this.customLibrary = stored.state === "missing" ? { nextId: 1, cups: [] }
+      : stored.state === "ok" ? parseCustomCups(stored.value) : undefined;
+  }
+  saveCustomCup(id: string | undefined, name: string, rounds: CupRound[]): boolean {
+    const library = this.customLibrary;
+    if (this.mobile || !library || !name.trim() || name.length > 32 || !validCupRounds(rounds)) return false;
+    const previous = library.cups.find((cup) => cup.id === id);
+    if (id && !previous || !previous && (library.cups.length >= maxCustomCups || library.nextId >= Number.MAX_SAFE_INTEGER)) return false;
+    const changed = !previous || JSON.stringify(previous.rounds) !== JSON.stringify(rounds);
+    if (changed && previous?.revision === Number.MAX_SAFE_INTEGER) return false;
+    const cup = { id: id ?? `local-${library.nextId}`, name, revision: (previous?.revision ?? 0) + Number(changed),
+      rounds: rounds.map((round) => ({ ...round })) };
+    const next = { nextId: library.nextId + Number(!previous), cups: previous
+      ? library.cups.map((entry) => entry.id === id ? cup : entry) : [...library.cups, cup] };
+    if (storage_write(customCupStorageKey, JSON.stringify(next)).state !== "ok") return false;
+    this.customLibrary = next;
+    this.menu.grandPrix = cup.id;
+    return true;
+  }
+  deleteCustomCup(): boolean {
+    const library = this.customLibrary, cup = this.customCup;
+    if (this.mobile || !library || !cup) return false;
+    const next = { ...library, cups: library.cups.filter(({ id }) => id !== cup.id) };
+    if (storage_write(customCupStorageKey, JSON.stringify(next)).state !== "ok") return false;
+    this.customLibrary = next;
+    if (typeof storage_remove === "function") storage_remove(cupSaveKey(cup.id));
+    this.menu.grandPrix = menuData.grandPrix[0]?.id ?? "";
+    return true;
+  }
   get storyProgress(): StoryProgress { return this.mobile ? this.mobileStoryProgress : this.menu.profile.story; }
   loadProfiles(): void {
     this.storySaveFailed = false;
@@ -141,7 +189,7 @@ export class PcSession {
       return new Race(new Circuit(route), course.pickups, 1, { kartId: this.settings.kartId, difficulty, mode: goal.mode,
         aiCount: goal.mode === "normal" ? goal.aiCount : 0, desktopStart }, walls);
     }
-    const laps = gp ? (gp.sprint ? 1 : course.defaultLaps) : this.settings.laps;
+    const laps = gp?.laps ?? this.settings.laps;
     const options = gp ? { ...this.settings, mode: gp.mode, aiCount: gp.mode === "normal" ? Math.max(1, this.settings.aiCount) : this.settings.aiCount } : this.settings;
     return new Race(new Circuit(route), course.pickups, laps, { ...options, desktopStart, desktopItems: !this.mobile }, walls);
   }
@@ -187,7 +235,7 @@ export class PcSession {
     this.best = result.best;
     this.scoreRank = gp ? 0 : result.rank;
     this.scoreSaveFailed = !result.saved;
-    if (gp?.finished && gp.id !== randomGrandPrixId && gp.skippedRounds === 0) {
+    if (gp?.finished && gp.id !== randomGrandPrixId && !gp.custom && gp.skippedRounds === 0) {
       const total = gp.standings.find((standing) => standing.id === race.player.id)!.totalTime;
       const cup = this.scores.record({ id: gp.id, mode: "grand-prix", raceMode: gp.mode, direction: gp.direction, sprint: gp.sprint, difficulty, aiCount }, { seconds: total, kartId, player });
       this.scoreRank = cup.rank;
@@ -250,13 +298,13 @@ export class PcSession {
     const mode = this.menu.raceMode;
     if (!this.mobile && mode !== "normal" && mode !== "time-trial") return false;
     const id = this.menu.grandPrix;
-    const event = menuData.grandPrix.find((entry) => entry.id === id);
+    const event = this.cupEntry;
     const random = !this.mobile && id === randomGrandPrixId;
-    const rounds = random ? [...this.menu.randomTracks] : grandPrixCourses(id);
+    const rounds = this.cupRounds;
     if (rounds.length < 2 || this.menu.players !== 1 || !random && !event) return false;
     const raceMode = !this.mobile && mode === "time-trial" ? "time-trial" : "normal";
     const direction = this.mobile ? "default" : this.settings.grandPrixDirection ?? "default";
-    this.grandPrix = new GrandPrix(event?.name ?? tr("Random Grand Prix", "随机大奖赛"), rounds, this.menu.grandPrixSprint, !this.mobile, id, raceMode, direction);
+    this.grandPrix = new GrandPrix(event?.name ?? tr("Random Grand Prix", "随机大奖赛"), rounds, this.menu.grandPrixSprint, !this.mobile, id, raceMode, direction, undefined, this.customCup);
     this.cupSaveFailed = false;
     this.screen = "gp-ready";
     return true;
@@ -274,10 +322,10 @@ export class PcSession {
   }
   savedGrandPrix() {
     if (this.mobile || typeof storage_read !== "function") return undefined;
-    const id = this.menu.grandPrix, event = menuData.grandPrix.find((entry) => entry.id === id);
+    const id = this.menu.grandPrix, event = this.cupEntry;
     if (id !== randomGrandPrixId && !event) return undefined;
     const saved = storage_read(cupSaveKey(id));
-    return saved.state === "ok" ? restoreGrandPrix(id, event?.name ?? tr("Random Grand Prix", "随机大奖赛"), saved.value) : undefined;
+    return saved.state === "ok" ? restoreGrandPrix(id, event?.name ?? tr("Random Grand Prix", "随机大奖赛"), saved.value, this.customCup) : undefined;
   }
   resumeGrandPrix(): boolean {
     const saved = this.savedGrandPrix();

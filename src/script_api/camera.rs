@@ -214,7 +214,13 @@ mod tests {
     #[test]
     fn camera_environment_and_display_are_registered_for_lua_and_quickjs()
     -> Result<(), InteropError> {
-        use bevy::{camera::RenderTarget, light::DirectionalLightShadowMap, window::PrimaryWindow};
+        use bevy::{
+            anti_alias::fxaa::Fxaa,
+            camera::{Hdr, RenderTarget},
+            light::DirectionalLightShadowMap,
+            post_process::bloom::Bloom,
+            window::PrimaryWindow,
+        };
         use bevy_mod_scripting::{
             bindings::CoreScriptGlobalsPlugin,
             core::{BMSScriptingInfrastructurePlugin, event::CallbackLabel},
@@ -245,6 +251,7 @@ mod tests {
                 Camera3d::default(),
                 Transform::default(),
                 Projection::default(),
+                Msaa::Sample4,
             ))
             .id();
         let sun = app.world_mut().spawn(DirectionalLight::default()).id();
@@ -263,6 +270,7 @@ mod tests {
                     if (window_set_display(800, 600, false) !== desktop) throw Error("window mode");
                     if (scene_set_render_scale(50) !== desktop) throw Error("render scale");
                     if (scene_set_shadow_quality(1) !== desktop) throw Error("shadow quality");
+                    if (scene_set_graphics(true, true, true) !== desktop) throw Error("graphics settings");
                     if (!scene_set_camera_3d(1, 8, 12, 1, 0, 0, 65)) throw Error("camera");
                     if (scene_set_camera_3d(99, 99, 99, 0, 0, 0, 180)) throw Error("invalid FOV");
                     if (!scene_set_environment('{"ambient":[0.2,0.3,0.4],"brightness":350,"sun":[0.2,0.2,0.3],"illuminance":6000,"direction":[-1,2,1],"background":[0.3,0.4,1],"fog":{"color":[0.1,0.2,0.3,0.5],"start":20,"end":160},"shadows":true}')) throw Error("environment");
@@ -278,7 +286,7 @@ mod tests {
                 &mut js,
                 world_id,
             )?;
-            let check = |shadows, width, map_size| {
+            let check = |shadows, width, map_size, effects| {
                 guard.with_world(|world| {
                     if cfg!(any(
                         target_os = "windows",
@@ -287,6 +295,17 @@ mod tests {
                     )) {
                         assert_eq!(world.get::<Window>(window).unwrap().width(), width);
                         assert_eq!(world.resource::<DirectionalLightShadowMap>().size, map_size);
+                        assert_eq!(world.get::<Fxaa>(camera).is_some(), effects);
+                        assert_eq!(world.get::<Bloom>(camera).is_some(), effects);
+                        assert_eq!(world.get::<Hdr>(camera).is_some(), effects);
+                        assert_eq!(
+                            world.get::<Msaa>(camera).copied(),
+                            Some(if effects { Msaa::Off } else { Msaa::Sample4 })
+                        );
+                        assert_eq!(
+                            world.get::<DirectionalLight>(sun).unwrap().illuminance,
+                            if effects { 6000.0 } else { 0.0 }
+                        );
                         assert!(matches!(
                             world.get::<RenderTarget>(camera),
                             Some(RenderTarget::Image(_))
@@ -313,7 +332,7 @@ mod tests {
                     );
                 })
             };
-            check(true, 800.0, 512)?;
+            check(true, 800.0, 512, true)?;
             let mut lua = lua_context_load(
                 &attachment,
                 br#"
@@ -323,6 +342,7 @@ mod tests {
                     assert(window_set_display(960, 540, false) == desktop)
                     assert(scene_set_render_scale(125) == desktop)
                     assert(scene_set_shadow_quality(2) == desktop)
+                    assert(scene_set_graphics(false, false, false) == desktop)
                     assert(scene_set_camera_3d(1, 8, 12, 1, 0, 0, 65))
                     assert(not scene_set_camera_3d(99, 99, 99, 0, 0, 0, 180))
                     assert(scene_set_environment('{"ambient":[0.2,0.3,0.4],"brightness":350,"sun":[0.2,0.2,0.3],"illuminance":6000,"direction":[-1,2,1],"background":[0.3,0.4,1],"fog":{"color":[0.1,0.2,0.3,0.5],"start":20,"end":160},"shadows":false}'))
@@ -338,7 +358,7 @@ mod tests {
                 &mut lua,
                 world_id,
             )?;
-            check(false, 960.0, 1024)
+            check(false, 960.0, 1024, false)
         })
     }
 }

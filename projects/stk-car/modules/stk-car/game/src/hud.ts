@@ -583,9 +583,9 @@ export function updateHud(session: PcSession): void {
   const signalText = signal === "ready" ? tr("Ready!", "预备！") : signal === "set" ? tr("Set!", "准备！")
     : signal === "go" ? tr("GO!", "开始！") : "";
   setLabel("lap", `${Math.min(race.laps, Math.floor(Math.max(0, player.progress) / race.circuit.length) + 1)} / ${race.laps}`, 30);
-  setLabel("time", formatTime(race.elapsed), 25);
+  setLabel("time", formatTime(player.finishedAt ?? race.elapsed), 25);
   setLabel("speed", `${Math.round(Math.abs(player.speed) * 3.6)}`, 29);
-  setLabel("status", race.showLastLap ? tr("Final lap!", "最后一圈！")
+  setLabel("status", race.phase === "finishing" ? tr("Finish!", "冲线！") : race.showLastLap ? tr("Final lap!", "最后一圈！")
     : race.phase === "countdown" || signal === "go" && race.options.desktopStart ? signalText
     : !race.options.desktopStart && player.falseStart && race.elapsed < 1 ? tr("False start!", "抢跑！")
     : player.offRoad > 0.3 ? tr("Off Road", "驶离赛道")

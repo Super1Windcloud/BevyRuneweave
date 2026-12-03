@@ -851,6 +851,7 @@ impl Plugin for RuneweaveScriptApiPlugin {
             .register("window_set_size", window_set_size)
             .register("window_set_display", display::window_set_display)
             .register("scene_set_render_scale", display::scene_set_render_scale)
+            .register("scene_set_graphics", display::scene_set_graphics)
             .register("window_safe_area", window_safe_area)
             .register("window_metrics", window_metrics)
             .register("input_key_pressed", input_key_pressed)

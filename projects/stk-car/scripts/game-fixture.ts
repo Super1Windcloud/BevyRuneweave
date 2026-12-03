@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { createContext, Script } from "node:vm";
 import { buildSync } from "esbuild";
+import { customCupStorageKey } from "../modules/stk-car/game/src/custom-cup.ts";
 
 const bundle = buildSync({ entryPoints: [resolve(import.meta.dirname, "../modules/stk-car/game/src/stk-car.ts")], bundle: true, write: false, format: "iife", target: "es2023" }).outputFiles[0].text;
 export function load(locale: string, platform = "macos", geometry = { width: 1280, height: 720, leftInset: 10, rightInset: 10 }, missingApis: string[] = [], downloads: { hold: boolean; error: string; root: string; received?: number } = { hold: false, error: "", root: "" }, sceneReadiness?: { models: "loading" | "ready" | "failed"; frame: number }) {
@@ -16,6 +17,7 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
   const windowSize = { accepts: true, requests: [] as [number, number][], fullscreen: false };
   const renderScale = { accepts: true, requests: [] as number[] };
   const shadowQuality = { accepts: true, requests: [] as number[] };
+  const graphics = { accepts: true, requests: [] as [boolean, boolean, boolean][] };
   const resizeWindow = (w: number, h: number, fullscreen: boolean) => {
     windowSize.requests.push([w, h]);
     if (!windowSize.accepts || platform === "android" || platform === "ios") return false;
@@ -54,7 +56,7 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
     scene_set_transform_3d: (id: string, ...values: number[]) => { transforms.set(id, values); return true; },
     scene_set_camera_3d: (...values: number[]) => { assert.ok(values.every(Number.isFinite)); cameras.push(values); return true; },
     storage_read: (key: string) => saved.has(key) ? { state: "ok", value: saved.get(key) }
-      : key === "pc-race-settings-v1" || key.startsWith("scores-v1-") ? { state: "missing" } : { state: "ok", value: "120.4" },
+      : key === "pc-race-settings-v1" || key === customCupStorageKey || key.startsWith("scores-v1-") ? { state: "missing" } : { state: "ok", value: "120.4" },
     storage_write: (key: string, value: string) => {
       if (storageWriteFailures.has(key)) return { state: "error", error: "test storage write failed" };
       saved.set(key, value);
@@ -72,6 +74,10 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
     scene_set_shadow_quality: (level: number) => {
       shadowQuality.requests.push(level);
       return shadowQuality.accepts && platform !== "android" && platform !== "ios" && Number.isInteger(level) && level >= 0 && level <= 4;
+    },
+    scene_set_graphics: (lighting: boolean, fxaa: boolean, bloom: boolean) => {
+      graphics.requests.push([lighting, fxaa, bloom]);
+      return graphics.accepts && platform !== "android" && platform !== "ios";
     },
     window_safe_area: () => ({ leftInset: geometry.leftInset, rightInset: geometry.rightInset, topInset: 0, bottomInset: 0 }),
     input_primary_pointer: () => ({ pressed: false, justPressed: false, x: 0, y: 0, viewportWidth: width * 800 / height, viewportHeight: 800 }),
@@ -103,5 +109,5 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
     assert.ok(images.has("map"));
     for (let i = 0; i < 190; i++) frame();
   }
-  return { callbacks, frame, press, click, start, settle, downloads, packRequests, contacts, styles, saved, storageWriteFailures, models, texts, images, nodes, parents, transforms, cameras, environment, held, voices, windowSize, renderScale, shadowQuality, resize: (w = 1000, h = height) => { width = w; height = h; } };
+  return { callbacks, frame, press, click, start, settle, downloads, packRequests, contacts, styles, saved, storageWriteFailures, models, texts, images, nodes, parents, transforms, cameras, environment, held, voices, windowSize, renderScale, shadowQuality, graphics, resize: (w = 1000, h = height) => { width = w; height = h; } };
 }

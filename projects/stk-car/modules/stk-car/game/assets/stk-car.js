@@ -78,6 +78,10 @@
     return moved;
   }
 
+  // modules/stk-car/game/src/powerup-weight-data.ts
+  var noExplosiveItemsSeconds = 15;
+  var racePowerupWeights = [{ "field": 1, "sections": [[140, 0, 300, 100, 225, 75, 160, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [150, 0, 295, 130, 200, 70, 135, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0], [150, 0, 310, 135, 180, 65, 135, 0, 0, 0, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0], [155, 0, 280, 180, 170, 60, 125, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0], [170, 0, 180, 275, 150, 50, 85, 0, 0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 0, 0]] }, { "field": 5, "sections": [[130, 80, 260, 75, 230, 60, 165, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [150, 135, 240, 125, 145, 45, 135, 0, 0, 0, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0], [150, 135, 225, 144, 135, 36, 135, 15, 0, 0, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0], [160, 120, 140, 205, 110, 30, 100, 70, 30, 0, 0, 0, 35, 0, 0, 0, 0, 0, 0, 0], [145, 105, 45, 240, 0, 24, 0, 40, 80, 0, 40, 0, 80, 175, 26, 0, 0, 0, 0, 0]] }, { "field": 9, "sections": [[120, 60, 290, 50, 270, 40, 170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [145, 150, 230, 120, 160, 30, 135, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0], [150, 130, 205, 152, 130, 24, 130, 44, 0, 0, 0, 0, 35, 0, 0, 0, 0, 0, 0, 0], [165, 115, 130, 245, 70, 18, 84, 50, 30, 0, 0, 0, 60, 0, 33, 0, 0, 0, 0, 0], [100, 80, 35, 200, 0, 12, 0, 16, 67, 0, 90, 0, 90, 290, 20, 0, 0, 0, 0, 0]] }, { "field": 14, "sections": [[110, 40, 320, 25, 300, 30, 175, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [140, 155, 240, 110, 170, 20, 135, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0], [150, 125, 210, 159, 145, 15, 120, 36, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0], [135, 105, 115, 234, 60, 12, 70, 35, 24, 0, 40, 0, 80, 40, 50, 0, 0, 0, 0, 0], [90, 70, 15, 175, 0, 0, 0, 0, 50, 0, 120, 0, 125, 325, 30, 0, 0, 0, 0, 0]] }, { "field": 20, "sections": [[100, 0, 370, 0, 330, 20, 180, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [135, 160, 240, 100, 185, 15, 135, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0], [150, 120, 200, 165, 148, 10, 105, 27, 0, 0, 0, 0, 50, 0, 25, 0, 0, 0, 0, 0], [125, 90, 100, 262, 50, 8, 50, 20, 15, 0, 50, 0, 100, 50, 80, 0, 0, 0, 0, 0], [75, 60, 0, 125, 0, 0, 0, 0, 35, 0, 150, 0, 155, 400, 0, 0, 0, 0, 0, 0]] }];
+
   // modules/stk-car/game/src/powerups.ts
   function activateZipper(racer) {
     racer.speed += 4.5;
@@ -90,19 +94,28 @@
   };
   var ballRadius = 0.32;
   var propLife = 20;
-  function bonusPowerup(roll, rank, field) {
-    const behind = field > 1 ? (rank - 1) / (field - 1) : 0;
-    const weights = [
-      { kind: "bowling", count: 1, weight: 5 - 3 * behind },
-      { kind: "bubblegum", count: 1, weight: 3 },
-      { kind: "zipper", count: 1, weight: 2 + 4 * behind },
-      { kind: "parachute", count: 1, weight: 2 * behind },
-      { kind: "bowling", count: 3, weight: behind },
-      { kind: "zipper", count: 3, weight: 2 * behind }
-    ];
-    let ticket = roll * weights.reduce((sum, option) => sum + option.weight, 0);
-    for (const { kind, count, weight } of weights) {
-      ticket -= weight;
+  var supportedItems = [[0, "bubblegum"], [2, "bowling"], [3, "zipper"], [8, "parachute"]];
+  function bonusPowerup(roll, rank, field, elapsed = Infinity) {
+    const smaller = racePowerupWeights.findLast((entry) => entry.field <= field) ?? racePowerupWeights[0];
+    const larger = racePowerupWeights.find((entry) => entry.field >= field) ?? smaller;
+    const fieldRatio = smaller === larger ? 0 : (field - smaller.field) / (larger.field - smaller.field);
+    const section = field <= 1 ? 0 : Math.max(0, Math.min(1, (rank - 1) / (field - 1))) * (smaller.sections.length - 1);
+    const before = Math.floor(section), after = Math.ceil(section), rankRatio = section - before;
+    const interpolate2 = (a, b, fraction) => Math.round(a + (b - a) * fraction);
+    const weight = (index) => interpolate2(
+      interpolate2(smaller.sections[before][index], larger.sections[before][index], fieldRatio),
+      interpolate2(smaller.sections[after][index], larger.sections[after][index], fieldRatio),
+      rankRatio
+    );
+    const early = elapsed < noExplosiveItemsSeconds;
+    const pool = [1, 3].flatMap((count) => supportedItems.map(([index, kind]) => {
+      const offset = count === 3 ? 10 : 0;
+      const substitute = early && kind === "bowling" ? weight(offset + 1) + weight(offset + 7) : 0;
+      return { kind, count, weight: weight(offset + index) + substitute };
+    }));
+    let ticket = roll * pool.reduce((sum, option) => sum + option.weight, 0);
+    for (const { kind, count, weight: weight2 } of pool) {
+      ticket -= weight2;
       if (ticket < 0) return { kind, count };
     }
     return { kind: "zipper", count: 1 };
@@ -129,7 +142,7 @@
       let value = Math.imul((index + 1) * 31 + tick + rank * 23, 2246822507);
       value = Math.imul(value ^ value >>> 16, 3266489909);
       const roll = ((value ^ value >>> 13) >>> 0) / 4294967296;
-      racer.powerup = { ...bonusPowerup(roll, rank, this.racers.length), readyAt: time + 0.8 };
+      racer.powerup = { ...bonusPowerup(roll, rank, this.racers.length, time), readyAt: time + 0.8 };
     }
     hitBanana(racer) {
       if (absorbHit(racer)) return;
@@ -277,12 +290,116 @@
     }
   };
 
+  // modules/stk-car/game/src/ai-driving.ts
+  var aiSteeringRate = 4;
+  var DesktopAiDriving = class {
+    plans = /* @__PURE__ */ new Map();
+    reset(racer) {
+      this.plans.delete(racer);
+    }
+    guide(race, racer) {
+      let plan = this.plans.get(racer);
+      if (!plan) {
+        plan = { lane: racer.lane, limit: Infinity, thinkAt: 0, wakeCharge: 0, wakeUntil: 0 };
+        this.plans.set(racer, plan);
+      }
+      if (race.elapsed >= plan.thinkAt) this.chooseLine(race, racer, plan);
+      const width = race.circuit.sample(racer.routeDistance).width;
+      const edge = this.edge(racer, width);
+      return { lane: clamp(plan.lane, -edge, edge), speedLimit: plan.limit, draftBoost: plan.wakeUntil > race.elapsed ? 3.5 : 0 };
+    }
+    edge(racer, width) {
+      const { min, max } = kartModelBounds(racer.kartId);
+      return Math.max(0, width * 0.47 - (max[0] - min[0]) / 2 - 0.15);
+    }
+    chooseLine(race, racer, plan) {
+      const { circuit, elapsed } = race, look = clamp(racer.speed * 1.1, 9, 24), interval = 0.1;
+      plan.thinkAt = elapsed + interval;
+      const origin = circuit.sample(racer.routeDistance), laneNow = this.lateral(racer, origin);
+      const samples = [origin, ...[4, 8, 12].map((meters) => circuit.sample(racer.routeDistance + meters))];
+      const edge = Math.min(...samples.map(({ width, heading: heading2 }) => Math.min(
+        this.edge(racer, width),
+        Math.abs(angleDelta(heading2 - origin.heading)) > 0.6 ? 1.5 : Infinity
+      )));
+      const obstacles = [], pickups = [];
+      let wake = false;
+      const locate = (position2) => {
+        if (Math.hypot(position2.x - racer.x, position2.z - racer.z) > look + 4) return void 0;
+        const projected = circuit.project(position2.x, position2.z, racer.segment);
+        const gap = circuit.wrap(projected.distance - racer.routeDistance);
+        if (gap < 0.1 || gap > look || Math.abs(position2.y - projected.y) > 1.35 || projected.lateral > projected.width * 0.5) return void 0;
+        return { gap, lane: this.lateral(position2, circuit.sample(projected.distance)) };
+      };
+      for (const other of race.racers) {
+        if (other === racer || other.finishedAt !== null) continue;
+        const ahead = locate(other);
+        if (!ahead || Math.abs(other.y - circuit.sample(other.routeDistance).y) > 1.35) continue;
+        const sameHeading = Math.abs(angleDelta(racer.heading - other.heading)) < 0.28;
+        const following = sameHeading && ahead.gap > 5 && ahead.gap < 14 && Math.abs(ahead.lane - laneNow) < 0.85 && other.speed > 8 && racer.speed > 8;
+        if (following) wake = true;
+        if (!following || other.speed < racer.speed - 4) obstacles.push({ ...ahead, clearance: 1.9, speed: sameHeading ? other.speed : 0 });
+      }
+      for (const item of race.pickups) {
+        if (item.cooldown > 0 || Math.hypot(item.position[0] - racer.x, item.position[2] - racer.z) > look + 4) continue;
+        const [x, y, z] = item.position, ahead = locate({ x, y, z });
+        if (!ahead) continue;
+        if (item.kind === "banana") obstacles.push({ ...ahead, clearance: 1.6, speed: 0 });
+        else if (item.kind === "item" ? !racer.powerup && !racer.item : item.kind.endsWith("-nitro") && racer.nitro < nitroCapacity - 2) pickups.push(ahead);
+      }
+      for (const prop of race.powerups?.props ?? []) {
+        if (prop.owner === racer) continue;
+        const ahead = locate(prop);
+        if (ahead) obstacles.push({ ...ahead, clearance: 1.6, speed: 0 });
+      }
+      for (const trap of race.traps) {
+        if (trap.owner === racer.id) continue;
+        const ahead = locate(trap);
+        if (ahead) obstacles.push({ ...ahead, clearance: 1.7, speed: 0 });
+      }
+      const intersects = (target, lane, radius) => {
+        const reach = aiSteeringRate * target.gap / Math.max(6, racer.speed);
+        return Math.abs(laneNow + clamp(lane - laneNow, -reach, reach) - target.lane) < radius;
+      };
+      let best = Infinity;
+      const targetLanes = [racer.lane, 0, -edge, edge, laneNow, ...pickups.map(({ lane }) => lane)];
+      for (const candidate of targetLanes) {
+        const lane = clamp(candidate, -edge, edge);
+        let cost = 0.48 * Math.abs(lane - laneNow) + 0.12 * Math.abs(lane - racer.lane);
+        let limit = Infinity;
+        for (const obstacle of obstacles) {
+          if (!intersects(obstacle, lane, obstacle.clearance)) continue;
+          cost += 8 + 8 * (1 - obstacle.gap / look);
+          limit = Math.min(limit, obstacle.speed + Math.max(2, (obstacle.gap - 2) * 0.95));
+        }
+        if (pickups.some((pickup) => Math.abs(lane - pickup.lane) < 0.85 && intersects(pickup, lane, 0.95))) cost -= 3.5;
+        if (cost < best) {
+          best = cost;
+          plan.lane = lane;
+          plan.limit = limit;
+        }
+      }
+      const straight = Math.abs(angleDelta(circuit.sample(racer.routeDistance + look).heading - origin.heading)) < 0.25;
+      if (wake && straight && racer.stun === 0 && racer.offRoad === 0 && race.options.difficulty >= 1 && plan.wakeUntil <= elapsed) {
+        plan.wakeCharge += interval;
+        if (plan.wakeCharge >= 0.8) {
+          plan.wakeUntil = elapsed + 0.9;
+          plan.wakeCharge = 0;
+        }
+      } else plan.wakeCharge = 0;
+      if (!straight || racer.stun > 0 || racer.offRoad > 0) plan.wakeUntil = 0;
+    }
+    lateral(point, pose) {
+      return (point.x - pose.x) * Math.cos(pose.heading) + (point.z - pose.z) * Math.sin(pose.heading);
+    }
+  };
+
   // modules/stk-car/game/src/race.ts
   var nitroCapacity = 20;
   var fixedStep = 1 / 120;
   var clockTolerance = 1e-9;
   var startPenaltySeconds = 1;
   var startupBoostSeconds = 5;
+  var desktopFinishDelay = 1;
   var lastLapCueSeconds = 3;
   var emptyControls = () => ({ throttle: 0, steer: 0, brake: false, drift: false, nitro: false, rescue: false, useItem: false });
   var clamp = (value, low, high) => Math.max(low, Math.min(high, value));
@@ -337,8 +454,12 @@
     }
     sample(distance, lane = 0) {
       const s = this.wrap(distance);
-      let segment = 0;
-      while (segment + 1 < this.nodes.length && this.distances[segment + 1] <= s) segment++;
+      let segment = 0, end = this.nodes.length;
+      while (segment + 1 < end) {
+        const middle = segment + end >>> 1;
+        if (this.distances[middle] <= s) segment = middle;
+        else end = middle;
+      }
       const a = this.nodes[segment];
       const b = this.nodes[(segment + 1) % this.nodes.length];
       const length = this.distances[segment + 1] - this.distances[segment];
@@ -383,15 +504,16 @@
     }
   };
   var Race = class {
-    constructor(circuit, pickups, laps = 3, options = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" }, sceneWalls) {
+    constructor(circuit, pickups, laps = 3, options2 = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" }, sceneWalls) {
       this.circuit = circuit;
       this.laps = laps;
-      this.options = options;
+      this.options = options2;
       this.sceneWalls = sceneWalls;
-      this.countdown = options.desktopStart ? 2 : 3;
-      this.pickups = pickups.filter((pickup) => options.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
-      const kartIds3 = [options.kartId, ...["tux", "pidgin", "wilber", "suzanne"].filter((id) => id !== options.kartId)];
-      const count = options.mode === "time-trial" && !options.desktopStart ? 1 : clamp(Math.floor(options.aiCount), 0, 3) + 1;
+      this.countdown = options2.desktopStart ? 2 : 3;
+      if (options2.desktopStart && options2.aiCount > 0) this.desktopAi = new DesktopAiDriving();
+      this.pickups = pickups.filter((pickup) => options2.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
+      const kartIds3 = [options2.kartId, ...["tux", "pidgin", "wilber", "suzanne"].filter((id) => id !== options2.kartId)];
+      const count = options2.mode === "time-trial" && !options2.desktopStart ? 1 : clamp(Math.floor(options2.aiCount), 0, 3) + 1;
       this.racers = ["tux", "comet", "pepper", "ocean"].slice(0, count).map((id, index) => {
         const progress = -1.5 - Math.floor(index / 2) * 2;
         const lane = index % 2 ? 1.5 : -1.5;
@@ -416,7 +538,7 @@
           falseStart: false,
           startBoostApplied: false,
           item: false,
-          zipperCount: options.mode === "time-trial" ? laps : 0,
+          zipperCount: options2.mode === "time-trial" ? laps : 0,
           shieldTime: 0,
           gumTime: 0,
           parachuteTime: 0,
@@ -424,7 +546,7 @@
           finishedAt: null
         };
       });
-      if (options.desktopItems && options.mode === "normal") this.powerups = new DesktopPowerups(circuit, this.racers, sceneWalls);
+      if (options2.desktopItems && options2.mode === "normal") this.powerups = new DesktopPowerups(circuit, this.racers, sceneWalls);
       this.finishDistanceOffset = 5 - Math.min(...this.racers.map((racer) => racer.progress));
     }
     circuit;
@@ -446,6 +568,7 @@
     startupBoost = 0;
     startupInputRecorded = false;
     finishDistanceOffset;
+    desktopAi;
     get player() {
       return this.racers[0];
     }
@@ -519,6 +642,7 @@
       };
     }
     rescue(racer = this.player) {
+      this.desktopAi?.reset(racer);
       const pose = this.startingPose(racer.routeDistance, racer.lane);
       Object.assign(racer, pose, {
         previous: { ...pose },
@@ -555,7 +679,7 @@
         }
         return;
       }
-      if (this.phase !== "racing") return;
+      if (this.phase !== "racing" && this.phase !== "finishing") return;
       const player = this.player;
       const playerControls = this.startPenaltyActive ? { ...controls, throttle: 0, brake: false, nitro: false, rescue: false } : controls;
       if (this.options.desktopStart && this.elapsed === 0) {
@@ -564,11 +688,12 @@
       }
       this.elapsed += dt;
       const previousLap = Math.floor(player.progress / this.circuit.length);
-      if (playerControls.rescue) this.rescue(player);
+      if (player.finishedAt === null && playerControls.rescue) this.rescue(player);
       const origins = this.sceneWalls ? [] : void 0;
       for (let i = 0; i < this.racers.length; i++) {
         const racer = this.racers[i];
-        if (racer.finishedAt !== null) {
+        const finished = racer.finishedAt !== null;
+        if (finished && !this.options.desktopStart) {
           racer.speed = 0;
           racer.sideSpeed = 0;
           continue;
@@ -579,10 +704,10 @@
         racer.zipperTime = Math.max(0, racer.zipperTime - dt);
         this.powerups?.tickKart(racer, dt);
         const origin = this.sceneWalls && { x: racer.x, z: racer.z };
-        if (i === 0) this.drive(racer, dt, playerControls);
-        else this.driveAi(racer, i, dt);
+        if (i === 0 && !finished) this.drive(racer, dt, playerControls);
+        else this.driveAi(racer, i, dt, finished);
         if (origin) this.hitSceneWall(racer, origin);
-        this.updateRoad(racer, dt);
+        this.updateRoad(racer, dt, !finished);
         if (origins) origins[i] = { x: racer.x, z: racer.z };
       }
       for (const racer of resolveKartContacts(this.racers)) {
@@ -627,7 +752,7 @@
         if (this.options.desktopStart && this.laps > 1 && lap === this.laps - 1) this.lastLapNoticeAt = this.elapsed;
       }
       if (this.options.desktopStart && this.laps > 1 && this.lastLapSoundAt === void 0 && this.racers.some((racer) => racer.progress >= this.circuit.length * (this.laps - 1))) this.lastLapSoundAt = this.elapsed;
-      if (player.finishedAt !== null) this.phase = "finished";
+      if (player.finishedAt !== null) this.phase = this.options.desktopStart && this.elapsed - player.finishedAt < desktopFinishDelay - clockTolerance ? "finishing" : "finished";
     }
     hitSceneWall(racer, origin) {
       if ((this.sceneWalls?.resolve(racer, origin) ?? 0) > 2) {
@@ -721,21 +846,24 @@
       } else racer.offRoad = 0;
       if (road.lateral > road.width * 1.5 || racer.offRoad > 3) this.rescue(racer);
     }
-    driveAi(racer, index, dt) {
+    driveAi(racer, index, dt, finished) {
       const ahead = this.circuit.sample(racer.routeDistance + 12);
       const turn = Math.abs(angleDelta(ahead.heading - racer.heading));
-      if (this.powerups && racer.powerup) this.powerups.useAi(racer, this.elapsed, turn, this.ranking);
+      if (!finished && this.powerups && racer.powerup) this.powerups.useAi(racer, this.elapsed, turn, this.ranking);
       const baseSpeed = 25 * [0.6, 0.8, 0.92, 1][clamp(Math.floor(this.options.difficulty), 0, 3)];
       const cruiseSpeed = baseSpeed * (0.78 + index * 0.025) - Math.min(6, turn * 5);
+      const plan = finished ? void 0 : this.desktopAi?.guide(this, racer);
       const speedFactor = powerupSpeedFactor(racer);
-      const nitro = this.options.desktopStart && racer.stun === 0 && racer.offRoad === 0 && speedFactor === 1 && racer.zipperTime === 0 && racer.speed >= cruiseSpeed * 0.85 && this.boostAiOnStraight(racer, turn, dt);
-      const targetSpeed = racer.stun > 0 ? 8 : (cruiseSpeed + (nitro ? 5 : 15 * Math.min(1, racer.zipperTime))) * speedFactor;
+      const nitro = !finished && this.options.desktopStart && racer.stun === 0 && racer.offRoad === 0 && speedFactor === 1 && racer.zipperTime === 0 && racer.speed >= cruiseSpeed * 0.85 && (plan?.speedLimit ?? Infinity) >= cruiseSpeed + 5 && this.boostAiOnStraight(racer, turn, dt);
+      const boost = Math.max(nitro ? 5 : 0, 15 * Math.min(1, racer.zipperTime), plan?.draftBoost ?? 0);
+      const targetSpeed = finished ? cruiseSpeed * 0.45 : racer.stun > 0 ? 8 : Math.min(cruiseSpeed + boost, plan?.speedLimit ?? Infinity) * speedFactor;
       racer.speed += clamp(targetSpeed - racer.speed, -16 * dt, (nitro ? 15 : 9) * dt);
       const distance = racer.speed * dt;
-      const lane = racer.lane + Math.sin(this.elapsed * 0.7 + index) * 0.3;
+      const lane = finished ? racer.lane : plan?.lane ?? racer.lane + Math.sin(this.elapsed * 0.7 + index) * 0.3;
       const origin = this.circuit.sample(racer.routeDistance, lane), pose = this.circuit.sample(racer.routeDistance + distance, lane);
       const cos = Math.cos(origin.heading), sin = Math.sin(origin.heading);
-      const correction = clamp(((origin.x - racer.x) * cos + (origin.z - racer.z) * sin) * 2, -1.5, 1.5);
+      const steeringRate = plan ? aiSteeringRate : 1.5;
+      const correction = clamp(((origin.x - racer.x) * cos + (origin.z - racer.z) * sin) * 2, -steeringRate, steeringRate);
       racer.sideSpeed *= Math.exp(-dt * 8);
       racer.x += pose.x - origin.x + cos * (racer.sideSpeed + correction) * dt;
       racer.z += pose.z - origin.z + sin * (racer.sideSpeed + correction) * dt;
@@ -1433,6 +1561,36 @@
     return [scene.trackModel, ...scene.trackModelParts ?? [], scene.skyModel].filter(Boolean);
   }
 
+  // modules/stk-car/game/src/custom-cup.ts
+  var customCupStorageKey = "supercar-custom-cups-v1";
+  var maxCustomCups = 24;
+  var maxCupRounds = 20;
+  var reversible = new Set(menuData.tracks.filter(({ reverse }) => reverse).map(({ id }) => id));
+  function cupTrackCanReverse(id) {
+    return reversible.has(id);
+  }
+  function validCupRounds(rounds) {
+    return rounds.length >= 2 && rounds.length <= maxCupRounds && rounds.every((round) => round && typeof round.track === "string" && !!courseFor(round.track) && Number.isInteger(round.laps) && round.laps >= 1 && round.laps <= 20 && typeof round.reverse === "boolean" && (!round.reverse || cupTrackCanReverse(round.track)));
+  }
+  function parseCustomCups(value) {
+    let saved;
+    try {
+      saved = JSON.parse(value);
+    } catch {
+      return void 0;
+    }
+    if (!saved || typeof saved.nextId !== "number" || !Number.isSafeInteger(saved.nextId) || saved.nextId < 1 || !Array.isArray(saved.cups) || saved.cups.length > maxCustomCups) return void 0;
+    const ids = /* @__PURE__ */ new Set();
+    const cups = [];
+    for (const cup of saved.cups) {
+      if (!cup || typeof cup.id !== "string" || !/^local-[1-9]\d*$/.test(cup.id) || ids.has(cup.id) || Number(cup.id.slice(6)) >= saved.nextId || typeof cup.name !== "string" || !cup.name.trim() || cup.name.length > 32 || !Number.isSafeInteger(cup.revision) || cup.revision < 1 || !Array.isArray(cup.rounds) || !validCupRounds(cup.rounds)) return void 0;
+      ids.add(cup.id);
+      const rounds = cup.rounds.map(({ track, laps, reverse }) => ({ track, laps, reverse }));
+      cups.push({ id: cup.id, name: cup.name, revision: cup.revision, rounds });
+    }
+    return { nextId: saved.nextId, cups };
+  }
+
   // modules/stk-car/game/src/grand-prix.ts
   var desktopPoints = [[0], [1, 0], [2, 1, 0], [4, 2, 1, 0]];
   var mobilePoints = [5, 3, 2, 1];
@@ -1452,7 +1610,7 @@
   var kartIds = new Set(trackData.karts.map(({ id }) => id));
   var racerIds = ["tux", "comet", "pepper", "ocean"];
   var validInt = (value, min, max) => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
-  function restoreGrandPrix(id, name, value) {
+  function restoreGrandPrix(id, name, value, custom2) {
     let saved;
     try {
       saved = JSON.parse(value);
@@ -1462,7 +1620,8 @@
     if (!saved || !Array.isArray(saved.tracks) || saved.tracks.length < 2 || saved.tracks.length > courses.length || !validInt(saved.completed, 1, saved.tracks.length - 1) || !validInt(saved.skipped, 0, saved.completed) || typeof saved.kartId !== "string" || !kartIds.has(saved.kartId) || !validInt(saved.difficulty, 0, 3) || saved.mode !== "normal" && saved.mode !== "time-trial" || !validInt(saved.aiCount, saved.mode === "normal" ? 1 : 0, 3) || typeof saved.sprint !== "boolean" || !saved.direction || !grandPrixDirections.includes(saved.direction) || !Array.isArray(saved.reversePlan) || saved.reversePlan.length !== saved.tracks.length || saved.reversePlan.some((reverse) => typeof reverse !== "boolean") || !Array.isArray(saved.standings) || saved.standings.length !== saved.aiCount + 1) return void 0;
     const rounds = saved.tracks.map(courseFor);
     if (!rounds.every((course) => course !== void 0)) return void 0;
-    if (id !== randomGrandPrixId && saved.tracks.join("/") !== grandPrixCourses(id).map((round) => round.id).join("/")) return void 0;
+    const expected = custom2?.rounds.map((round) => round.track) ?? grandPrixCourses(id).map((round) => round.id);
+    if (id !== randomGrandPrixId && (saved.tracks.join("/") !== expected.join("/") || saved.revision !== custom2?.revision)) return void 0;
     if (id === randomGrandPrixId && new Set(saved.tracks).size !== rounds.length) return void 0;
     const standings = /* @__PURE__ */ new Map();
     for (const row2 of saved.standings) {
@@ -1470,12 +1629,12 @@
       standings.set(row2.id, row2);
     }
     if (standings.get("tux")?.kartId !== saved.kartId) return void 0;
-    const cup = new GrandPrix(name, rounds, saved.sprint, true, id, saved.mode, saved.direction, saved.reversePlan);
+    const cup = new GrandPrix(name, rounds, saved.sprint, true, id, saved.mode, saved.direction, saved.reversePlan, custom2);
     cup.restoreStandings(saved.completed, saved.skipped, standings);
     return { cup, kartId: saved.kartId, difficulty: saved.difficulty, aiCount: saved.aiCount };
   }
   var GrandPrix = class {
-    constructor(name, rounds, sprint, desktopRules = true, id = "", mode = "normal", direction = "default", reversePlan) {
+    constructor(name, rounds, sprint, desktopRules = true, id = "", mode = "normal", direction = "default", reversePlan, custom2) {
       this.name = name;
       this.rounds = rounds;
       this.sprint = sprint;
@@ -1483,9 +1642,9 @@
       this.id = id;
       this.mode = mode;
       this.direction = direction;
+      this.custom = custom2;
       const preset = menuData.grandPrix.find((event) => event.id === id);
-      const reversible = new Set(menuData.tracks.filter(({ reverse }) => reverse).map(({ id: id2 }) => id2));
-      this.reversed = rounds.map((course, index) => reversible.has(course.id) && (reversePlan?.[index] ?? (direction === "reverse" || direction === "random" && Math.random() >= 0.5 || direction === "default" && !!preset?.reversed?.[index])));
+      this.reversed = rounds.map((course, index) => cupTrackCanReverse(course.id) && (reversePlan?.[index] ?? (direction === "reverse" || direction === "random" && Math.random() >= 0.5 || direction === "default" && (custom2?.rounds[index]?.reverse ?? !!preset?.reversed?.[index]))));
     }
     name;
     rounds;
@@ -1494,6 +1653,7 @@
     id;
     mode;
     direction;
+    custom;
     roundIndex = 0;
     completedRounds = 0;
     skippedRounds = 0;
@@ -1501,6 +1661,9 @@
     reversed;
     get course() {
       return this.rounds[this.roundIndex];
+    }
+    get laps() {
+      return this.sprint ? 1 : this.custom?.rounds[this.roundIndex]?.laps ?? this.course.defaultLaps;
     }
     get reverse() {
       return this.reversed[this.roundIndex] ?? false;
@@ -1524,7 +1687,8 @@
         sprint: this.sprint,
         kartId,
         difficulty,
-        aiCount: race.racers.length - 1
+        aiCount: race.racers.length - 1,
+        revision: this.custom?.revision
       };
     }
     restoreStandings(completed, skipped, standings) {
@@ -1610,6 +1774,22 @@
     return settings;
   }
 
+  // modules/stk-car/game/src/graphics-settings.ts
+  var options = { dynamiclight: "lighting", mlaa: "fxaa", bloom: "bloom" };
+  var defaultGraphics = { lighting: true, fxaa: false, bloom: false };
+  function graphicsOption(id) {
+    return Object.hasOwn(options, id) ? options[id] : void 0;
+  }
+  function parseGraphics(value) {
+    if (!value || typeof value !== "object") return void 0;
+    const { lighting, fxaa, bloom } = value;
+    if (typeof lighting !== "boolean" || typeof fxaa !== "boolean" || typeof bloom !== "boolean") return void 0;
+    return { lighting, fxaa, bloom };
+  }
+  function applyGraphics({ lighting, fxaa, bloom }) {
+    return typeof scene_set_graphics === "function" && scene_set_graphics(lighting, fxaa, bloom);
+  }
+
   // modules/stk-car/game/src/menu-state.ts
   var renderScales = [30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 125, 150, 200];
   var settingRanges = {
@@ -1649,6 +1829,7 @@
     cameraDraft;
     fullscreenDraft;
     shadowDraft;
+    graphicsDraft;
     status = "";
     track = defaultCourse.id;
     grandPrix = menuData.grandPrix[0]?.id ?? "";
@@ -1672,8 +1853,11 @@
     players = 1;
     achievement = 0;
     listPages = {};
-    draftTracks = [];
+    draftRounds = [];
     draftName = "";
+    draftCupId;
+    draftRound;
+    replacingRound = false;
     selectedRow = 0;
     show(page) {
       if (this.page === "options_display" && page !== this.page) {
@@ -1694,6 +1878,7 @@
       this.bindingKey = void 0;
       this.cameraDraft = void 0;
       this.shadowDraft = void 0;
+      this.graphicsDraft = void 0;
       this.status = "";
     }
     get activePage() {
@@ -1712,6 +1897,9 @@
       this.fields[this.key(id)] = value.slice(0, 96);
     }
     checked(id, session2) {
+      if (id === "reverse" && this.activePage === "edit_track") return this.draftRound?.reverse ?? false;
+      const graphics = graphicsOption(id);
+      if (graphics && this.graphicsDraft) return this.graphicsDraft[graphics];
       if (id === "fullscreen") return this.fullscreenDraft ?? session2.settings.fullscreen ?? false;
       if (id === "music_enabled") return session2.settings.musicVolume > 0;
       if (id === "sfx_enabled") return session2.settings.sfxVolume > 0;
@@ -1719,7 +1907,11 @@
       return Boolean(this.values[this.key(id)]);
     }
     toggle(id, session2) {
-      if (id === "music_enabled" || id === "sfx_enabled") {
+      const graphics = graphicsOption(id);
+      if (id === "reverse" && this.activePage === "edit_track") {
+        if (this.draftRound && cupTrackCanReverse(this.draftRound.track)) this.draftRound.reverse = !this.draftRound.reverse;
+      } else if (graphics && this.graphicsDraft) this.graphicsDraft[graphics] = !this.graphicsDraft[graphics];
+      else if (id === "music_enabled" || id === "sfx_enabled") {
         const key = id === "music_enabled" ? "musicVolume" : "sfxVolume", last = `last-${key}`;
         if (session2.settings[key]) {
           this.values[last] = session2.settings[key];
@@ -1732,7 +1924,7 @@
       else this.values[this.key(id)] = !this.checked(id, session2);
     }
     choices(id) {
-      const options = {
+      const options2 = {
         kart_class: ["All", "Light", "Medium", "Heavy"],
         base_skinchoice: ["Classic", "Cartoon"],
         variant_skinchoice: ["Default", "Ocean", "Forest", "Ruby"],
@@ -1751,9 +1943,10 @@
         "target-type-spinner": ["Laps", "Time"],
         "name-spinner": this.profiles.map(({ name }) => name)
       };
-      return (options[id] ?? []).map((value) => ({ value, label: sourceText(value) }));
+      return (options2[id] ?? []).map((value) => ({ value, label: sourceText(value) }));
     }
     number(id, session2) {
+      if (id === "laps" && this.activePage === "edit_track") return this.draftRound?.laps ?? 1;
       if (this.cameraDraft && isCameraOption(id)) return this.cameraDraft[id];
       if (id === "music_volume") return Math.round(session2.settings.musicVolume * 10);
       if (id === "sfx_volume") return Math.round(session2.settings.sfxVolume * 10);
@@ -1820,7 +2013,9 @@
         this.status = applied ? "" : tr("The runtime could not change the render resolution.", "\u8FD0\u884C\u65F6\u672A\u80FD\u8C03\u6574\u6E32\u67D3\u5206\u8FA8\u7387\u3002");
       } else if (id === "music_volume") session2.settings.musicVolume = value / 10;
       else if (id === "sfx_volume") session2.settings.sfxVolume = value / 10;
-      else if (id === "target-value-spinner" || id === "laps") session2.settings.laps = value;
+      else if (id === "laps" && this.activePage === "edit_track") {
+        if (this.draftRound) this.draftRound.laps = value;
+      } else if (id === "target-value-spinner" || id === "laps") session2.settings.laps = value;
       else if (id === "track-spinner" && this.page === "gp_info") this.randomTracks = drawGrandPrixTracks(Math.min(value, courses.length), this.randomTracks);
       else if (id === "ai-spinner" && this.page === "gp_info") {
         session2.settings.aiCount = value;
@@ -2549,6 +2744,8 @@
       if (typeof data.fullscreen === "boolean") defaults2.fullscreen = data.fullscreen;
       if (typeof data.renderScale === "number" && renderScales.includes(data.renderScale)) defaults2.renderScale = data.renderScale;
       if (typeof data.shadowQuality === "number" && Number.isInteger(data.shadowQuality) && data.shadowQuality >= 0 && data.shadowQuality <= 4) defaults2.shadowQuality = data.shadowQuality;
+      const graphics = parseGraphics(data.graphics);
+      if (graphics) defaults2.graphics = graphics;
       const direction = grandPrixDirections.find((choice) => choice === data.grandPrixDirection);
       if (direction) defaults2.grandPrixDirection = direction;
       if (typeof data.steeringAssist === "boolean") defaults2.steeringAssist = data.steeringAssist;
@@ -2578,6 +2775,7 @@
     resourceFailed = false;
     resultLapPage = 0;
     grandPrix;
+    customLibrary = { nextId: 1, cups: [] };
     cupSaveFailed = false;
     mobileStoryProgress = {};
     storyChapter;
@@ -2585,6 +2783,57 @@
     storySaveFailed = false;
     menu = new MenuState();
     menuHistory = [];
+    get customCups() {
+      return this.customLibrary?.cups ?? [];
+    }
+    get cupEntries() {
+      return [...menuData.grandPrix, ...this.customCups.map(({ id, name, rounds }) => ({ id, name, tracks: rounds.map(({ track }) => track) }))];
+    }
+    get customCup() {
+      return this.customCups.find((cup) => cup.id === this.menu.grandPrix);
+    }
+    get cupEntry() {
+      return this.cupEntries.find((cup) => cup.id === this.menu.grandPrix);
+    }
+    get cupRounds() {
+      if (!this.mobile && this.menu.grandPrix === randomGrandPrixId) return [...this.menu.randomTracks];
+      const custom2 = this.customCup;
+      return custom2 ? custom2.rounds.map(({ track }) => courseFor(track)) : grandPrixCourses(this.menu.grandPrix);
+    }
+    loadCustomCups() {
+      if (this.mobile) return;
+      const stored = storage_read(customCupStorageKey);
+      this.customLibrary = stored.state === "missing" ? { nextId: 1, cups: [] } : stored.state === "ok" ? parseCustomCups(stored.value) : void 0;
+    }
+    saveCustomCup(id, name, rounds) {
+      const library = this.customLibrary;
+      if (this.mobile || !library || !name.trim() || name.length > 32 || !validCupRounds(rounds)) return false;
+      const previous = library.cups.find((cup2) => cup2.id === id);
+      if (id && !previous || !previous && (library.cups.length >= maxCustomCups || library.nextId >= Number.MAX_SAFE_INTEGER)) return false;
+      const changed = !previous || JSON.stringify(previous.rounds) !== JSON.stringify(rounds);
+      if (changed && previous?.revision === Number.MAX_SAFE_INTEGER) return false;
+      const cup = {
+        id: id ?? `local-${library.nextId}`,
+        name,
+        revision: (previous?.revision ?? 0) + Number(changed),
+        rounds: rounds.map((round) => ({ ...round }))
+      };
+      const next = { nextId: library.nextId + Number(!previous), cups: previous ? library.cups.map((entry) => entry.id === id ? cup : entry) : [...library.cups, cup] };
+      if (storage_write(customCupStorageKey, JSON.stringify(next)).state !== "ok") return false;
+      this.customLibrary = next;
+      this.menu.grandPrix = cup.id;
+      return true;
+    }
+    deleteCustomCup() {
+      const library = this.customLibrary, cup = this.customCup;
+      if (this.mobile || !library || !cup) return false;
+      const next = { ...library, cups: library.cups.filter(({ id }) => id !== cup.id) };
+      if (storage_write(customCupStorageKey, JSON.stringify(next)).state !== "ok") return false;
+      this.customLibrary = next;
+      if (typeof storage_remove === "function") storage_remove(cupSaveKey(cup.id));
+      this.menu.grandPrix = menuData.grandPrix[0]?.id ?? "";
+      return true;
+    }
     get storyProgress() {
       return this.mobile ? this.mobileStoryProgress : this.menu.profile.story;
     }
@@ -2673,9 +2922,9 @@
           desktopStart
         }, walls);
       }
-      const laps = gp ? gp.sprint ? 1 : course.defaultLaps : this.settings.laps;
-      const options = gp ? { ...this.settings, mode: gp.mode, aiCount: gp.mode === "normal" ? Math.max(1, this.settings.aiCount) : this.settings.aiCount } : this.settings;
-      return new Race(new Circuit(route), course.pickups, laps, { ...options, desktopStart, desktopItems: !this.mobile }, walls);
+      const laps = gp?.laps ?? this.settings.laps;
+      const options2 = gp ? { ...this.settings, mode: gp.mode, aiCount: gp.mode === "normal" ? Math.max(1, this.settings.aiCount) : this.settings.aiCount } : this.settings;
+      return new Race(new Circuit(route), course.pickups, laps, { ...options2, desktopStart, desktopItems: !this.mobile }, walls);
     }
     start() {
       this.race = this.createRace(this.course, wallsForCourse(this.course.id, this.raceReverse));
@@ -2720,7 +2969,7 @@
       this.best = result.best;
       this.scoreRank = gp ? 0 : result.rank;
       this.scoreSaveFailed = !result.saved;
-      if (gp?.finished && gp.id !== randomGrandPrixId && gp.skippedRounds === 0) {
+      if (gp?.finished && gp.id !== randomGrandPrixId && !gp.custom && gp.skippedRounds === 0) {
         const total = gp.standings.find((standing) => standing.id === race.player.id).totalTime;
         const cup = this.scores.record({ id: gp.id, mode: "grand-prix", raceMode: gp.mode, direction: gp.direction, sprint: gp.sprint, difficulty, aiCount }, { seconds: total, kartId, player });
         this.scoreRank = cup.rank;
@@ -2798,13 +3047,13 @@
       const mode = this.menu.raceMode;
       if (!this.mobile && mode !== "normal" && mode !== "time-trial") return false;
       const id = this.menu.grandPrix;
-      const event = menuData.grandPrix.find((entry) => entry.id === id);
+      const event = this.cupEntry;
       const random = !this.mobile && id === randomGrandPrixId;
-      const rounds = random ? [...this.menu.randomTracks] : grandPrixCourses(id);
+      const rounds = this.cupRounds;
       if (rounds.length < 2 || this.menu.players !== 1 || !random && !event) return false;
       const raceMode = !this.mobile && mode === "time-trial" ? "time-trial" : "normal";
       const direction = this.mobile ? "default" : this.settings.grandPrixDirection ?? "default";
-      this.grandPrix = new GrandPrix(event?.name ?? tr("Random Grand Prix", "\u968F\u673A\u5927\u5956\u8D5B"), rounds, this.menu.grandPrixSprint, !this.mobile, id, raceMode, direction);
+      this.grandPrix = new GrandPrix(event?.name ?? tr("Random Grand Prix", "\u968F\u673A\u5927\u5956\u8D5B"), rounds, this.menu.grandPrixSprint, !this.mobile, id, raceMode, direction, void 0, this.customCup);
       this.cupSaveFailed = false;
       this.screen = "gp-ready";
       return true;
@@ -2822,10 +3071,10 @@
     }
     savedGrandPrix() {
       if (this.mobile || typeof storage_read !== "function") return void 0;
-      const id = this.menu.grandPrix, event = menuData.grandPrix.find((entry) => entry.id === id);
+      const id = this.menu.grandPrix, event = this.cupEntry;
       if (id !== randomGrandPrixId && !event) return void 0;
       const saved = storage_read(cupSaveKey(id));
-      return saved.state === "ok" ? restoreGrandPrix(id, event?.name ?? tr("Random Grand Prix", "\u968F\u673A\u5927\u5956\u8D5B"), saved.value) : void 0;
+      return saved.state === "ok" ? restoreGrandPrix(id, event?.name ?? tr("Random Grand Prix", "\u968F\u673A\u5927\u5956\u8D5B"), saved.value, this.customCup) : void 0;
     }
     resumeGrandPrix() {
       const saved = this.savedGrandPrix();
@@ -2907,12 +3156,16 @@
     const popup = (target, title, purpose = "") => m.popup(target, title, purpose);
     const selectTrack = (trackId) => {
       const course = courseFor(trackId);
+      if (page === "edit_track") {
+        if (course && m.draftRound?.track !== trackId) m.draftRound = { track: trackId, laps: course.defaultLaps, reverse: false };
+        return;
+      }
       m.track = trackId;
       if (course && session2.settings.trackId !== trackId) {
         session2.settings.trackId = trackId;
         session2.settings.laps = course.defaultLaps;
       }
-      if (page !== "edit_track") go("track_info", "track-info");
+      go("track_info", "track-info");
     };
     if (id === "back" || id === "cancel" || id === "backbtn" || id === "back_to_device_list") {
       if (id === "back_to_device_list") m.show("options_input");
@@ -3070,13 +3323,23 @@
     } else if (id === "search_button") go("user_search");
     else if (id.startsWith("tab_new_") || id === "tab_existing_online" || id === "tab_offline") m.values["account-mode"] = id;
     else if (id === "next" && page === "register") popup("registration_terms", sourceText("Terms and Agreement"));
-    else if (id === "custom" && page === "options_video") popup("custom_video_settings", sourceText("Graphics Settings"));
-    else if (!mobile2 && page === "custom_video_settings" && id === "apply" && m.shadowDraft !== void 0) {
+    else if (id === "custom" && page === "options_video") {
+      popup("custom_video_settings", sourceText("Graphics Settings"));
+      if (!mobile2) m.graphicsDraft = { ...session2.settings.graphics ?? defaultGraphics };
+    } else if (!mobile2 && page === "custom_video_settings" && id === "apply") {
+      const graphics = m.graphicsDraft, previous = session2.settings.graphics ?? defaultGraphics;
+      const settingsChanged = graphics && Object.keys(previous).some((key) => graphics[key] !== previous[key]);
+      const graphicsFailed = settingsChanged && !applyGraphics(graphics);
+      if (settingsChanged && !graphicsFailed) session2.settings.graphics = { ...graphics };
       const level = m.shadowDraft;
-      if (typeof scene_set_shadow_quality === "function" && scene_set_shadow_quality(level)) {
+      const shadowsFailed = level !== void 0 && (typeof scene_set_shadow_quality !== "function" || !scene_set_shadow_quality(level));
+      if (level !== void 0 && !shadowsFailed) {
         session2.settings.shadowQuality = level;
-        m.close();
-      } else m.status = tr("The runtime could not change shadow quality.", "\u8FD0\u884C\u65F6\u672A\u80FD\u8C03\u6574\u9634\u5F71\u753B\u8D28\u3002");
+        m.shadowDraft = void 0;
+      }
+      if (graphicsFailed) m.status = tr("The runtime could not apply the graphics settings.", "\u8FD0\u884C\u65F6\u672A\u80FD\u5E94\u7528\u753B\u8D28\u8BBE\u7F6E\u3002");
+      else if (shadowsFailed) m.status = tr("The runtime could not change shadow quality.", "\u8FD0\u884C\u65F6\u672A\u80FD\u8C03\u6574\u9634\u5F71\u753B\u8D28\u3002");
+      else m.close();
     } else if (id === "custom_camera") {
       popup("custom_camera_settings", sourceText("Camera Settings"));
       const camera2 = session2.settings.camera;
@@ -3109,29 +3372,57 @@
     else if (id === "exit") {
       session2.screen = "main";
       m.close();
-    } else if (id === "new" && page === "grand_prix_editor" || id === "rename" && page === "grand_prix_editor") {
-      popup("general_text_field_dialog", sourceText(id === "new" ? "New Grand Prix" : "Rename"), "gp-name");
-      m.setText("textfield", m.draftName || sourceText("New Grand Prix"));
-    } else if (id === "edit" && page === "grand_prix_editor" || id === "copy" && page === "grand_prix_editor") {
-      const gp = menuData.grandPrix.find((gp2) => gp2.id === m.grandPrix);
-      m.draftTracks = [...gp.tracks];
-      m.draftName = sourceText(gp.name);
-      go("edit_gp");
-    } else if (page === "edit_gp" && id === "add") go("edit_track");
-    else if (page === "edit_gp" && id === "edit") go("edit_track");
-    else if (page === "edit_gp" && id === "remove") {
-      m.draftTracks.splice(m.selectedRow, 1);
+    } else if (page === "grand_prix_editor" && id === "new") {
+      popup("general_text_field_dialog", sourceText("New Grand Prix"), "gp-name");
+      m.setText("textfield", sourceText("New Grand Prix"));
+    } else if (page === "grand_prix_editor" && (id === "rename" || id === "remove")) {
+      const cup = session2.customCup;
+      if (!cup) m.status = tr("Copy the preset to change it.", "\u8BF7\u5148\u590D\u5236\u9884\u8BBE\u8D5B\u7A0B\u518D\u4FEE\u6539\u3002");
+      else if (id === "rename") {
+        popup("general_text_field_dialog", sourceText("Rename"), "gp-rename");
+        m.setText("textfield", cup.name);
+      } else popup("confirm_dialog", tr("Remove this local Grand Prix?", "\u5220\u9664\u8FD9\u573A\u672C\u5730\u5927\u5956\u8D5B\uFF1F"), "gp-delete");
+    } else if (page === "grand_prix_editor" && (id === "edit" || id === "copy")) {
+      const cup = session2.cupEntry, custom2 = session2.customCup;
+      if (cup && (id === "copy" || custom2)) {
+        m.draftCupId = id === "edit" ? custom2?.id : void 0;
+        m.draftRounds = custom2 ? custom2.rounds.map((round) => ({ ...round })) : session2.cupRounds.map((course) => ({ track: course.id, laps: course.defaultLaps, reverse: false }));
+        m.draftName = (id === "copy" ? tr(`Copy of ${sourceText(cup.name)}`, `${sourceText(cup.name)}\u7684\u526F\u672C`) : cup.name).slice(0, 32);
+        m.selectedRow = 0;
+        go("edit_gp");
+      } else m.status = tr("Copy the preset to change it.", "\u8BF7\u5148\u590D\u5236\u9884\u8BBE\u8D5B\u7A0B\u518D\u4FEE\u6539\u3002");
+    } else if (page === "edit_gp" && (id === "add" || id === "edit")) {
+      const selected = m.draftRounds[m.selectedRow];
+      if (id === "edit" && selected || id === "add" && m.draftRounds.length < maxCupRounds) {
+        m.replacingRound = id === "edit";
+        m.draftRound = m.replacingRound ? { ...selected } : { track: courses[0].id, laps: courses[0].defaultLaps, reverse: false };
+        go("edit_track");
+      }
+    } else if (page === "edit_gp" && id === "remove") {
+      m.draftRounds.splice(m.selectedRow, 1);
       m.selectedRow = Math.max(0, m.selectedRow - 1);
     } else if (page === "edit_gp" && (id === "up" || id === "down")) {
-      const next = Math.max(0, Math.min(m.draftTracks.length - 1, m.selectedRow + (id === "up" ? -1 : 1)));
-      [m.draftTracks[m.selectedRow], m.draftTracks[next]] = [m.draftTracks[next], m.draftTracks[m.selectedRow]];
-      m.selectedRow = next;
-    } else if (id.startsWith("draft-row:")) m.selectedRow = Number(id.slice(10));
-    else if (page === "edit_track" && id === "ok") {
-      m.draftTracks.push(m.track);
+      if (m.draftRounds[m.selectedRow]) {
+        const next = Math.max(0, Math.min(m.draftRounds.length - 1, m.selectedRow + (id === "up" ? -1 : 1)));
+        [m.draftRounds[m.selectedRow], m.draftRounds[next]] = [m.draftRounds[next], m.draftRounds[m.selectedRow]];
+        m.selectedRow = next;
+      }
+    } else if (page === "edit_gp" && id.startsWith("draft-row:")) m.selectedRow = Number(id.slice(10));
+    else if (page === "edit_track" && id === "ok" && m.draftRound) {
+      if (m.replacingRound) m.draftRounds[m.selectedRow] = m.draftRound;
+      else {
+        m.draftRounds.push(m.draftRound);
+        m.selectedRow = m.draftRounds.length - 1;
+      }
+      m.draftRound = void 0;
       session2.back();
     } else if (page === "edit_gp" && id === "save") {
-      m.status = tr("Draft updated for this session. Playable series use the preset track lists.", "\u8349\u7A3F\u5DF2\u5728\u672C\u6B21\u4F1A\u8BDD\u66F4\u65B0\u3002\u53EF\u53C2\u8D5B\u7684\u5927\u5956\u8D5B\u4F7F\u7528\u9884\u8BBE\u8D5B\u9053\u5217\u8868\u3002");
+      if (mobile2) m.status = tr("Draft updated for this session.", "\u8349\u7A3F\u5DF2\u5728\u672C\u6B21\u4F1A\u8BDD\u66F4\u65B0\u3002");
+      else if (!validCupRounds(m.draftRounds)) m.status = tr("Add at least two playable rounds.", "\u8BF7\u81F3\u5C11\u6DFB\u52A0\u4E24\u7AD9\u53EF\u6BD4\u8D5B\u7684\u8D5B\u9053\u3002");
+      else if (session2.saveCustomCup(m.draftCupId, m.draftName, m.draftRounds)) {
+        session2.back();
+        m.listPages = {};
+      } else m.status = tr("Could not save this Grand Prix.", "\u672A\u80FD\u4FDD\u5B58\u8FD9\u573A\u5927\u5956\u8D5B\u3002");
     } else if (m.dialog && id === "ok" && page === "general_text_field_dialog") {
       const name = m.text("textfield").trim().slice(0, 32), purpose = m.dialog.purpose;
       if (!name) m.status = tr("Please enter a name.", "\u8BF7\u8F93\u5165\u540D\u79F0\u3002");
@@ -3146,15 +3437,26 @@
         }
       } else if (purpose === "gp-name") {
         m.draftName = name;
-        m.draftTracks = [];
+        m.draftRounds = [];
+        m.draftCupId = void 0;
+        m.selectedRow = 0;
         m.close();
         go("edit_gp");
+      } else if (purpose === "gp-rename" && session2.customCup) {
+        const cup = session2.customCup;
+        if (session2.saveCustomCup(cup.id, name, cup.rounds)) m.close();
+        else m.status = tr("Could not rename this Grand Prix.", "\u672A\u80FD\u91CD\u547D\u540D\u8FD9\u573A\u5927\u5956\u8D5B\u3002");
       } else m.close();
     } else if (m.dialog && id === "confirm") {
       const purpose = m.dialog.purpose;
       if (purpose === "quit") {
         app_request_exit();
         m.close();
+      } else if (purpose === "gp-delete") {
+        const saved = session2.deleteCustomCup();
+        m.close();
+        m.listPages = {};
+        if (!saved) m.status = tr("Could not delete this Grand Prix.", "\u672A\u80FD\u5220\u9664\u8FD9\u573A\u5927\u5956\u8D5B\u3002");
       } else if (!mobile2 && m.page === "high_score_selection" && (purpose === "clear-scores" || m.selectedScoreBoard)) {
         const saved = purpose === "clear-scores" ? session2.scores.clear() : session2.scores.remove(m.selectedScoreBoard);
         m.close();
@@ -3394,29 +3696,29 @@
       m.editing = "";
       menuAction(session2, id, changed, start, mobile2);
     };
-    function button2(id, rect, label2, click, options = {}) {
+    function button2(id, rect, label2, click, options2 = {}) {
       spawn(id, "button", "root", { ...position(rect), background: transparent });
       const raceStart = id === menuWidgetId("track_info", "start") || id === menuWidgetId("gp_info", "start");
-      const background = raceStart ? [0.43, 0.24, 0.04, 1] : options.background;
-      const normal = raceStart ? "" : options.normal ?? skin("glassbutton");
-      const focused2 = options.focused ?? skin("glassbutton_focused");
+      const background = raceStart ? [0.43, 0.24, 0.04, 1] : options2.background;
+      const normal = raceStart ? "" : options2.normal ?? skin("glassbutton");
+      const focused2 = options2.focused ?? skin("glassbutton_focused");
       if (normal) skinPicture(`${id}:face`, normal, { x: 0, y: 0, width: rect.width, height: rect.height }, scale, id);
-      const captionHeight = label2 ? options.background && options.image ? Math.min(rect.height * 0.44, Math.max(32, 42 * scale)) : Math.min(rect.height * (options.image && !options.horizontal ? 0.31 : 1), 42 * scale) : 0;
-      if (options.image) {
-        const imageRect = options.horizontal ? { x: 6 * scale, y: 3 * scale, width: Math.min(rect.height - 6 * scale, rect.width * 0.28), height: rect.height - 6 * scale } : { x: 4 * scale, y: 2 * scale, width: rect.width - 8 * scale, height: rect.height - captionHeight - 4 * scale };
-        picture(`${id}:icon`, options.image, imageRect, false, id);
+      const captionHeight = label2 ? options2.background && options2.image ? Math.min(rect.height * 0.44, Math.max(32, 42 * scale)) : Math.min(rect.height * (options2.image && !options2.horizontal ? 0.31 : 1), 42 * scale) : 0;
+      if (options2.image) {
+        const imageRect = options2.horizontal ? { x: 6 * scale, y: 3 * scale, width: Math.min(rect.height - 6 * scale, rect.width * 0.28), height: rect.height - 6 * scale } : { x: 4 * scale, y: 2 * scale, width: rect.width - 8 * scale, height: rect.height - captionHeight - 4 * scale };
+        picture(`${id}:icon`, options2.image, imageRect, false, id);
       }
-      if (label2) text(`${id}:label`, label2, options.horizontal && options.image ? { x: rect.width * 0.25, y: 0, width: rect.width * 0.74, height: rect.height } : { x: 4 * scale, y: options.image ? rect.height - captionHeight : (rect.height - captionHeight) / 2, width: rect.width - 8 * scale, height: captionHeight }, Math.max(13, 18 * scale), raceStart ? mobileText : options.textColor ?? ink, "center", id);
-      const base = background ?? (options.selected && !normal ? [0, 0.65, 0.7, 0.32] : transparent);
-      if (!normal && (background || options.selected)) ui_set_style(id, JSON.stringify({ background: base, ...background ? { borderRadius: 6 } : {} }));
+      if (label2) text(`${id}:label`, label2, options2.horizontal && options2.image ? { x: rect.width * 0.25, y: 0, width: rect.width * 0.74, height: rect.height } : { x: 4 * scale, y: options2.image ? rect.height - captionHeight : (rect.height - captionHeight) / 2, width: rect.width - 8 * scale, height: captionHeight }, Math.max(13, 18 * scale), raceStart ? mobileText : options2.textColor ?? ink, "center", id);
+      const base = background ?? (options2.selected && !normal ? [0, 0.65, 0.7, 0.32] : transparent);
+      if (!normal && (background || options2.selected)) ui_set_style(id, JSON.stringify({ background: base, ...background ? { borderRadius: 6 } : {} }));
       const slices = menuData.images[normal]?.slices?.flatMap((path, index) => path ? [{ id: `${id}:face:slice-${index}`, normal: path, focused: menuData.images[focused2]?.slices?.[index] || path }] : []);
       host.register({
         id,
         action: click,
         base,
         bounds: rect,
-        adjust: options.adjust,
-        face: normal ? { id: `${id}:face`, normal: sourceImage(normal), focused: sourceImage(focused2), selected: !!options.selected, slices } : void 0,
+        adjust: options2.adjust,
+        face: normal ? { id: `${id}:face`, normal: sourceImage(normal), focused: sourceImage(focused2), selected: !!options2.selected, slices } : void 0,
         caption: label2 ? { id: `${id}:label:text`, text: label2, size: Math.max(13, 18 * scale) } : void 0
       });
     }
@@ -3424,15 +3726,33 @@
       if (id === "karts") return trackData.karts.map((kart) => ({ id: `choose-${kart.id}`, text: kart.name, image: kart.icon, selected: session2.settings.kartId === kart.id }));
       if (id === "gamemode") return modeChoices.map(([mode, name, icon]) => ({ id: `mode-${mode}`, text: sourceText(name), image: `gui/icons/${icon}.png`, selected: m.raceMode === mode }));
       if (id === "kartgroups") return ["All", "Standard", "Favorites"].map((name) => ({ id: `group:${name}`, text: sourceText(name) }));
-      if (id === "trackgroups" || id === "gpgroups") return ["All", "Standard", "Favorites"].map((name) => ({ id: `group:${name}`, text: sourceText(name) }));
-      if (id === "gps" || id === "gplist") return menuData.grandPrix.map((gp) => ({ id: `gp:${gp.id}`, text: sourceText(gp.name), image: menuData.tracks.find((track) => track.id === gp.tracks[0])?.image, selected: gp.id === m.grandPrix }));
+      if (id === "trackgroups" || id === "gpgroups") {
+        const groups2 = !mobile2 && id === "gpgroups" && session2.customCups.length ? ["All", "Standard", "Favorites", "Local"] : ["All", "Standard", "Favorites"];
+        return groups2.map((name) => ({ id: `group:${name}`, text: name === "Local" ? tr("Local", "\u672C\u5730") : sourceText(name) }));
+      }
+      if (id === "gps" || id === "gplist") {
+        const group = m.values[`${currentPage}:group`];
+        const entries = group === "Standard" ? menuData.grandPrix : session2.cupEntries;
+        return entries.filter(({ id: id2 }) => group !== "Local" || id2.startsWith("local-")).map((gp) => ({
+          id: `gp:${gp.id}`,
+          text: gp.id.startsWith("local-") ? gp.name : sourceText(gp.name),
+          image: menuData.tracks.find((track) => track.id === gp.tracks[0])?.image,
+          selected: gp.id === m.grandPrix
+        }));
+      }
       if (id === "tracks" && currentPage !== "edit_gp") {
-        const gp = currentPage === "grand_prix_editor" || currentPage === "gp_info" ? menuData.grandPrix.find((gp2) => gp2.id === m.grandPrix) : void 0;
+        const gp = currentPage === "grand_prix_editor" || currentPage === "gp_info" ? session2.cupEntry : void 0;
         const query = m.fields[`${currentPage}:search`]?.toLocaleLowerCase() ?? "";
         const priority = (id2) => {
           const index = courses.findIndex((course) => course.id === id2);
           return index < 0 ? courses.length : index;
         };
+        if (currentPage === "edit_track") return courses.filter((course) => !query || `${course.name} ${sourceText(course.name)}`.toLocaleLowerCase().includes(query)).map((course) => ({
+          id: `track:${course.id}`,
+          text: sourceText(course.name),
+          image: menuData.tracks.find((track) => track.id === course.id)?.image,
+          selected: course.id === m.draftRound?.track
+        }));
         return menuData.tracks.filter((track) => (currentPage === "tracks_and_gp" ? sceneFor(track.id) : !track.internal && track.id !== "overworld") && (gp ? gp.tracks.includes(track.id) : true) && (!query || `${track.name} ${sourceText(track.name)}`.toLocaleLowerCase().includes(query))).sort((a, b) => priority(a.id) - priority(b.id)).map((track) => ({ id: `track:${track.id}`, text: sourceText(track.name) + (!mobile2 && currentPage === "tracks_and_gp" && !courseFor(track.id) ? tr(" \xB7 3D Scene", " \xB7 3D \u573A\u666F") : ""), image: track.image, selected: track.id === m.track }));
       }
       if (id === "players") return m.profiles.map(({ name }, index) => ({ id: `profile:${index}`, text: name === "Player" ? tr("Player", "\u73A9\u5BB6") : name, image: trackData.karts[index % trackData.karts.length].icon, selected: m.player === index }));
@@ -3444,7 +3764,11 @@
       if (id === "devices") return [...mobile2 ? [{ id: "device:touch", text: tr("Touchscreen \xB7 Driving controls", "\u89E6\u6478\u5C4F \xB7 \u9A7E\u9A76\u63A7\u5236"), image: "gui/icons/options_input.png" }] : [], { id: "device:keyboard", text: tr("Keyboard 0", "\u952E\u76D8 0"), image: "gui/icons/options_input.png" }];
       if (id === "actions") return bindingRows(session2.settings.keyboard, mobile2);
       if (id === "achievements_list") return menuData.achievements.map((item, index) => ({ id: `achievement:${index}`, text: `${sourceText(item.name)}                           0%` }));
-      if (id === "tracks" && currentPage === "edit_gp") return m.draftTracks.map((id2, index) => ({ id: `draft-row:${index}`, text: `${index + 1}.  ${sourceText(menuData.tracks.find((track) => track.id === id2)?.name ?? id2)}`, selected: m.selectedRow === index }));
+      if (id === "tracks" && currentPage === "edit_gp") return m.draftRounds.map(({ track, laps, reverse }, index) => ({
+        id: `draft-row:${index}`,
+        text: `${index + 1}. ${sourceText(courseFor(track)?.name ?? track)} \xB7 ${tr(`${laps} laps`, `${laps} \u5708`)}${reverse ? tr(" \xB7 Reverse", " \xB7 \u53CD\u5411") : ""}`,
+        selected: m.selectedRow === index
+      }));
       if (!mobile2 && id === "high_scores_list") return m.scoreBoards.map(({ id: id2, entries, rules }) => ({
         id: `score:${id2}`,
         text: [
@@ -3471,6 +3795,10 @@
       return [];
     }
     function labelValue(id, fallback, currentPage) {
+      if (!mobile2 && currentPage === "custom_video_settings") {
+        if (fallback === "Advanced pipeline (lights, etc.)") return tr("Directional lighting", "\u65B9\u5411\u5149\u7167");
+        if (fallback === "Anti-aliasing") return tr("Anti-aliasing (FXAA)", "\u6297\u952F\u9F7F\uFF08FXAA\uFF09");
+      }
       if (m.cameraDraft && id === "camera_name") return cameraPresetLabel(session2.settings.camera.preset);
       if (mobile2 && currentPage === "options_input" && id === "help1") return tr("Tap a device to view its controls.", "\u70B9\u51FB\u8BBE\u5907\u67E5\u770B\u64CD\u4F5C\u65B9\u5F0F\u3002");
       if (mobile2 && currentPage === "options_input" && id === "help2") return tr("Hold either arrow to steer. Use another finger for the action buttons.", "\u6309\u4F4F\u5DE6\u53F3\u65B9\u5411\u952E\u8F6C\u5411\uFF0C\u53E6\u4E00\u6839\u624B\u6307\u53EF\u540C\u65F6\u64CD\u4F5C\u6280\u80FD\u6309\u94AE\u3002");
@@ -3487,6 +3815,7 @@
         };
         return labels2[id] ?? sourceText(fallback);
       }
+      if (id === "selected_track" && currentPage === "edit_track") return sourceText(courseFor(m.draftRound?.track ?? "")?.name ?? "");
       if (id === "name" && currentPage === "track_info" || id === "selected_track") return sourceText(m.selectedTrack.name);
       if (id === "author") return m.selectedTrack.designer;
       if (id === "title" && currentPage === "options_device") return tr("Keyboard 0", "\u952E\u76D8 0");
@@ -3494,7 +3823,8 @@
       if (id === "highscores") return sourceText("High Scores");
       if (id === "target-type-text") return sourceText("Race target");
       if (id === "option-text") return sourceText("Reverse");
-      if (id === "gpname") return m.draftName || sourceText(menuData.grandPrix.find((gp) => gp.id === m.grandPrix)?.name ?? "Grand Prix");
+      if (id === "gpname") return session2.customCup?.name ?? sourceText(session2.cupEntry?.name ?? "Grand Prix");
+      if (id === "title" && currentPage === "edit_gp" && m.draftName) return m.draftName;
       const achievement = menuData.achievements[m.achievement];
       if (currentPage === "achievement_progress_dialog") {
         if (id === "description" || id === "main-goal-description") return sourceText(achievement?.description ?? "");
@@ -3592,7 +3922,7 @@
             if (preview) picture(id, preview, r);
             return;
           }
-          if (!icon && ["screenshot", "track_screenshot"].includes(logical)) icon = m.selectedTrack.image;
+          if (!icon && ["screenshot", "track_screenshot"].includes(logical)) icon = currentPage === "edit_track" ? menuData.tracks.find(({ id: id2 }) => id2 === m.draftRound?.track)?.image : m.selectedTrack.image;
           if (node2.tag === "icon" && icon) {
             if (isSourceWordmark(icon)) {
               const width = Math.min(r.width, r.height * 3.6);
@@ -3680,7 +4010,7 @@
       const vertical = node2.tag === "vertical-tabs", tabs = node2.tag === "tabs" || vertical;
       const width = guiLength(node2.attributes.child_width, r.width, scale) ?? (tabs ? r.width / Math.max(1, list.length) : 128 * scale);
       const height = guiLength(node2.attributes.child_height, r.height, scale) ?? (tabs ? 46 * scale : width + 32 * scale);
-      const columns = vertical ? 1 : tabs || ["ribbon", "buttonbar", "scrollable_toolbar", "scrollable_ribbon"].includes(node2.tag) ? Math.max(1, list.length) : Math.max(1, Math.floor(r.width / (width + 8 * scale)));
+      const columns = vertical ? 1 : logical !== "gps" && (tabs || ["ribbon", "buttonbar", "scrollable_toolbar", "scrollable_ribbon"].includes(node2.tag)) ? Math.max(1, list.length) : Math.max(1, Math.floor(r.width / (width + 8 * scale)));
       const rows2 = vertical ? list.length : tabs || ["ribbon", "buttonbar", "scrollable_toolbar", "scrollable_ribbon"].includes(node2.tag) ? 1 : Math.max(1, Math.floor(r.height / Math.max(height, 1)));
       const capacity = Math.max(1, columns * rows2), total = Math.max(1, Math.ceil(list.length / capacity));
       m.listPages[id] = Math.min(m.listPages[id] ?? 0, total - 1);
@@ -3705,7 +4035,8 @@
       spawn(`${id}:background`, "node", "root", { ...position(r), background: [1, 1, 1, 0.3] });
       const scoreEntries = !mobile2 && ["high_score_list", "highscore_entries"].includes(logical);
       const rowHeight = (scoreEntries ? 30 : 38) * scale, capacity = Math.max(1, Math.floor((r.height - (list.length * rowHeight > r.height ? 28 * scale : 0)) / rowHeight));
-      const offset = (m.listPages[id] ?? 0) * capacity;
+      m.listPages[id] = Math.min(m.listPages[id] ?? 0, Math.max(0, Math.ceil(list.length / capacity) - 1));
+      const offset = m.listPages[id] * capacity;
       list.slice(offset, offset + capacity).forEach((item, index) => {
         const itemId = menuWidgetId(currentPage, item.id), row2 = { x: r.x + 5 * scale, y: r.y + index * rowHeight, width: r.width - 10 * scale, height: rowHeight };
         if (scoreEntries) {
@@ -3816,9 +4147,9 @@
     function drawMobilePage(r) {
       if (!["karts", "race_setup", "tracks_and_gp", "track_info", "gp_info", "touch_controls"].includes(page)) return false;
       const rect = (x, y, width, height) => ({ x: r.x + x, y: r.y + y, width, height });
-      const gp = menuData.grandPrix.find((entry) => entry.id === m.grandPrix);
+      const gp = session2.cupEntry;
       const random = !mobile2 && m.grandPrix === randomGrandPrixId;
-      const gpTitle = random ? tr("Random Grand Prix", "\u968F\u673A\u5927\u5956\u8D5B") : sourceText(gp?.name ?? "Grand Prix");
+      const gpTitle = random ? tr("Random Grand Prix", "\u968F\u673A\u5927\u5956\u8D5B") : session2.customCup?.name ?? sourceText(gp?.name ?? "Grand Prix");
       const title = page === "gp_info" ? gpTitle : page === "touch_controls" ? tr("Touch Controls", "\u89E6\u63A7\u64CD\u4F5C") : page === "karts" ? tr("Choose a Kart", "\u9009\u62E9\u8D5B\u8F66") : page === "race_setup" ? sourceText("Race Setup") : page === "tracks_and_gp" ? tr("Choose a Track", "\u9009\u62E9\u8D5B\u9053") : sourceText(m.selectedTrack.name);
       spawn("mobile-page-surface", "node", "root", { ...position(rect(0, 0, r.width, page === "karts" ? 48 : r.height)), background: mobileSurface, borderRadius: 10 });
       text("mobile-page-title", title, rect(56, 0, r.width - 112, 42), 24, mobileText);
@@ -3884,7 +4215,7 @@
         host.focus(menuWidgetId(page, visible.find((item) => item.selected)?.id ?? visible[0]?.id ?? `track-section:${m.trackSection}`));
       } else if (page === "gp_info") {
         const tracks = (random ? m.randomTracks.map(({ id }) => id) : gp?.tracks ?? []).map((id) => menuData.tracks.find((track) => track.id === id)).filter((track) => !!track);
-        const playable = m.players === 1 && (random ? m.randomTracks : grandPrixCourses(m.grandPrix)).length >= 2;
+        const playable = m.players === 1 && session2.cupRounds.length >= 2;
         const chooseAi = !mobile2 && m.raceMode === "time-trial" && playable;
         const left = r.width * 0.48, right = left + 16, column = r.width - right, footer = r.height - 52;
         const directionRow = !mobile2 && playable;
@@ -3893,8 +4224,12 @@
         if (tracks[0]) picture("gp-preview", tracks[0].image, rect(0, 50, left, Math.max(24, footer - 58 - 48 * extraRows)));
         const listHeight = footer - (chooseAi ? 150 : 106) - (savedCup ? 48 : 0);
         const count = Math.max(1, Math.floor(listHeight / 21));
-        const visible = random && tracks.length > count ? count - 1 : tracks.length;
-        const names = tracks.slice(0, visible).map((track, index) => `${index + 1}. ${sourceText(track.name)}`);
+        const visible = (random || session2.customCup) && tracks.length > count ? count - 1 : tracks.length;
+        const names = tracks.slice(0, visible).map((track, index) => {
+          const round = session2.customCup?.rounds[index];
+          const details = round ? ` \xB7 ${tr(`${m.grandPrixSprint ? 1 : round.laps} laps`, `${m.grandPrixSprint ? 1 : round.laps} \u5708`)}` : "";
+          return `${index + 1}. ${sourceText(track.name)}${details}`;
+        });
         if (visible < tracks.length) names.push(tr(`+ ${tracks.length - visible} more tracks`, `\u53E6\u6709 ${tracks.length - visible} \u6761\u8D5B\u9053`));
         text("gp-tracks", names.join("\n"), rect(right, 52, column, listHeight), 16, mobileText, "left");
         if (random) {
@@ -3993,12 +4328,12 @@
       });
     }
     function drawMobileSettingsDialog(currentPage, r) {
-      const options = /* @__PURE__ */ new Map();
+      const options2 = /* @__PURE__ */ new Map();
       const collect = ({ children }) => {
         children.forEach((node2, index) => {
           if (["checkbox", "gauge", "spinner"].includes(node2.tag)) {
             const label2 = node2.tag === "checkbox" ? children.slice(index + 1).find((child) => child.tag === "label") : children.slice(0, index).findLast((child) => child.tag === "label");
-            options.set(node2.attributes.id, { node: node2, label: label2?.attributes.text ?? "" });
+            options2.set(node2.attributes.id, { node: node2, label: label2?.attributes.text ?? "" });
           }
           collect(node2);
         });
@@ -4016,7 +4351,7 @@
         backward_camera_angle: tr("Pitch", "\u4FEF\u4EF0\u89D2")
       };
       const setting = (key, bounds2) => {
-        const option = options.get(key);
+        const option = options2.get(key);
         if (!option) throw new Error(`Missing setting ${id(key)}`);
         const label2 = labels2[key] ?? sourceText(option.label);
         if (option.node.tag === "checkbox") {
@@ -4898,9 +5233,9 @@
     const signal = race.startSignal;
     const signalText = signal === "ready" ? tr("Ready!", "\u9884\u5907\uFF01") : signal === "set" ? tr("Set!", "\u51C6\u5907\uFF01") : signal === "go" ? tr("GO!", "\u5F00\u59CB\uFF01") : "";
     setLabel("lap", `${Math.min(race.laps, Math.floor(Math.max(0, player.progress) / race.circuit.length) + 1)} / ${race.laps}`, 30);
-    setLabel("time", formatTime(race.elapsed), 25);
+    setLabel("time", formatTime(player.finishedAt ?? race.elapsed), 25);
     setLabel("speed", `${Math.round(Math.abs(player.speed) * 3.6)}`, 29);
-    setLabel("status", race.showLastLap ? tr("Final lap!", "\u6700\u540E\u4E00\u5708\uFF01") : race.phase === "countdown" || signal === "go" && race.options.desktopStart ? signalText : !race.options.desktopStart && player.falseStart && race.elapsed < 1 ? tr("False start!", "\u62A2\u8DD1\uFF01") : player.offRoad > 0.3 ? tr("Off Road", "\u9A76\u79BB\u8D5B\u9053") : player.driftCharge >= 1 ? tr("Turbo Ready", "\u52A0\u901F\u5C31\u7EEA") : signalText, 48);
+    setLabel("status", race.phase === "finishing" ? tr("Finish!", "\u51B2\u7EBF\uFF01") : race.showLastLap ? tr("Final lap!", "\u6700\u540E\u4E00\u5708\uFF01") : race.phase === "countdown" || signal === "go" && race.options.desktopStart ? signalText : !race.options.desktopStart && player.falseStart && race.elapsed < 1 ? tr("False start!", "\u62A2\u8DD1\uFF01") : player.offRoad > 0.3 ? tr("Off Road", "\u9A76\u79BB\u8D5B\u9053") : player.driftCharge >= 1 ? tr("Turbo Ready", "\u52A0\u901F\u5C31\u7EEA") : signalText, 48);
     if (race.options.desktopStart) {
       const penalty = player.falseStart && (race.phase === "countdown" || race.startPenaltyActive);
       setLabel("start-penalty", penalty ? tr("False start \xB7 1 s penalty", "\u62A2\u8DD1 \xB7 \u7F5A\u65F6 1 \u79D2") : "", 24);
@@ -5560,8 +5895,10 @@
       if (session.settings.windowSize || session.settings.fullscreen) applyDisplay(session.settings.windowSize ?? windowSizes[0], session.settings.fullscreen ?? false);
       if (typeof scene_set_render_scale === "function") scene_set_render_scale(session.settings.renderScale);
       if (typeof scene_set_shadow_quality === "function" && session.settings.shadowQuality !== void 0) scene_set_shadow_quality(session.settings.shadowQuality);
+      if (session.settings.graphics) applyGraphics(session.settings.graphics);
     }
     session.loadProfiles();
+    session.loadCustomCups();
     session.storyChapter = void 0;
     session.storyResult = void 0;
     keyboard = new DesktopKeyboard();
@@ -5642,9 +5979,9 @@
       return;
     }
     if (!mobile && previousScreen2 !== "race") return;
-    const race = session.race, startSignal = race.startSignal, falseStart = race.player.falseStart;
+    const race = session.race, startSignal = race.startSignal, falseStart = race.player.falseStart, phase = race.phase;
     const controls = mobile ? readTouchControls(touch, layout, wasd, { race, steeringAssist: steeringAssist2 }) : keyboard.read(bindings, wasd, input_key_pressed, input_key_just_pressed);
-    lookBack = controls.lookBack ?? false;
+    lookBack = race.phase !== "finishing" && (controls.lookBack ?? false);
     if (mobile) updateTouchControls(touch, layout);
     if (race.phase === "racing") {
       if (controls.useItem) pendingItem ??= lookBack;
@@ -5668,7 +6005,7 @@
     }
     render(accumulator / fixedStep, dt);
     uiClock += dt;
-    if (uiClock >= 0.1 || race.options.desktopStart && (startSignal !== race.startSignal || falseStart !== race.player.falseStart)) {
+    if (uiClock >= 0.1 || race.options.desktopStart && (phase !== race.phase || startSignal !== race.startSignal || falseStart !== race.player.falseStart)) {
       uiClock = 0;
       updateHud(session);
     }

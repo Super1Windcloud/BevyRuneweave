@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { defaultCameraSettings } from "../modules/stk-car/game/src/camera-settings.ts";
 import { courseFor, defaultCourse } from "../modules/stk-car/game/src/courses.ts";
+import { customCupStorageKey, parseCustomCups } from "../modules/stk-car/game/src/custom-cup.ts";
 import { cupSaveKey, GrandPrix } from "../modules/stk-car/game/src/grand-prix.ts";
 import { DesktopRaceCamera } from "../modules/stk-car/game/src/kart-transform.ts";
 import { menuData } from "../modules/stk-car/game/src/menu-data.ts";
@@ -331,6 +332,21 @@ test("PC shadow quality is applied only on confirmation and controls the loaded 
   game.shadowQuality.accepts = true; game.click(`${dialog}:apply`);
   assert.equal(game.shadowQuality.requests.at(-1), 0);
   assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).shadowQuality, 0);
+});
+test("PC directional lighting, FXAA and bloom commit on Apply and restore on reload", () => {
+  const game = load("en-US", "windows"), dialog = "gui:custom_video_settings";
+  game.click("options"); game.click("gui:options_audio:tab_video"); game.click("gui:options_video:custom");
+  game.click(`${dialog}:dynamiclight`); game.press("Escape");
+  assert.deepEqual(game.graphics.requests, []);
+  game.click("gui:options_video:custom");
+  assert.ok([...game.texts.values()].includes("Anti-aliasing (FXAA)"));
+  for (const option of ["dynamiclight", "mlaa", "bloom"]) game.click(`${dialog}:${option}`);
+  game.graphics.accepts = false; game.click(`${dialog}:apply`);
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).graphics, undefined);
+  game.graphics.accepts = true; game.click(`${dialog}:apply`);
+  assert.deepEqual(parseSettings(game.saved.get("pc-race-settings-v1")!).graphics, { lighting: false, fxaa: true, bloom: true });
+  game.callbacks.on_script_reloaded();
+  assert.deepEqual(game.graphics.requests, Array.from({ length: 3 }, () => [false, true, true]));
 });
 test("PC time trial uses the complete configured field without spawning bonus boxes", () => {
   for (let aiCount = 0; aiCount <= 3; aiCount++) {
@@ -706,6 +722,44 @@ test("PC Grand Prix resumes on the next round after reload with the original ros
   assert.equal(game.saved.has(key), false);
   game.click("gp-exit");
   assert.equal(game.nodes.has(`${page}:resume-cup`), false);
+});
+test("PC custom Grand Prix edits, saves, reloads and runs its per-track settings", () => {
+  const game = load("en-US", "macos"), editor = "gui:grand_prix_editor", draft = "gui:edit_gp", track = "gui:edit_track";
+  const picker = "gui:general_text_field_dialog";
+  game.click("gpeditor"); game.click(`${editor}:new`); game.click(`${picker}:ok`);
+  game.click(`${draft}:save`);
+  assert.match(game.texts.get("menu-status:text") ?? "", /at least two/);
+  game.click(`${draft}:add`); game.click(`${track}:track:lighthouse`); game.click(`${track}:laps:down`);
+  game.click(`${track}:reverse`); game.click(`${track}:ok`);
+  game.click(`${draft}:add`); game.click(`${track}:track:hacienda`); game.click(`${track}:ok`);
+  game.click(`${draft}:draft-row:0`); game.click(`${draft}:edit`); game.click(`${track}:laps:down`); game.click(`${track}:ok`);
+  game.storageWriteFailures.add(customCupStorageKey); game.click(`${draft}:save`);
+  assert.equal(game.saved.has(customCupStorageKey), false);
+  game.storageWriteFailures.delete(customCupStorageKey); game.click(`${draft}:save`);
+  const first = parseCustomCups(game.saved.get(customCupStorageKey)!)!.cups[0];
+  assert.deepEqual(first.rounds, [{ track: "lighthouse", laps: 2, reverse: true }, { track: "hacienda", laps: 3, reverse: false }]);
+  assert.equal(parseSettings(game.saved.get("pc-race-settings-v1")!).trackId, defaultCourse.id);
+  game.callbacks.on_script_reloaded();
+  for (let i = 0; i < 3; i++) game.press("Enter");
+  if (!game.nodes.has(`gui:tracks_and_gp:gp:${first.id}`)) game.click("gui:tracks_and_gp:gps:page-1");
+  game.click(`gui:tracks_and_gp:gp:${first.id}`);
+  game.click("gui:gp_info:start");
+  assert.equal(game.models.get("track"), courseFor("lighthouse")!.trackModel);
+  assert.equal(game.texts.get("lap"), "1 / 2");
+  for (let i = 0; i < 126; i++) game.frame();
+  game.press("Escape"); game.click("end-race");
+  const checkpoint = JSON.parse(game.saved.get(cupSaveKey(first.id))!);
+  assert.equal(checkpoint.revision, first.revision);
+  assert.deepEqual(checkpoint.reversePlan, [true, false]);
+  game.callbacks.on_script_reloaded();
+  game.click("gpeditor"); game.click(`${editor}:group:Local`); game.click(`${editor}:gp:${first.id}`);
+  game.click(`${editor}:edit`); game.click(`${draft}:draft-row:1`); game.click(`${draft}:up`); game.click(`${draft}:save`);
+  const edited = parseCustomCups(game.saved.get(customCupStorageKey)!)!.cups[0];
+  assert.equal(edited.revision, first.revision + 1);
+  assert.equal(edited.rounds[0].track, "hacienda");
+  game.click(`${editor}:remove`); game.click("gui:confirm_dialog:confirm");
+  assert.deepEqual(parseCustomCups(game.saved.get(customCupStorageKey)!)!.cups, []);
+  assert.equal(game.saved.has(cupSaveKey(first.id)), false);
 });
 test("source hierarchy composes rotation and nonuniform scale without inheriting LOD prototype offsets", () => {
   const document = parseXml(`<?xml version="1.0"?><scene><!-- ignored --><object name="a'b" xyz='1 2 3'/></scene>`);

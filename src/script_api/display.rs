@@ -65,6 +65,21 @@ pub(super) fn scene_set_render_scale(
     }
 }
 
+pub(super) fn scene_set_graphics(
+    context: FunctionCallContext,
+    lighting: bool,
+    fxaa: bool,
+    bloom: bool,
+) -> Result<bool, InteropError> {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    return desktop::set_graphics(context, lighting, fxaa, bloom);
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (context, lighting, fxaa, bloom);
+        Ok(false)
+    }
+}
+
 pub(super) fn install(app: &mut App) {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     desktop::install(app);
@@ -90,7 +105,9 @@ pub(super) fn sync_scaled_scene_visibility(
 mod desktop {
     use super::*;
     use bevy::{
-        camera::{CameraUpdateSystems, ClearColorConfig, RenderTarget},
+        anti_alias::fxaa::Fxaa,
+        camera::{CameraUpdateSystems, ClearColorConfig, Hdr, RenderTarget},
+        post_process::bloom::Bloom,
         render::{
             render_resource::{Extent3d, TextureFormat},
             renderer::RenderDevice,
@@ -99,6 +116,56 @@ mod desktop {
         window::{PrimaryWindow, WindowRef},
     };
     use bevy_mod_scripting::{core::event::ScriptDetachedEvent, script::ScriptAttachment};
+
+    #[derive(Component, Clone, Copy)]
+    struct CameraGraphicsBaseline {
+        msaa: Msaa,
+        hdr: bool,
+    }
+
+    pub(super) fn set_graphics(
+        context: FunctionCallContext,
+        lighting: bool,
+        fxaa: bool,
+        bloom: bool,
+    ) -> Result<bool, InteropError> {
+        context.world()?.with_world_mut(|world| {
+            let Some(camera) = world
+                .query_filtered::<Entity, With<Camera3d>>()
+                .iter(world)
+                .next()
+            else {
+                return false;
+            };
+            let mut entity = world.entity_mut(camera);
+            let baseline = entity
+                .get::<CameraGraphicsBaseline>()
+                .copied()
+                .unwrap_or_else(|| CameraGraphicsBaseline {
+                    msaa: entity.get::<Msaa>().copied().unwrap_or_default(),
+                    hdr: entity.contains::<Hdr>(),
+                });
+            entity.insert((baseline, if fxaa { Msaa::Off } else { baseline.msaa }));
+            if fxaa {
+                entity.insert(Fxaa::default());
+            } else {
+                entity.remove::<Fxaa>();
+            }
+            if bloom {
+                entity.insert(Bloom {
+                    intensity: 0.1,
+                    ..Bloom::NATURAL
+                });
+            } else {
+                entity.remove::<Bloom>();
+                if !baseline.hdr {
+                    entity.remove::<Hdr>();
+                }
+            }
+            super::super::environment::set_directional_lighting(world, lighting);
+            true
+        })
+    }
 
     #[derive(Component)]
     struct ScaledScene {

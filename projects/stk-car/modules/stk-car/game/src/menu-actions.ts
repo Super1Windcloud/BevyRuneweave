@@ -7,6 +7,8 @@ import { bindingConflict, isKeyAction, sensedKey } from "./keyboard.js";
 import { resetCameraProfile } from "./camera-settings.js";
 import { maxProfiles } from "./profiles.js";
 import { drawGrandPrixTracks, grandPrixDirections, randomGrandPrixId } from "./grand-prix.js";
+import { applyGraphics, defaultGraphics, type GraphicsSettings } from "./graphics-settings.js";
+import { maxCupRounds, validCupRounds } from "./custom-cup.js";
 
 function bindingAction(session: PcSession) {
   const dialog = session.menu.dialog;
@@ -37,9 +39,13 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   const popup = (target: string, title: string, purpose = "") => m.popup(target, title, purpose);
   const selectTrack = (trackId: string) => {
     const course = courseFor(trackId);
+    if (page === "edit_track") {
+      if (course && m.draftRound?.track !== trackId) m.draftRound = { track: trackId, laps: course.defaultLaps, reverse: false };
+      return;
+    }
     m.track = trackId;
     if (course && session.settings.trackId !== trackId) { session.settings.trackId = trackId; session.settings.laps = course.defaultLaps; }
-    if (page !== "edit_track") go("track_info", "track-info");
+    go("track_info", "track-info");
   };
   if (id === "back" || id === "cancel" || id === "backbtn" || id === "back_to_device_list") {
     if (id === "back_to_device_list") m.show("options_input"); else session.back();
@@ -176,13 +182,20 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   else if (id === "search_button") go("user_search");
   else if (id.startsWith("tab_new_") || id === "tab_existing_online" || id === "tab_offline") m.values["account-mode"] = id;
   else if (id === "next" && page === "register") popup("registration_terms", sourceText("Terms and Agreement"));
-  else if (id === "custom" && page === "options_video") popup("custom_video_settings", sourceText("Graphics Settings"));
-  else if (!mobile && page === "custom_video_settings" && id === "apply" && m.shadowDraft !== undefined) {
+  else if (id === "custom" && page === "options_video") {
+    popup("custom_video_settings", sourceText("Graphics Settings"));
+    if (!mobile) m.graphicsDraft = { ...(session.settings.graphics ?? defaultGraphics) };
+  } else if (!mobile && page === "custom_video_settings" && id === "apply") {
+    const graphics = m.graphicsDraft, previous = session.settings.graphics ?? defaultGraphics;
+    const settingsChanged = graphics && (Object.keys(previous) as (keyof GraphicsSettings)[]).some((key) => graphics[key] !== previous[key]);
+    const graphicsFailed = settingsChanged && !applyGraphics(graphics);
+    if (settingsChanged && !graphicsFailed) session.settings.graphics = { ...graphics };
     const level = m.shadowDraft;
-    if (typeof scene_set_shadow_quality === "function" && scene_set_shadow_quality(level)) {
-      session.settings.shadowQuality = level;
-      m.close();
-    } else m.status = tr("The runtime could not change shadow quality.", "运行时未能调整阴影画质。");
+    const shadowsFailed = level !== undefined && (typeof scene_set_shadow_quality !== "function" || !scene_set_shadow_quality(level));
+    if (level !== undefined && !shadowsFailed) { session.settings.shadowQuality = level; m.shadowDraft = undefined; }
+    if (graphicsFailed) m.status = tr("The runtime could not apply the graphics settings.", "运行时未能应用画质设置。");
+    else if (shadowsFailed) m.status = tr("The runtime could not change shadow quality.", "运行时未能调整阴影画质。");
+    else m.close();
   }
   else if (id === "custom_camera") {
     popup("custom_camera_settings", sourceText("Camera Settings"));
@@ -207,20 +220,50 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   else if (id === "options") session.open("options");
   else if (id === "help") session.open("help");
   else if (id === "exit") { session.screen = "main"; m.close(); }
-  else if (id === "new" && page === "grand_prix_editor" || id === "rename" && page === "grand_prix_editor") {
-    popup("general_text_field_dialog", sourceText(id === "new" ? "New Grand Prix" : "Rename"), "gp-name"); m.setText("textfield", m.draftName || sourceText("New Grand Prix"));
-  } else if (id === "edit" && page === "grand_prix_editor" || id === "copy" && page === "grand_prix_editor") {
-    const gp = menuData.grandPrix.find((gp) => gp.id === m.grandPrix)!;
-    m.draftTracks = [...gp.tracks]; m.draftName = sourceText(gp.name); go("edit_gp");
-  } else if (page === "edit_gp" && id === "add") go("edit_track");
-  else if (page === "edit_gp" && id === "edit") go("edit_track");
-  else if (page === "edit_gp" && id === "remove") { m.draftTracks.splice(m.selectedRow, 1); m.selectedRow = Math.max(0, m.selectedRow - 1); }
+  else if (page === "grand_prix_editor" && id === "new") {
+    popup("general_text_field_dialog", sourceText("New Grand Prix"), "gp-name");
+    m.setText("textfield", sourceText("New Grand Prix"));
+  } else if (page === "grand_prix_editor" && (id === "rename" || id === "remove")) {
+    const cup = session.customCup;
+    if (!cup) m.status = tr("Copy the preset to change it.", "请先复制预设赛程再修改。");
+    else if (id === "rename") {
+      popup("general_text_field_dialog", sourceText("Rename"), "gp-rename");
+      m.setText("textfield", cup.name);
+    } else popup("confirm_dialog", tr("Remove this local Grand Prix?", "删除这场本地大奖赛？"), "gp-delete");
+  } else if (page === "grand_prix_editor" && (id === "edit" || id === "copy")) {
+    const cup = session.cupEntry, custom = session.customCup;
+    if (cup && (id === "copy" || custom)) {
+      m.draftCupId = id === "edit" ? custom?.id : undefined;
+      m.draftRounds = custom ? custom.rounds.map((round) => ({ ...round })) : session.cupRounds.map((course) => ({ track: course.id, laps: course.defaultLaps, reverse: false }));
+      m.draftName = (id === "copy" ? tr(`Copy of ${sourceText(cup.name)}`, `${sourceText(cup.name)}的副本`) : cup.name).slice(0, 32);
+      m.selectedRow = 0;
+      go("edit_gp");
+    } else m.status = tr("Copy the preset to change it.", "请先复制预设赛程再修改。");
+  } else if (page === "edit_gp" && (id === "add" || id === "edit")) {
+    const selected = m.draftRounds[m.selectedRow];
+    if (id === "edit" && selected || id === "add" && m.draftRounds.length < maxCupRounds) {
+      m.replacingRound = id === "edit";
+      m.draftRound = m.replacingRound ? { ...selected } : { track: courses[0].id, laps: courses[0].defaultLaps, reverse: false };
+      go("edit_track");
+    }
+  } else if (page === "edit_gp" && id === "remove") { m.draftRounds.splice(m.selectedRow, 1); m.selectedRow = Math.max(0, m.selectedRow - 1); }
   else if (page === "edit_gp" && (id === "up" || id === "down")) {
-    const next = Math.max(0, Math.min(m.draftTracks.length - 1, m.selectedRow + (id === "up" ? -1 : 1)));
-    [m.draftTracks[m.selectedRow], m.draftTracks[next]] = [m.draftTracks[next], m.draftTracks[m.selectedRow]]; m.selectedRow = next;
-  } else if (id.startsWith("draft-row:")) m.selectedRow = Number(id.slice(10));
-  else if (page === "edit_track" && id === "ok") { m.draftTracks.push(m.track); session.back(); }
-  else if (page === "edit_gp" && id === "save") { m.status = tr("Draft updated for this session. Playable series use the preset track lists.", "草稿已在本次会话更新。可参赛的大奖赛使用预设赛道列表。"); }
+    if (m.draftRounds[m.selectedRow]) {
+      const next = Math.max(0, Math.min(m.draftRounds.length - 1, m.selectedRow + (id === "up" ? -1 : 1)));
+      [m.draftRounds[m.selectedRow], m.draftRounds[next]] = [m.draftRounds[next], m.draftRounds[m.selectedRow]]; m.selectedRow = next;
+    }
+  } else if (page === "edit_gp" && id.startsWith("draft-row:")) m.selectedRow = Number(id.slice(10));
+  else if (page === "edit_track" && id === "ok" && m.draftRound) {
+    if (m.replacingRound) m.draftRounds[m.selectedRow] = m.draftRound;
+    else { m.draftRounds.push(m.draftRound); m.selectedRow = m.draftRounds.length - 1; }
+    m.draftRound = undefined;
+    session.back();
+  } else if (page === "edit_gp" && id === "save") {
+    if (mobile) m.status = tr("Draft updated for this session.", "草稿已在本次会话更新。");
+    else if (!validCupRounds(m.draftRounds)) m.status = tr("Add at least two playable rounds.", "请至少添加两站可比赛的赛道。");
+    else if (session.saveCustomCup(m.draftCupId, m.draftName, m.draftRounds)) { session.back(); m.listPages = {}; }
+    else m.status = tr("Could not save this Grand Prix.", "未能保存这场大奖赛。");
+  }
   else if (m.dialog && id === "ok" && page === "general_text_field_dialog") {
     const name = m.text("textfield").trim().slice(0, 32), purpose = m.dialog.purpose;
     if (!name) m.status = tr("Please enter a name.", "请输入名称。");
@@ -233,11 +276,21 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
         if (session.updateProfiles(profiles, index)) m.close();
         else m.status = tr("Could not save this player.", "未能保存此玩家。");
       }
-    } else if (purpose === "gp-name") { m.draftName = name; m.draftTracks = []; m.close(); go("edit_gp"); }
+    } else if (purpose === "gp-name") { m.draftName = name; m.draftRounds = []; m.draftCupId = undefined; m.selectedRow = 0; m.close(); go("edit_gp"); }
+    else if (purpose === "gp-rename" && session.customCup) {
+      const cup = session.customCup;
+      if (session.saveCustomCup(cup.id, name, cup.rounds)) m.close();
+      else m.status = tr("Could not rename this Grand Prix.", "未能重命名这场大奖赛。");
+    }
     else m.close();
   } else if (m.dialog && id === "confirm") {
     const purpose = m.dialog.purpose;
     if (purpose === "quit") { app_request_exit(); m.close(); }
+    else if (purpose === "gp-delete") {
+      const saved = session.deleteCustomCup();
+      m.close(); m.listPages = {};
+      if (!saved) m.status = tr("Could not delete this Grand Prix.", "未能删除这场大奖赛。");
+    }
     else if (!mobile && m.page === "high_score_selection" && (purpose === "clear-scores" || m.selectedScoreBoard)) {
       const saved = purpose === "clear-scores" ? session.scores.clear() : session.scores.remove(m.selectedScoreBoard!);
       m.close();

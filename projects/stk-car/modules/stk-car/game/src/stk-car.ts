@@ -4,6 +4,7 @@ import { mountHud, pollButtons, readLayout, updateHud, updateTouchControls, upda
 import { FrameProfiler, type FrameMetrics } from "./performance.js";
 import { angleDelta, engineMaxSpeed, fixedStep, interpolate, type PickupPlacement, type Pose, type Race } from "./race.js";
 import { applyDisplay, PcSession, parseSettings, windowSizes } from "./session.js";
+import { applyGraphics } from "./graphics-settings.js";
 import { trackData } from "./track-data.js";
 import { GameAudio } from "./sound.js";
 import { advanceWheelSpin, DesktopRaceCamera, kartFrame, raceCamera, wheelTransform } from "./kart-transform.js";
@@ -401,8 +402,10 @@ function load(): void {
     if (session.settings.windowSize || session.settings.fullscreen) applyDisplay(session.settings.windowSize ?? windowSizes[0], session.settings.fullscreen ?? false);
     if (typeof scene_set_render_scale === "function") scene_set_render_scale(session.settings.renderScale);
     if (typeof scene_set_shadow_quality === "function" && session.settings.shadowQuality !== undefined) scene_set_shadow_quality(session.settings.shadowQuality);
+    if (session.settings.graphics) applyGraphics(session.settings.graphics);
   }
   session.loadProfiles();
+  session.loadCustomCups();
   session.storyChapter = undefined; session.storyResult = undefined;
   keyboard = new DesktopKeyboard();
   session.grandPrix = undefined;
@@ -454,11 +457,11 @@ function updateGame(frameDt: number): void {
     return;
   }
   if (!mobile && previousScreen !== "race") return;
-  const race = session.race, startSignal = race.startSignal, falseStart = race.player.falseStart;
+  const race = session.race, startSignal = race.startSignal, falseStart = race.player.falseStart, phase = race.phase;
   const controls = mobile
     ? readTouchControls(touch, layout, wasd, { race, steeringAssist })
     : keyboard.read(bindings, wasd, input_key_pressed, input_key_just_pressed);
-  lookBack = controls.lookBack ?? false;
+  lookBack = race.phase !== "finishing" && (controls.lookBack ?? false);
   if (mobile) updateTouchControls(touch, layout);
   if (race.phase === "racing") {
     if (controls.useItem) pendingItem ??= lookBack;
@@ -474,7 +477,7 @@ function updateGame(frameDt: number): void {
     }
   }
   render(accumulator / fixedStep, dt); uiClock += dt;
-  if (uiClock >= 0.1 || race.options.desktopStart && (startSignal !== race.startSignal || falseStart !== race.player.falseStart)) {
+  if (uiClock >= 0.1 || race.options.desktopStart && (phase !== race.phase || startSignal !== race.startSignal || falseStart !== race.player.falseStart)) {
     uiClock = 0; updateHud(session);
   }
 }

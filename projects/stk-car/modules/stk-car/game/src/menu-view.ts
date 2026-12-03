@@ -11,7 +11,7 @@ import { windowSizes, type PcSession } from "./session.js";
 import { trackData } from "./track-data.js";
 import { courseFor, courses, sceneFor } from "./courses.js";
 import { kartMenuSource, menuGeometry, playerKartRects } from "./kart-layout.js";
-import { grandPrixCourses, randomGrandPrixId, type GrandPrixDirection } from "./grand-prix.js";
+import { randomGrandPrixId, type GrandPrixDirection } from "./grand-prix.js";
 import { bindingRows } from "./keyboard.js";
 import { appTitle, isSourceStoryIcon, isSourceWordmark } from "./branding.js";
 import { storyChapters, storyGoal, storyUnlocked } from "./story.js";
@@ -166,12 +166,23 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     if (id === "karts") return trackData.karts.map((kart) => ({ id: `choose-${kart.id}`, text: kart.name, image: kart.icon, selected: session.settings.kartId === kart.id }));
     if (id === "gamemode") return modeChoices.map(([mode, name, icon]) => ({ id: `mode-${mode}`, text: sourceText(name), image: `gui/icons/${icon}.png`, selected: m.raceMode === mode }));
     if (id === "kartgroups") return ["All", "Standard", "Favorites"].map((name) => ({ id: `group:${name}`, text: sourceText(name) }));
-    if (id === "trackgroups" || id === "gpgroups") return ["All", "Standard", "Favorites"].map((name) => ({ id: `group:${name}`, text: sourceText(name) }));
-    if (id === "gps" || id === "gplist") return menuData.grandPrix.map((gp) => ({ id: `gp:${gp.id}`, text: sourceText(gp.name), image: menuData.tracks.find((track) => track.id === gp.tracks[0])?.image, selected: gp.id === m.grandPrix }));
+    if (id === "trackgroups" || id === "gpgroups") {
+      const groups = !mobile && id === "gpgroups" && session.customCups.length ? ["All", "Standard", "Favorites", "Local"] : ["All", "Standard", "Favorites"];
+      return groups.map((name) => ({ id: `group:${name}`, text: name === "Local" ? tr("Local", "本地") : sourceText(name) }));
+    }
+    if (id === "gps" || id === "gplist") {
+      const group = m.values[`${currentPage}:group`];
+      const entries = group === "Standard" ? menuData.grandPrix : session.cupEntries;
+      return entries.filter(({ id }) => group !== "Local" || id.startsWith("local-")).map((gp) => ({ id: `gp:${gp.id}`,
+        text: gp.id.startsWith("local-") ? gp.name : sourceText(gp.name), image: menuData.tracks.find((track) => track.id === gp.tracks[0])?.image, selected: gp.id === m.grandPrix }));
+    }
     if (id === "tracks" && currentPage !== "edit_gp") {
-      const gp = currentPage === "grand_prix_editor" || currentPage === "gp_info" ? menuData.grandPrix.find((gp) => gp.id === m.grandPrix) : undefined;
+      const gp = currentPage === "grand_prix_editor" || currentPage === "gp_info" ? session.cupEntry : undefined;
       const query = m.fields[`${currentPage}:search`]?.toLocaleLowerCase() ?? "";
       const priority = (id: string) => { const index = courses.findIndex((course) => course.id === id); return index < 0 ? courses.length : index; };
+      if (currentPage === "edit_track") return courses.filter((course) => !query || `${course.name} ${sourceText(course.name)}`.toLocaleLowerCase().includes(query))
+        .map((course) => ({ id: `track:${course.id}`, text: sourceText(course.name), image: menuData.tracks.find((track) => track.id === course.id)?.image,
+          selected: course.id === m.draftRound?.track }));
       return menuData.tracks.filter((track) => (currentPage === "tracks_and_gp" ? sceneFor(track.id) : !track.internal && track.id !== "overworld") && (gp ? gp.tracks.includes(track.id) : true) && (!query || `${track.name} ${sourceText(track.name)}`.toLocaleLowerCase().includes(query))).sort((a, b) => priority(a.id) - priority(b.id)).map((track) => ({ id: `track:${track.id}`, text: sourceText(track.name) + (!mobile && currentPage === "tracks_and_gp" && !courseFor(track.id) ? tr(" · 3D Scene", " · 3D 场景") : ""), image: track.image, selected: track.id === m.track }));
     }
     if (id === "players") return m.profiles.map(({ name }, index) => ({ id: `profile:${index}`, text: name === "Player" ? tr("Player", "玩家") : name, image: trackData.karts[index % trackData.karts.length].icon, selected: m.player === index }));
@@ -183,7 +194,8 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     if (id === "devices") return [...(mobile ? [{ id: "device:touch", text: tr("Touchscreen · Driving controls", "触摸屏 · 驾驶控制"), image: "gui/icons/options_input.png" }] : []), { id: "device:keyboard", text: tr("Keyboard 0", "键盘 0"), image: "gui/icons/options_input.png" }];
     if (id === "actions") return bindingRows(session.settings.keyboard, mobile);
     if (id === "achievements_list") return menuData.achievements.map((item, index) => ({ id: `achievement:${index}`, text: `${sourceText(item.name)}                           0%` }));
-    if (id === "tracks" && currentPage === "edit_gp") return m.draftTracks.map((id, index) => ({ id: `draft-row:${index}`, text: `${index + 1}.  ${sourceText(menuData.tracks.find((track) => track.id === id)?.name ?? id)}`, selected: m.selectedRow === index }));
+    if (id === "tracks" && currentPage === "edit_gp") return m.draftRounds.map(({ track, laps, reverse }, index) => ({ id: `draft-row:${index}`,
+      text: `${index + 1}. ${sourceText(courseFor(track)?.name ?? track)} · ${tr(`${laps} laps`, `${laps} 圈`)}${reverse ? tr(" · Reverse", " · 反向") : ""}`, selected: m.selectedRow === index }));
     if (!mobile && id === "high_scores_list") return m.scoreBoards.map(({ id, entries, rules }) => ({
       id: `score:${id}`, text: [scoreCourseName(rules), scoreDifficulty(rules.difficulty), tr(`${rules.aiCount + 1} karts`, `${rules.aiCount + 1} 辆车`),
         scoreFormat(rules), formatTime(entries[0].seconds)].join(" · "),
@@ -204,6 +216,10 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     return [];
   }
   function labelValue(id: string, fallback: string, currentPage: string): string {
+    if (!mobile && currentPage === "custom_video_settings") {
+      if (fallback === "Advanced pipeline (lights, etc.)") return tr("Directional lighting", "方向光照");
+      if (fallback === "Anti-aliasing") return tr("Anti-aliasing (FXAA)", "抗锯齿（FXAA）");
+    }
     if (m.cameraDraft && id === "camera_name") return cameraPresetLabel(session.settings.camera.preset);
     if (mobile && currentPage === "options_input" && id === "help1") return tr("Tap a device to view its controls.", "点击设备查看操作方式。");
     if (mobile && currentPage === "options_input" && id === "help2") return tr("Hold either arrow to steer. Use another finger for the action buttons.", "按住左右方向键转向，另一根手指可同时操作技能按钮。");
@@ -220,6 +236,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       };
       return labels[id] ?? sourceText(fallback);
     }
+    if (id === "selected_track" && currentPage === "edit_track") return sourceText(courseFor(m.draftRound?.track ?? "")?.name ?? "");
     if (id === "name" && currentPage === "track_info" || id === "selected_track") return sourceText(m.selectedTrack.name);
     if (id === "author") return m.selectedTrack.designer;
     if (id === "title" && currentPage === "options_device") return tr("Keyboard 0", "键盘 0");
@@ -227,7 +244,8 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     if (id === "highscores") return sourceText("High Scores");
     if (id === "target-type-text") return sourceText("Race target");
     if (id === "option-text") return sourceText("Reverse");
-    if (id === "gpname") return m.draftName || sourceText(menuData.grandPrix.find((gp) => gp.id === m.grandPrix)?.name ?? "Grand Prix");
+    if (id === "gpname") return session.customCup?.name ?? sourceText(session.cupEntry?.name ?? "Grand Prix");
+    if (id === "title" && currentPage === "edit_gp" && m.draftName) return m.draftName;
     const achievement = menuData.achievements[m.achievement];
     if (currentPage === "achievement_progress_dialog") {
       if (id === "description" || id === "main-goal-description") return sourceText(achievement?.description ?? "");
@@ -294,7 +312,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
         host.register({ id, action: () => { m.editing = logical; changed(); }, base: textFieldColors.border, bounds: r, field: { inner, editing: m.editing === logical } }); return;
       }
       if (node.tag === "icon" || node.tag === "icon-button") {
-        let icon = a.icon;
+        let icon: string | undefined = a.icon;
         if (currentPage === "high_score_info_dialog" && logical === "track_screenshot" && m.selectedScoreBoard) {
           const rules = m.selectedScoreBoard.rules;
           const trackId = rules.mode === "grand-prix" ? menuData.grandPrix.find((event) => event.id === rules.id)?.tracks[0] : rules.id;
@@ -302,7 +320,8 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
           if (preview) picture(id, preview, r);
           return;
         }
-        if (!icon && ["screenshot", "track_screenshot"].includes(logical)) icon = m.selectedTrack.image;
+        if (!icon && ["screenshot", "track_screenshot"].includes(logical)) icon = currentPage === "edit_track"
+          ? menuData.tracks.find(({ id }) => id === m.draftRound?.track)?.image : m.selectedTrack.image;
         if (node.tag === "icon" && icon) {
           if (isSourceWordmark(icon)) {
             const width = Math.min(r.width, r.height * 3.6);
@@ -382,7 +401,8 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     const vertical = node.tag === "vertical-tabs", tabs = node.tag === "tabs" || vertical;
     const width = guiLength(node.attributes.child_width, r.width, scale) ?? (tabs ? r.width / Math.max(1, list.length) : 128 * scale);
     const height = guiLength(node.attributes.child_height, r.height, scale) ?? (tabs ? 46 * scale : width + 32 * scale);
-    const columns = vertical ? 1 : tabs || ["ribbon", "buttonbar", "scrollable_toolbar", "scrollable_ribbon"].includes(node.tag) ? Math.max(1, list.length) : Math.max(1, Math.floor(r.width / (width + 8 * scale)));
+    const columns = vertical ? 1 : logical !== "gps" && (tabs || ["ribbon", "buttonbar", "scrollable_toolbar", "scrollable_ribbon"].includes(node.tag))
+      ? Math.max(1, list.length) : Math.max(1, Math.floor(r.width / (width + 8 * scale)));
     const rows = vertical ? list.length : tabs || ["ribbon", "buttonbar", "scrollable_toolbar", "scrollable_ribbon"].includes(node.tag) ? 1 : Math.max(1, Math.floor(r.height / Math.max(height, 1)));
     const capacity = Math.max(1, columns * rows), total = Math.max(1, Math.ceil(list.length / capacity));
     m.listPages[id] = Math.min(m.listPages[id] ?? 0, total - 1);
@@ -403,7 +423,8 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     spawn(`${id}:background`, "node", "root", { ...position(r), background: [1, 1, 1, 0.3] });
     const scoreEntries = !mobile && ["high_score_list", "highscore_entries"].includes(logical);
     const rowHeight = (scoreEntries ? 30 : 38) * scale, capacity = Math.max(1, Math.floor((r.height - (list.length * rowHeight > r.height ? 28 * scale : 0)) / rowHeight));
-    const offset = (m.listPages[id] ?? 0) * capacity;
+    m.listPages[id] = Math.min(m.listPages[id] ?? 0, Math.max(0, Math.ceil(list.length / capacity) - 1));
+    const offset = m.listPages[id] * capacity;
     list.slice(offset, offset + capacity).forEach((item, index) => {
       const itemId = menuWidgetId(currentPage, item.id), row = { x: r.x + 5 * scale, y: r.y + index * rowHeight, width: r.width - 10 * scale, height: rowHeight };
       if (scoreEntries) {
@@ -496,9 +517,9 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
   function drawMobilePage(r: Rect): boolean {
     if (!["karts", "race_setup", "tracks_and_gp", "track_info", "gp_info", "touch_controls"].includes(page)) return false;
     const rect = (x: number, y: number, width: number, height: number): Rect => ({ x: r.x + x, y: r.y + y, width, height });
-    const gp = menuData.grandPrix.find((entry) => entry.id === m.grandPrix);
+    const gp = session.cupEntry;
     const random = !mobile && m.grandPrix === randomGrandPrixId;
-    const gpTitle = random ? tr("Random Grand Prix", "随机大奖赛") : sourceText(gp?.name ?? "Grand Prix");
+    const gpTitle = random ? tr("Random Grand Prix", "随机大奖赛") : session.customCup?.name ?? sourceText(gp?.name ?? "Grand Prix");
     const title = page === "gp_info" ? gpTitle : page === "touch_controls" ? tr("Touch Controls", "触控操作") : page === "karts" ? tr("Choose a Kart", "选择赛车") : page === "race_setup" ? sourceText("Race Setup") : page === "tracks_and_gp" ? tr("Choose a Track", "选择赛道") : sourceText(m.selectedTrack.name);
     spawn("mobile-page-surface", "node", "root", { ...position(rect(0, 0, r.width, page === "karts" ? 48 : r.height)), background: mobileSurface, borderRadius: 10 });
     text("mobile-page-title", title, rect(56, 0, r.width - 112, 42), 24, mobileText);
@@ -551,7 +572,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       host.focus(menuWidgetId(page, visible.find((item) => item.selected)?.id ?? visible[0]?.id ?? `track-section:${m.trackSection}`));
     } else if (page === "gp_info") {
       const tracks = (random ? m.randomTracks.map(({ id }) => id) : gp?.tracks ?? []).map((id) => menuData.tracks.find((track) => track.id === id)).filter((track) => !!track);
-      const playable = m.players === 1 && (random ? m.randomTracks : grandPrixCourses(m.grandPrix)).length >= 2;
+      const playable = m.players === 1 && session.cupRounds.length >= 2;
       const chooseAi = !mobile && m.raceMode === "time-trial" && playable;
       const left = r.width * 0.48, right = left + 16, column = r.width - right, footer = r.height - 52;
       const directionRow = !mobile && playable;
@@ -560,8 +581,12 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       if (tracks[0]) picture("gp-preview", tracks[0].image, rect(0, 50, left, Math.max(24, footer - 58 - 48 * extraRows)));
       const listHeight = footer - (chooseAi ? 150 : 106) - (savedCup ? 48 : 0);
       const count = Math.max(1, Math.floor(listHeight / 21));
-      const visible = random && tracks.length > count ? count - 1 : tracks.length;
-      const names = tracks.slice(0, visible).map((track, index) => `${index + 1}. ${sourceText(track.name)}`);
+      const visible = (random || session.customCup) && tracks.length > count ? count - 1 : tracks.length;
+      const names = tracks.slice(0, visible).map((track, index) => {
+        const round = session.customCup?.rounds[index];
+        const details = round ? ` · ${tr(`${m.grandPrixSprint ? 1 : round.laps} laps`, `${m.grandPrixSprint ? 1 : round.laps} 圈`)}` : "";
+        return `${index + 1}. ${sourceText(track.name)}${details}`;
+      });
       if (visible < tracks.length) names.push(tr(`+ ${tracks.length - visible} more tracks`, `另有 ${tracks.length - visible} 条赛道`));
       text("gp-tracks", names.join("\n"), rect(right, 52, column, listHeight), 16, mobileText, "left");
       if (random) {

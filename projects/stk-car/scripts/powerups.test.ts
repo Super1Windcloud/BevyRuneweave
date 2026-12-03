@@ -42,6 +42,19 @@ test("desktop bonus boxes favor catch-up items behind the leader and replace the
   assert.equal(mobile.pickups[0].cooldown, 7 - fixedStep);
 });
 
+test("desktop item weights sample the source field and rank curves and substitute early explosives", () => {
+  const rolls = Array.from({ length: 2000 }, (_, i) => (i + 0.5) / 2000);
+  const count = (field: number, rank: number, elapsed: number, kind: PowerupKind, stack = 1) =>
+    rolls.filter((roll) => { const item = bonusPowerup(roll, rank, field, elapsed); return item.kind === kind && item.count === stack; }).length;
+  // Solo weights 140:300:100 for gum, bowling and zipper.
+  assert.ok(Math.abs(count(1, 1, 0, "bowling") - 2000 * 300 / 540) <= 1);
+  assert.equal(count(1, 1, 0, "bowling", 3), 0);
+  assert.ok(count(4, 4, 15, "zipper", 3) > count(2, 2, 15, "zipper", 3));
+  assert.ok(count(4, 4, 15, "zipper", 3) > count(4, 2, 15, "zipper", 3));
+  assert.ok(count(4, 4, 14.99, "bowling") > count(4, 4, 15, "bowling"));
+  assert.equal(count(1, 1, 0, "bowling"), count(1, 1, 15, "bowling"));
+});
+
 test("one desktop item press consumes one charge even across collision substeps", () => {
   const race = setup(0); place(race.player, 20); race.player.speed = 25; equip(race.player, "zipper", 3);
   race.step(0.05, { ...fire, throttle: 1 });
@@ -134,17 +147,22 @@ test("bundled desktop races display the remapped fire key and retain rear aim un
       if (Math.abs(error) > 0.045) game.held.add(error > 0 ? "ArrowRight" : "ArrowLeft");
       game.frame();
     }
-    assert.equal(game.texts.get("item-hint"), "J: Bubblegum ×1");
-    assert.match(game.images.get("item-icon") ?? "", /bubblegum-icon\.png$/);
+    assert.equal(game.texts.get("item-hint"), "J: Bowling ball ×1");
+    assert.match(game.images.get("item-icon") ?? "", /bowling-icon\.png$/);
     game.held.clear();
     game.press("Space");
-    assert.equal(game.texts.get("item-hint"), "J: Bubblegum ×1");
+    assert.equal(game.texts.get("item-hint"), "J: Bowling ball ×1");
     if (rear) game.held.add("KeyB");
+    const [x, , z, pitch, yaw] = game.transforms.get("tux")!;
+    const heading = Math.atan2(-Math.sin(yaw), Math.cos(pitch) * Math.cos(yaw));
     game.press("KeyJ", 0);
     assert.ok(!game.models.has("powerup-1") && !game.models.has("powerup-shield-tux"));
     game.held.clear();
     for (let frame = 0; frame < 9; frame++) game.frame();
-    assert.equal(game.models.get(rear ? "powerup-1" : "powerup-shield-tux"), rear ? powerupModels.bubblegum : powerupModels.shield);
+    assert.equal(game.models.get("powerup-1"), powerupModels.bowling);
+    const [ballX, , ballZ] = game.transforms.get("powerup-1")!;
+    const offset = (ballX - x) * Math.sin(heading) - (ballZ - z) * Math.cos(heading);
+    assert.ok(rear ? offset < -1 : offset > 1);
     assert.equal(game.texts.get("item-hint"), "");
     game.press("Escape"); game.click("restart-race");
     assert.ok(!game.models.has("powerup-1") && !game.models.has("powerup-shield-tux"));
