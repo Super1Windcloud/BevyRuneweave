@@ -3,8 +3,8 @@ import type { SceneWalls } from "./scene-walls.js";
 
 export interface Vec3 { x: number; y: number; z: number; }
 export interface RouteNode { center: readonly number[]; width: number; }
-export interface Controls { throttle: number; steer: number; brake: boolean; drift: boolean; nitro: boolean; rescue: boolean; useItem: boolean; lookBack?: boolean; allowReverse?: boolean; driftDirection?: -1 | 0 | 1; }
-export interface RaceOptions { difficulty: number; aiCount: number; mode: "normal" | "time-trial"; kartId: string; }
+export interface Controls { throttle: number; steer: number; brake: boolean; drift: boolean; nitro: boolean; rescue: boolean; useItem: boolean; lookBack?: boolean; allowReverse?: boolean; driftDirection?: -1 | 0 | 1; acceleratePressed?: boolean; brakePressed?: boolean; }
+export interface RaceOptions { difficulty: number; aiCount: number; mode: "normal" | "time-trial"; kartId: string; desktopStart?: boolean; }
 export const nitroCapacity = 20;
 export interface Pose extends Vec3 { heading: number; pitch: number; roll?: number; }
 export interface Racer extends Pose {
@@ -33,6 +33,9 @@ export interface Racer extends Pose {
 export interface PickupPlacement { kind: string; position: readonly number[]; normal?: readonly number[]; }
 export interface Pickup extends PickupPlacement { cooldown: number; }
 export const fixedStep = 1 / 120;
+const clockTolerance = 1e-9;
+const startPenaltySeconds = 1;
+const startupBoostSeconds = 5;
 export const emptyControls = (): Controls => ({ throttle: 0, steer: 0, brake: false, drift: false, nitro: false, rescue: false, useItem: false });
 export const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value));
 export function engineMaxSpeed(kartId: string, difficulty: number): number {
@@ -126,13 +129,16 @@ export class Race {
   readonly pickups: Pickup[];
   readonly traps: { x: number; z: number; y: number; lifetime: number; owner: string }[] = [];
   phase: "ready" | "countdown" | "racing" | "finished" = "ready";
-  countdown = 3;
+  countdown: number;
   elapsed = 0;
   lapTime = 0;
   readonly lapTimes: number[] = [];
+  private startupBoost = 0;
+  private startupInputRecorded = false;
   constructor(readonly circuit: Circuit, pickups: readonly PickupPlacement[], readonly laps = 3,
     readonly options: RaceOptions = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" },
     private readonly sceneWalls?: SceneWalls) {
+    this.countdown = options.desktopStart ? 2 : 3;
     this.pickups = pickups.filter((pickup) => options.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
     const kartIds = [options.kartId, ...["tux", "pidgin", "wilber", "suzanne"].filter((id) => id !== options.kartId)];
     const count = options.mode === "time-trial" ? 1 : clamp(Math.floor(options.aiCount), 0, 3) + 1;
@@ -145,12 +151,32 @@ export class Race {
     });
   }
   get player(): Racer { return this.racers[0]; }
+  get startSignal(): "ready" | "set" | "go" | undefined {
+    if (this.phase === "countdown") return this.countdown > (this.options.desktopStart ? 1 + clockTolerance : 1.5) ? "ready" : "set";
+    return this.phase === "racing" && this.elapsed < (this.options.desktopStart ? 1 - clockTolerance : 1) ? "go" : undefined;
+  }
+  get startPenaltyActive(): boolean {
+    return !!this.options.desktopStart && this.player.falseStart && this.phase === "racing" && this.elapsed < startPenaltySeconds - clockTolerance;
+  }
   get rank(): number { return this.ranking.indexOf(this.player) + 1; }
   get ranking(): Racer[] {
     return [...this.racers].sort((a, b) => a.finishedAt !== null && b.finishedAt !== null ? a.finishedAt - b.finishedAt
       : a.finishedAt !== null ? -1 : b.finishedAt !== null ? 1 : b.progress - a.progress);
   }
   start(): void { if (this.phase === "ready") this.phase = "countdown"; }
+  recordStartInput(controls: Controls): void {
+    if (!this.options.desktopStart || this.phase !== "countdown") return;
+    const signal = this.startSignal;
+    const accelerating = controls.throttle > 0 || controls.acceleratePressed;
+    if (signal === "ready" && (accelerating || controls.brake || controls.brakePressed || controls.nitro)) this.player.falseStart = true;
+    if (!accelerating || this.startupInputRecorded) return;
+    this.startupInputRecorded = true;
+    const sinceSet = 1 - this.countdown;
+    if (signal !== "set" || sinceSet > 0.5 + clockTolerance || this.player.falseStart) return;
+    const { kartId } = this.player;
+    const multiplier = kartId === "wilber" ? 1 : kartId === "pidgin" ? 0.6 : 0.8;
+    this.startupBoost = (sinceSet <= 0.3 + clockTolerance ? 8 : 4) * multiplier;
+  }
   private startingPose(distance: number, lane: number) {
     const pose = this.circuit.sample(distance, lane);
     return { ...pose, roll: 0, ...this.surfacePose(pose, pose.y) };
@@ -178,16 +204,28 @@ export class Race {
   }
   private tick(dt: number, controls: Controls): void {
     if (this.phase === "countdown") {
-      if (controls.throttle > 0 && this.countdown > 0.2) this.player.falseStart = true;
+      if (this.options.desktopStart) {
+        this.recordStartInput(controls);
+        this.steer(this.player, dt, controls);
+      } else if (controls.throttle > 0 && this.countdown > 0.2) this.player.falseStart = true;
       this.countdown -= dt;
-      if (this.countdown <= 0) { this.phase = "racing"; if (this.player.falseStart) this.player.stun = 1; }
+      if (this.countdown <= (this.options.desktopStart ? clockTolerance : 0)) {
+        this.phase = "racing";
+        if (this.options.desktopStart) this.countdown = 0;
+        else if (this.player.falseStart) this.player.stun = 1;
+      }
       return;
     }
     if (this.phase !== "racing") return;
-    this.elapsed += dt;
     const player = this.player;
+    const playerControls = this.startPenaltyActive ? { ...controls, throttle: 0, brake: false, nitro: false, rescue: false } : controls;
+    if (this.options.desktopStart && this.elapsed === 0) {
+      if (playerControls.throttle > 0) player.speed += this.startupBoost;
+      else this.startupBoost = 0;
+    }
+    this.elapsed += dt;
     const previousLap = Math.floor(player.progress / this.circuit.length);
-    if (controls.rescue) this.rescue(player);
+    if (playerControls.rescue) this.rescue(player);
     const origins: { x: number; z: number }[] | undefined = this.sceneWalls ? [] : undefined;
     for (let i = 0; i < this.racers.length; i++) {
       const racer = this.racers[i];
@@ -196,7 +234,7 @@ export class Race {
       racer.wallImpact = Math.max(0, racer.wallImpact - dt);
       racer.boost = Math.max(0, racer.boost - dt);
       const origin = this.sceneWalls && { x: racer.x, z: racer.z };
-      if (i === 0) this.drive(racer, dt, controls);
+      if (i === 0) this.drive(racer, dt, playerControls);
       else this.driveAi(racer, i, dt);
       if (origin) this.hitSceneWall(racer, origin);
       this.updateRoad(racer, dt);
@@ -242,6 +280,15 @@ export class Race {
       racer.wallImpact = 0.16;
     }
   }
+  private steer(racer: Racer, dt: number, controls: Controls): void {
+    const steering = clamp(controls.steer, -1, 1);
+    if (controls.driftDirection !== undefined) {
+      // STK's digital steering returns to center faster than it turns toward full lock.
+      const centering = racer.steering !== 0 && Math.sign(steering) !== Math.sign(racer.steering);
+      const turnTime = centering ? 0.1 : Math.abs(racer.steering) <= 0.5 ? 0.17 : 0.28;
+      racer.steering += clamp(steering - racer.steering, -dt / turnTime, dt / turnTime);
+    } else racer.steering += (steering - racer.steering) * (1 - Math.exp(-dt * 12));
+  }
   private drive(racer: Racer, dt: number, controls: Controls): void {
     if (controls.useItem && racer.zipperCount > 0) { racer.zipperCount--; racer.boost = 3.5; racer.speed += 4.5; }
     if (controls.useItem && racer.item) {
@@ -249,18 +296,12 @@ export class Race {
       this.traps.push({ x, z, y: this.circuit.project(x, z, racer.segment).y, lifetime: 18, owner: racer.id });
       racer.item = false;
     }
-    if (!racer.startBoostApplied && controls.throttle > 0) {
+    if (!this.options.desktopStart && !racer.startBoostApplied && controls.throttle > 0) {
       racer.startBoostApplied = true;
       if (!racer.falseStart && this.elapsed <= 0.5) { racer.speed += this.elapsed <= 0.3 ? 8 : 4; racer.boost = 0.4; }
     }
-    const steering = clamp(controls.steer, -1, 1);
+    this.steer(racer, dt, controls);
     const keyboard = controls.driftDirection !== undefined;
-    if (keyboard) {
-      // STK's digital steering returns to center faster than it turns toward full lock.
-      const centering = racer.steering !== 0 && Math.sign(steering) !== Math.sign(racer.steering);
-      const turnTime = centering ? 0.1 : Math.abs(racer.steering) <= 0.5 ? 0.17 : 0.28;
-      racer.steering += clamp(steering - racer.steering, -dt / turnTime, dt / turnTime);
-    } else racer.steering += (steering - racer.steering) * (1 - Math.exp(-dt * 12));
     const drifting = controls.drift && (keyboard ? controls.driftDirection !== 0 : Math.abs(racer.steering) > 0.25) && racer.speed > 10;
     if (drifting) racer.driftCharge = Math.min(3, racer.driftCharge + dt);
     else {
@@ -271,9 +312,12 @@ export class Race {
     const light = racer.kartId === "wilber", heavy = racer.kartId === "pidgin";
     if (nitro) racer.nitro = Math.max(0, racer.nitro - dt * (light ? 1 : heavy ? 1.67 : 1.25));
     const boosting = nitro || racer.boost > 0;
+    // STK keeps the startup speed increase for five seconds and fades it over five more.
+    const startupFade = this.startupBoost ? clamp((2 * startupBoostSeconds - this.elapsed) / startupBoostSeconds, 0, 1) : 0;
     const baseSpeed = engineMaxSpeed(racer.kartId, this.options.difficulty);
-    const maxSpeed = racer.stun > 0 ? (racer.falseStart && this.elapsed < 1 ? 0 : 9) : baseSpeed + (boosting ? 5 : 0);
-    const acceleration = clamp(controls.throttle, -1, 1) * (boosting ? 17 : 11) - 0.07 * racer.speed;
+    const falseStartStun = !this.options.desktopStart && racer.falseStart && this.elapsed < 1;
+    const maxSpeed = racer.stun > 0 ? (falseStartStun ? 0 : 9) : baseSpeed + Math.max(boosting ? 5 : 0, 0.9 * this.startupBoost * startupFade);
+    const acceleration = clamp(controls.throttle, -1, 1) * (11 + (boosting ? 6 : 6 * startupFade)) - 0.07 * racer.speed;
     racer.speed = clamp(racer.speed + acceleration * dt, -8, Math.max(maxSpeed, racer.speed - 20 * dt));
     if (controls.brake) racer.speed = Math.max(controls.allowReverse === false ? 0 : -baseSpeed * 0.65 * (light ? 0.8 : heavy ? 0.7 : 0.75), racer.speed - 15 * dt);
     if (controls.throttle === 0) racer.speed *= Math.exp(-dt * 0.5);

@@ -51,21 +51,22 @@ export class PcSession {
   storySaveFailed = false;
   menu = new MenuState();
   menuHistory: { screen: Screen; page: string }[] = [];
+  constructor(private readonly mobile = false) {}
   get course() { return this.storyChapter?.course ?? this.grandPrix?.course ?? courseFor(this.settings.trackId) ?? defaultCourse; }
   get raceReverse(): boolean { return this.storyChapter ? !!this.storyChapter.reverse : !this.grandPrix && this.settings.reverse; }
   get bestKey(): string { return `pc-${this.course.id}-${this.settings.mode}-${this.settings.laps}-${this.settings.reverse ? "reverse" : "forward"}-${this.settings.difficulty}`; }
   createRace(course: Course, walls?: SceneWalls): Race {
-    const gp = this.grandPrix;
+    const gp = this.grandPrix, desktopStart = !this.mobile;
     const route = this.raceReverse ? [...course.route].reverse() : course.route;
     const chapter = this.storyChapter;
     if (chapter) {
       const { goal, difficulty } = chapter;
       return new Race(new Circuit(route), course.pickups, 1, { kartId: this.settings.kartId, difficulty, mode: goal.mode,
-        aiCount: goal.mode === "normal" ? goal.aiCount : 0 }, walls);
+        aiCount: goal.mode === "normal" ? goal.aiCount : 0, desktopStart }, walls);
     }
     const laps = gp ? (gp.sprint ? 1 : course.defaultLaps) : this.settings.laps;
     const options = gp ? { ...this.settings, mode: "normal" as const, aiCount: Math.max(1, this.settings.aiCount) } : this.settings;
-    return new Race(new Circuit(route), course.pickups, laps, options, walls);
+    return new Race(new Circuit(route), course.pickups, laps, { ...options, desktopStart }, walls);
   }
   start(): void {
     this.race = this.createRace(this.course, wallsForCourse(this.course.id, this.raceReverse));

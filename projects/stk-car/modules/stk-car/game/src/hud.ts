@@ -500,6 +500,8 @@ function mountRaceHud(session: PcSession, layout: Layout, mobile: boolean, chang
   image("lap-flag", "root", "ui/lap_flag.png", { position: "absolute", top: layout.top, right: layout.right + 115, width: 42, height: 42 });
   label("lap", "root", "", 30, { position: "absolute", top: layout.top + 3, right: layout.right });
   label("status", "root", "", 48, { position: "absolute", top: "30%", left: "43%" });
+  if (session.race.options.desktopStart) label("start-penalty", "root", "", 24,
+    { position: "absolute", top: "41%", left: "43%" });
   image("item-icon", "root", "ui/power.png", { position: "absolute", top: layout.top, left: "34%", width: 48, height: 48 });
   label("item-hint", "root", "", 16, { position: "absolute", top: layout.top + 50, left: "32%" });
   node("positions", "root", { position: "absolute", top: layout.top + (mobile ? 0 : 12), left: layout.left, flexDirection: mobile ? "row" : "column", gap: mobile ? 4 : 8 });
@@ -542,11 +544,20 @@ export function updateTouchControls(touch: TouchControls, layout: Layout): void 
 }
 export function updateHud(session: PcSession): void {
   const race = session.race, player = race.player;
+  const signal = race.startSignal;
+  const signalText = signal === "ready" ? tr("Ready!", "预备！") : signal === "set" ? tr("Set!", "准备！")
+    : signal === "go" ? tr("GO!", "开始！") : "";
   setLabel("lap", `${Math.min(race.laps, Math.floor(Math.max(0, player.progress) / race.circuit.length) + 1)} / ${race.laps}`, 30);
   setLabel("time", formatTime(race.elapsed), 25);
   setLabel("speed", `${Math.round(Math.abs(player.speed) * 3.6)}`, 29);
-  setLabel("status", race.phase === "countdown" ? race.countdown > 1.5 ? tr("Ready!", "预备！") : tr("Set!", "准备！")
-    : player.falseStart && race.elapsed < 1 ? tr("False start!", "抢跑！") : player.offRoad > 0.3 ? tr("Off Road", "驶离赛道") : player.driftCharge >= 1 ? tr("Turbo Ready", "加速就绪") : race.elapsed < 1 ? tr("GO!", "开始！") : "", 48);
+  setLabel("status", race.phase === "countdown" || signal === "go" && race.options.desktopStart ? signalText
+    : !race.options.desktopStart && player.falseStart && race.elapsed < 1 ? tr("False start!", "抢跑！")
+    : player.offRoad > 0.3 ? tr("Off Road", "驶离赛道")
+    : player.driftCharge >= 1 ? tr("Turbo Ready", "加速就绪") : signalText, 48);
+  if (race.options.desktopStart) {
+    const penalty = player.falseStart && (race.phase === "countdown" || race.startPenaltyActive);
+    setLabel("start-penalty", penalty ? tr("False start · 1 s penalty", "抢跑 · 罚时 1 秒") : "", 24);
+  }
   setLabel("item-hint", player.zipperCount > 0 ? `${dimensions.mobile ? tr("Fire: zipper", "道具：加速") : tr("Space: zipper", "空格：加速")} ×${player.zipperCount}` : player.item ? dimensions.mobile ? tr("Fire: banana", "道具：香蕉") : tr("Space: drop banana", "空格：放置香蕉") : "", 16);
   style("item-icon", { display: player.item || player.zipperCount > 0 ? "flex" : "none" });
   const itemPath = player.zipperCount > 0 ? "ui/zipper_collect.png" : "ui/banana.png";

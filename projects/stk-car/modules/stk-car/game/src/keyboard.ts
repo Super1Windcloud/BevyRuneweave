@@ -108,13 +108,13 @@ export class DesktopKeyboard {
     };
     const steer = this.steering.read(active(held, "steerLeft", "KeyA"), active(held, "steerRight", "KeyD"),
       active(pressed, "steerLeft", "KeyA"), active(pressed, "steerRight", "KeyD"));
-    const pedal = this.pedals.read(active(held, "brake", "KeyS"), active(held, "accelerate", "KeyW"),
-      active(pressed, "brake", "KeyS"), active(pressed, "accelerate", "KeyW"));
+    const brakePressed = active(pressed, "brake", "KeyS"), acceleratePressed = active(pressed, "accelerate", "KeyW");
+    const pedal = this.pedals.read(active(held, "brake", "KeyS"), active(held, "accelerate", "KeyW"), brakePressed, acceleratePressed);
     const drift = active(held, "drift");
     if (!drift) this.driftDirection = 0;
     else if (!this.driftDirection) this.driftDirection = steer;
     return {
-      steer, throttle: pedal > 0 ? 1 : 0, brake: pedal < 0,
+      steer, throttle: pedal > 0 ? 1 : 0, brake: pedal < 0, brakePressed, acceleratePressed,
       drift, driftDirection: this.driftDirection, nitro: pedal > 0 && active(held, "nitro"),
       lookBack: active(held, "lookBack"), useItem: active(pressed, "fire"), rescue: active(pressed, "rescue"),
     };

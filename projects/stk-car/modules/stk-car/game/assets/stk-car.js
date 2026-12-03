@@ -81,6 +81,9 @@
   // modules/stk-car/game/src/race.ts
   var nitroCapacity = 20;
   var fixedStep = 1 / 120;
+  var clockTolerance = 1e-9;
+  var startPenaltySeconds = 1;
+  var startupBoostSeconds = 5;
   var emptyControls = () => ({ throttle: 0, steer: 0, brake: false, drift: false, nitro: false, rescue: false, useItem: false });
   var clamp = (value, low, high) => Math.max(low, Math.min(high, value));
   function engineMaxSpeed(kartId, difficulty) {
@@ -181,6 +184,7 @@
       this.laps = laps;
       this.options = options;
       this.sceneWalls = sceneWalls;
+      this.countdown = options.desktopStart ? 2 : 3;
       this.pickups = pickups.filter((pickup) => options.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
       const kartIds = [options.kartId, ...["tux", "pidgin", "wilber", "suzanne"].filter((id) => id !== options.kartId)];
       const count = options.mode === "time-trial" ? 1 : clamp(Math.floor(options.aiCount), 0, 3) + 1;
@@ -221,12 +225,21 @@
     pickups;
     traps = [];
     phase = "ready";
-    countdown = 3;
+    countdown;
     elapsed = 0;
     lapTime = 0;
     lapTimes = [];
+    startupBoost = 0;
+    startupInputRecorded = false;
     get player() {
       return this.racers[0];
+    }
+    get startSignal() {
+      if (this.phase === "countdown") return this.countdown > (this.options.desktopStart ? 1 + clockTolerance : 1.5) ? "ready" : "set";
+      return this.phase === "racing" && this.elapsed < (this.options.desktopStart ? 1 - clockTolerance : 1) ? "go" : void 0;
+    }
+    get startPenaltyActive() {
+      return !!this.options.desktopStart && this.player.falseStart && this.phase === "racing" && this.elapsed < startPenaltySeconds - clockTolerance;
     }
     get rank() {
       return this.ranking.indexOf(this.player) + 1;
@@ -236,6 +249,19 @@
     }
     start() {
       if (this.phase === "ready") this.phase = "countdown";
+    }
+    recordStartInput(controls) {
+      if (!this.options.desktopStart || this.phase !== "countdown") return;
+      const signal = this.startSignal;
+      const accelerating = controls.throttle > 0 || controls.acceleratePressed;
+      if (signal === "ready" && (accelerating || controls.brake || controls.brakePressed || controls.nitro)) this.player.falseStart = true;
+      if (!accelerating || this.startupInputRecorded) return;
+      this.startupInputRecorded = true;
+      const sinceSet = 1 - this.countdown;
+      if (signal !== "set" || sinceSet > 0.5 + clockTolerance || this.player.falseStart) return;
+      const { kartId } = this.player;
+      const multiplier = kartId === "wilber" ? 1 : kartId === "pidgin" ? 0.6 : 0.8;
+      this.startupBoost = (sinceSet <= 0.3 + clockTolerance ? 8 : 4) * multiplier;
     }
     startingPose(distance, lane) {
       const pose = this.circuit.sample(distance, lane);
@@ -266,19 +292,28 @@
     }
     tick(dt, controls) {
       if (this.phase === "countdown") {
-        if (controls.throttle > 0 && this.countdown > 0.2) this.player.falseStart = true;
+        if (this.options.desktopStart) {
+          this.recordStartInput(controls);
+          this.steer(this.player, dt, controls);
+        } else if (controls.throttle > 0 && this.countdown > 0.2) this.player.falseStart = true;
         this.countdown -= dt;
-        if (this.countdown <= 0) {
+        if (this.countdown <= (this.options.desktopStart ? clockTolerance : 0)) {
           this.phase = "racing";
-          if (this.player.falseStart) this.player.stun = 1;
+          if (this.options.desktopStart) this.countdown = 0;
+          else if (this.player.falseStart) this.player.stun = 1;
         }
         return;
       }
       if (this.phase !== "racing") return;
-      this.elapsed += dt;
       const player = this.player;
+      const playerControls = this.startPenaltyActive ? { ...controls, throttle: 0, brake: false, nitro: false, rescue: false } : controls;
+      if (this.options.desktopStart && this.elapsed === 0) {
+        if (playerControls.throttle > 0) player.speed += this.startupBoost;
+        else this.startupBoost = 0;
+      }
+      this.elapsed += dt;
       const previousLap = Math.floor(player.progress / this.circuit.length);
-      if (controls.rescue) this.rescue(player);
+      if (playerControls.rescue) this.rescue(player);
       const origins = this.sceneWalls ? [] : void 0;
       for (let i = 0; i < this.racers.length; i++) {
         const racer = this.racers[i];
@@ -291,7 +326,7 @@
         racer.wallImpact = Math.max(0, racer.wallImpact - dt);
         racer.boost = Math.max(0, racer.boost - dt);
         const origin = this.sceneWalls && { x: racer.x, z: racer.z };
-        if (i === 0) this.drive(racer, dt, controls);
+        if (i === 0) this.drive(racer, dt, playerControls);
         else this.driveAi(racer, i, dt);
         if (origin) this.hitSceneWall(racer, origin);
         this.updateRoad(racer, dt);
@@ -340,6 +375,14 @@
         racer.wallImpact = 0.16;
       }
     }
+    steer(racer, dt, controls) {
+      const steering = clamp(controls.steer, -1, 1);
+      if (controls.driftDirection !== void 0) {
+        const centering = racer.steering !== 0 && Math.sign(steering) !== Math.sign(racer.steering);
+        const turnTime = centering ? 0.1 : Math.abs(racer.steering) <= 0.5 ? 0.17 : 0.28;
+        racer.steering += clamp(steering - racer.steering, -dt / turnTime, dt / turnTime);
+      } else racer.steering += (steering - racer.steering) * (1 - Math.exp(-dt * 12));
+    }
     drive(racer, dt, controls) {
       if (controls.useItem && racer.zipperCount > 0) {
         racer.zipperCount--;
@@ -351,20 +394,15 @@
         this.traps.push({ x, z, y: this.circuit.project(x, z, racer.segment).y, lifetime: 18, owner: racer.id });
         racer.item = false;
       }
-      if (!racer.startBoostApplied && controls.throttle > 0) {
+      if (!this.options.desktopStart && !racer.startBoostApplied && controls.throttle > 0) {
         racer.startBoostApplied = true;
         if (!racer.falseStart && this.elapsed <= 0.5) {
           racer.speed += this.elapsed <= 0.3 ? 8 : 4;
           racer.boost = 0.4;
         }
       }
-      const steering = clamp(controls.steer, -1, 1);
+      this.steer(racer, dt, controls);
       const keyboard2 = controls.driftDirection !== void 0;
-      if (keyboard2) {
-        const centering = racer.steering !== 0 && Math.sign(steering) !== Math.sign(racer.steering);
-        const turnTime = centering ? 0.1 : Math.abs(racer.steering) <= 0.5 ? 0.17 : 0.28;
-        racer.steering += clamp(steering - racer.steering, -dt / turnTime, dt / turnTime);
-      } else racer.steering += (steering - racer.steering) * (1 - Math.exp(-dt * 12));
       const drifting = controls.drift && (keyboard2 ? controls.driftDirection !== 0 : Math.abs(racer.steering) > 0.25) && racer.speed > 10;
       if (drifting) racer.driftCharge = Math.min(3, racer.driftCharge + dt);
       else {
@@ -375,9 +413,11 @@
       const light = racer.kartId === "wilber", heavy = racer.kartId === "pidgin";
       if (nitro) racer.nitro = Math.max(0, racer.nitro - dt * (light ? 1 : heavy ? 1.67 : 1.25));
       const boosting = nitro || racer.boost > 0;
+      const startupFade = this.startupBoost ? clamp((2 * startupBoostSeconds - this.elapsed) / startupBoostSeconds, 0, 1) : 0;
       const baseSpeed = engineMaxSpeed(racer.kartId, this.options.difficulty);
-      const maxSpeed = racer.stun > 0 ? racer.falseStart && this.elapsed < 1 ? 0 : 9 : baseSpeed + (boosting ? 5 : 0);
-      const acceleration = clamp(controls.throttle, -1, 1) * (boosting ? 17 : 11) - 0.07 * racer.speed;
+      const falseStartStun = !this.options.desktopStart && racer.falseStart && this.elapsed < 1;
+      const maxSpeed = racer.stun > 0 ? falseStartStun ? 0 : 9 : baseSpeed + Math.max(boosting ? 5 : 0, 0.9 * this.startupBoost * startupFade);
+      const acceleration = clamp(controls.throttle, -1, 1) * (11 + (boosting ? 6 : 6 * startupFade)) - 0.07 * racer.speed;
       racer.speed = clamp(racer.speed + acceleration * dt, -8, Math.max(maxSpeed, racer.speed - 20 * dt));
       if (controls.brake) racer.speed = Math.max(controls.allowReverse === false ? 0 : -baseSpeed * 0.65 * (light ? 0.8 : heavy ? 0.7 : 0.75), racer.speed - 15 * dt);
       if (controls.throttle === 0) racer.speed *= Math.exp(-dt * 0.5);
@@ -750,12 +790,8 @@
         active(pressed, "steerLeft", "KeyA"),
         active(pressed, "steerRight", "KeyD")
       );
-      const pedal = this.pedals.read(
-        active(held, "brake", "KeyS"),
-        active(held, "accelerate", "KeyW"),
-        active(pressed, "brake", "KeyS"),
-        active(pressed, "accelerate", "KeyW")
-      );
+      const brakePressed = active(pressed, "brake", "KeyS"), acceleratePressed = active(pressed, "accelerate", "KeyW");
+      const pedal = this.pedals.read(active(held, "brake", "KeyS"), active(held, "accelerate", "KeyW"), brakePressed, acceleratePressed);
       const drift = active(held, "drift");
       if (!drift) this.driftDirection = 0;
       else if (!this.driftDirection) this.driftDirection = steer;
@@ -763,6 +799,8 @@
         steer,
         throttle: pedal > 0 ? 1 : 0,
         brake: pedal < 0,
+        brakePressed,
+        acceleratePressed,
         drift,
         driftDirection: this.driftDirection,
         nitro: pedal > 0 && active(held, "nitro"),
@@ -889,7 +927,8 @@
     skid = false;
     phase = "";
     countdown = 0;
-    elapsed = 0;
+    race;
+    falseStart = false;
     nitroReserve = 0;
     item = false;
     stunned = false;
@@ -904,7 +943,7 @@
       this.skid = false;
       this.phase = "";
       this.clock = 0;
-      this.elapsed = 0;
+      this.race = void 0;
     }
     update(session2, dt) {
       const { settings, race, screen } = session2, player = race.player;
@@ -932,11 +971,19 @@
         this.paused = paused;
         audio_update("music", settings.musicVolume, 1, paused);
       }
-      if (inRace && race.elapsed < this.elapsed) this.phase = "";
+      if (inRace && this.race !== race) {
+        this.race = race;
+        this.phase = "";
+        this.falseStart = false;
+      }
       if (screen === "race") {
-        const count = Math.ceil(race.countdown);
+        const count = race.options.desktopStart ? race.startSignal === "ready" ? 2 : 1 : Math.ceil(race.countdown);
         if (race.phase === "countdown" && (this.phase !== "countdown" || count !== this.countdown)) menuSound("pre_start_race");
         if (race.phase === "racing" && this.phase === "countdown") menuSound("start_race");
+        if (race.options.desktopStart && player.falseStart && !this.falseStart) {
+          menuSound("locked");
+          this.falseStart = true;
+        }
         if (race.phase === "racing" && player.nitro > this.nitroReserve + 0.5) menuSound("energy_bar_full");
         if (player.item && !this.item) menuSound("grab_collectable");
         const impact = player.stun > 0 || player.wallImpact > 0;
@@ -950,7 +997,6 @@
         menuSound("race_finish");
         this.phase = "finished";
       }
-      this.elapsed = race.elapsed;
       const loop = (id, active, source2, gain, speed) => {
         if (active && !this[id]) audio_play(id, `audio/sfx/${source2}.ogg`, true, settings.sfxVolume * gain);
         if (!active && this[id]) audio_stop(id);
@@ -3200,6 +3246,13 @@
     image("lap-flag", "root", "ui/lap_flag.png", { position: "absolute", top: layout2.top, right: layout2.right + 115, width: 42, height: 42 });
     label("lap", "root", "", 30, { position: "absolute", top: layout2.top + 3, right: layout2.right });
     label("status", "root", "", 48, { position: "absolute", top: "30%", left: "43%" });
+    if (session2.race.options.desktopStart) label(
+      "start-penalty",
+      "root",
+      "",
+      24,
+      { position: "absolute", top: "41%", left: "43%" }
+    );
     image("item-icon", "root", "ui/power.png", { position: "absolute", top: layout2.top, left: "34%", width: 48, height: 48 });
     label("item-hint", "root", "", 16, { position: "absolute", top: layout2.top + 50, left: "32%" });
     node("positions", "root", { position: "absolute", top: layout2.top + (mobile2 ? 0 : 12), left: layout2.left, flexDirection: mobile2 ? "row" : "column", gap: mobile2 ? 4 : 8 });
@@ -3245,10 +3298,16 @@
   }
   function updateHud(session2) {
     const race = session2.race, player = race.player;
+    const signal = race.startSignal;
+    const signalText = signal === "ready" ? tr("Ready!", "\u9884\u5907\uFF01") : signal === "set" ? tr("Set!", "\u51C6\u5907\uFF01") : signal === "go" ? tr("GO!", "\u5F00\u59CB\uFF01") : "";
     setLabel("lap", `${Math.min(race.laps, Math.floor(Math.max(0, player.progress) / race.circuit.length) + 1)} / ${race.laps}`, 30);
     setLabel("time", formatTime(race.elapsed), 25);
     setLabel("speed", `${Math.round(Math.abs(player.speed) * 3.6)}`, 29);
-    setLabel("status", race.phase === "countdown" ? race.countdown > 1.5 ? tr("Ready!", "\u9884\u5907\uFF01") : tr("Set!", "\u51C6\u5907\uFF01") : player.falseStart && race.elapsed < 1 ? tr("False start!", "\u62A2\u8DD1\uFF01") : player.offRoad > 0.3 ? tr("Off Road", "\u9A76\u79BB\u8D5B\u9053") : player.driftCharge >= 1 ? tr("Turbo Ready", "\u52A0\u901F\u5C31\u7EEA") : race.elapsed < 1 ? tr("GO!", "\u5F00\u59CB\uFF01") : "", 48);
+    setLabel("status", race.phase === "countdown" || signal === "go" && race.options.desktopStart ? signalText : !race.options.desktopStart && player.falseStart && race.elapsed < 1 ? tr("False start!", "\u62A2\u8DD1\uFF01") : player.offRoad > 0.3 ? tr("Off Road", "\u9A76\u79BB\u8D5B\u9053") : player.driftCharge >= 1 ? tr("Turbo Ready", "\u52A0\u901F\u5C31\u7EEA") : signalText, 48);
+    if (race.options.desktopStart) {
+      const penalty = player.falseStart && (race.phase === "countdown" || race.startPenaltyActive);
+      setLabel("start-penalty", penalty ? tr("False start \xB7 1 s penalty", "\u62A2\u8DD1 \xB7 \u7F5A\u65F6 1 \u79D2") : "", 24);
+    }
     setLabel("item-hint", player.zipperCount > 0 ? `${dimensions.mobile ? tr("Fire: zipper", "\u9053\u5177\uFF1A\u52A0\u901F") : tr("Space: zipper", "\u7A7A\u683C\uFF1A\u52A0\u901F")} \xD7${player.zipperCount}` : player.item ? dimensions.mobile ? tr("Fire: banana", "\u9053\u5177\uFF1A\u9999\u8549") : tr("Space: drop banana", "\u7A7A\u683C\uFF1A\u653E\u7F6E\u9999\u8549") : "", 16);
     style("item-icon", { display: player.item || player.zipperCount > 0 ? "flex" : "none" });
     const itemPath = player.zipperCount > 0 ? "ui/zipper_collect.png" : "ui/banana.png";
@@ -3800,6 +3859,10 @@
     return defaults2;
   }
   var PcSession = class {
+    constructor(mobile2 = false) {
+      this.mobile = mobile2;
+    }
+    mobile;
     screen = "main";
     returnScreen = "main";
     settings = defaultSettings();
@@ -3827,7 +3890,7 @@
       return `pc-${this.course.id}-${this.settings.mode}-${this.settings.laps}-${this.settings.reverse ? "reverse" : "forward"}-${this.settings.difficulty}`;
     }
     createRace(course, walls) {
-      const gp = this.grandPrix;
+      const gp = this.grandPrix, desktopStart = !this.mobile;
       const route = this.raceReverse ? [...course.route].reverse() : course.route;
       const chapter = this.storyChapter;
       if (chapter) {
@@ -3836,12 +3899,13 @@
           kartId: this.settings.kartId,
           difficulty,
           mode: goal.mode,
-          aiCount: goal.mode === "normal" ? goal.aiCount : 0
+          aiCount: goal.mode === "normal" ? goal.aiCount : 0,
+          desktopStart
         }, walls);
       }
       const laps = gp ? gp.sprint ? 1 : course.defaultLaps : this.settings.laps;
       const options = gp ? { ...this.settings, mode: "normal", aiCount: Math.max(1, this.settings.aiCount) } : this.settings;
-      return new Race(new Circuit(route), course.pickups, laps, options, walls);
+      return new Race(new Circuit(route), course.pickups, laps, { ...options, desktopStart }, walls);
     }
     start() {
       this.race = this.createRace(this.course, wallsForCourse(this.course.id, this.raceReverse));
@@ -4084,10 +4148,10 @@
 
   // modules/stk-car/game/src/stk-car.ts
   var callbacks = globalThis;
-  var session = new PcSession();
+  var mobile = ["android", "ios"].includes(app_platform());
+  var session = new PcSession(mobile);
   var touch = new TouchControls();
   var keyboard = new DesktopKeyboard();
-  var mobile = ["android", "ios"].includes(app_platform());
   var profiler = new FrameProfiler();
   var sound = new GameAudio();
   var showPerformance = !mobile;
@@ -4417,7 +4481,7 @@
     for (const racer of race.racers) {
       const pose = interpolate(racer, alpha);
       const kart = trackData.karts.find((kart2) => kart2.id === racer.kartId);
-      const lean = racer.stun > 0 && !racer.falseStart ? Math.sin(race.elapsed * 20) * 0.2 : -racer.steering * Math.min(0.09, Math.abs(racer.speed) * 3e-3);
+      const lean = racer.stun > 0 && (!racer.falseStart || race.options.desktopStart) ? Math.sin(race.elapsed * 20) * 0.2 : -racer.steering * Math.min(0.09, Math.abs(racer.speed) * 3e-3);
       const frame = kartFrame(pose, lean, -kartModelBounds(racer.kartId).min[1]);
       scene_set_transform_3d(racer.id, frame.position.x, frame.position.y, frame.position.z, ...frame.rotation, 1);
       for (let i = 0; i < kart.wheels.length; i++) {
@@ -4566,18 +4630,20 @@
       return;
     }
     if (!mobile && previousScreen2 !== "race") return;
-    const controls = mobile ? readTouchControls(touch, layout, wasd, { race: session.race, steeringAssist: steeringAssist2 }) : keyboard.read(bindings, wasd, input_key_pressed, input_key_just_pressed);
+    const race = session.race, startSignal = race.startSignal, falseStart = race.player.falseStart;
+    const controls = mobile ? readTouchControls(touch, layout, wasd, { race, steeringAssist: steeringAssist2 }) : keyboard.read(bindings, wasd, input_key_pressed, input_key_just_pressed);
     lookBack = controls.lookBack ?? false;
     if (mobile) updateTouchControls(touch, layout);
-    if (session.race.phase === "racing") {
+    if (race.phase === "racing") {
       pendingItem ||= controls.useItem;
       pendingRescue ||= controls.rescue;
     }
     accumulator += dt;
+    if (accumulator < fixedStep) race.recordStartInput(controls);
     while (accumulator >= fixedStep) {
       controls.useItem = pendingItem;
       controls.rescue = pendingRescue;
-      session.race.step(fixedStep, controls);
+      race.step(fixedStep, controls);
       pendingItem = false;
       pendingRescue = false;
       accumulator -= fixedStep;
@@ -4599,7 +4665,7 @@
     }
     render(accumulator / fixedStep, dt);
     uiClock += dt;
-    if (uiClock >= 0.1) {
+    if (uiClock >= 0.1 || race.options.desktopStart && (startSignal !== race.startSignal || falseStart !== race.player.falseStart)) {
       uiClock = 0;
       updateHud(session);
     }

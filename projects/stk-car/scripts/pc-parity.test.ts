@@ -16,7 +16,7 @@ test("PC keys match STK KeyboardConfig, separating fire, drift, nitro and revers
   const held = new Set(["ArrowUp", "ArrowRight", "KeyN", "KeyV", "KeyB"]), pressed = new Set(["Space", "Backspace"]);
   const keyboard = new DesktopKeyboard(), bindings = defaultBindings();
   const input = keyboard.read(bindings, false, (key) => held.has(key), (key) => pressed.has(key));
-  assert.deepEqual(input, { throttle: 1, steer: 1, brake: false, drift: true, driftDirection: 1, nitro: true, rescue: true, useItem: true, lookBack: true });
+  assert.deepEqual(input, { throttle: 1, steer: 1, brake: false, brakePressed: false, acceleratePressed: false, drift: true, driftDirection: 1, nitro: true, rescue: true, useItem: true, lookBack: true });
   const old = keyboard.read(bindings, false, (key) => ["Space", "ShiftLeft", "KeyS"].includes(key), () => false);
   assert.equal(old.drift, false); assert.equal(old.nitro, false); assert.equal(old.throttle, 0); assert.equal(old.brake, false);
   assert.equal(keyboard.read(bindings, false, (key) => key === "ArrowDown", () => false).brake, true);
@@ -233,6 +233,110 @@ test("countdown forbids early acceleration and down brakes before reversing", ()
   assert.ok(race.player.speed > 0 && race.player.speed < 10); assert.ok(race.player.progress >= progress);
   for (let i = 0; i < 180; i++) race.step(fixedStep, { ...emptyControls(), brake: true });
   assert.ok(race.player.speed < 0);
+});
+function desktopStart(kartId = "tux", aiCount = 0): Race {
+  const race = new Race(circuit, [], 3, { difficulty: 1, aiCount, kartId, mode: "normal", desktopStart: true });
+  race.start();
+  return race;
+}
+function advanceStart(race: Race, ticks: number, controls = emptyControls()): void {
+  for (let i = 0; i < ticks; i++) race.step(fixedStep, controls);
+}
+test("PC Ready and Set last one second each, and the race clock starts at Go", () => {
+  const race = desktopStart();
+  advanceStart(race, 119, { ...emptyControls(), steer: 1, driftDirection: 0 });
+  assert.equal(race.startSignal, "ready");
+  assert.equal(race.elapsed, 0);
+  assert.ok(race.player.steering > 0);
+  advanceStart(race, 1);
+  assert.equal(race.startSignal, "set");
+  advanceStart(race, 119);
+  assert.equal(race.startSignal, "set");
+  assert.equal(race.player.speed, 0);
+  advanceStart(race, 1);
+  assert.equal(race.startSignal, "go");
+  assert.equal(race.elapsed, 0);
+  advanceStart(race, 1);
+  assert.equal(race.elapsed, fixedStep);
+});
+test("PC startup boost uses the first Set press, both timing windows and each kart class", () => {
+  const throttle = { ...emptyControls(), throttle: 1 };
+  const trials = [
+    { kart: "tux", afterSet: 0, gain: 6.4 },
+    { kart: "wilber", afterSet: 36, gain: 8 },
+    { kart: "tux", afterSet: 37, gain: 3.2 },
+    { kart: "pidgin", afterSet: 60, gain: 2.4 },
+    { kart: "suzanne", afterSet: 61, gain: 0 },
+    { kart: "tux", afterSet: 120, gain: 0 },
+  ];
+  for (const { kart, afterSet, gain } of trials) {
+    const race = desktopStart(kart);
+    advanceStart(race, 120 + afterSet);
+    advanceStart(race, 120 - afterSet, throttle);
+    assert.equal(race.player.falseStart, false);
+    assert.equal(race.player.speed, 0);
+    advanceStart(race, 1, throttle);
+    const expected = gain + ((gain > 0 ? 17 : 11) - 0.07 * gain) * fixedStep;
+    assert.ok(Math.abs(race.player.speed - expected) < 1e-8, `${kart}, ${afterSet} ticks after Set`);
+  }
+  const released = desktopStart();
+  advanceStart(released, 120);
+  released.recordStartInput({ ...emptyControls(), acceleratePressed: true });
+  advanceStart(released, 121);
+  advanceStart(released, 1, throttle);
+  assert.equal(released.player.speed, 11 * fixedStep);
+  const pressedAgain = desktopStart();
+  advanceStart(pressedAgain, 120);
+  pressedAgain.recordStartInput({ ...emptyControls(), acceleratePressed: true });
+  advanceStart(pressedAgain, 70);
+  advanceStart(pressedAgain, 51, throttle);
+  assert.ok(pressedAgain.player.speed > 6.4, "a later press before Go must not overwrite the first timed press");
+});
+test("PC Ready penalties last one race second and leave the opponents running", () => {
+  for (const pedal of [{ throttle: 1 }, { brake: true }, { brakePressed: true }]) {
+    const race = desktopStart("tux", 1);
+    advanceStart(race, 1, { ...emptyControls(), ...pedal });
+    assert.equal(race.player.falseStart, true);
+    advanceStart(race, 239);
+    assert.equal(race.startPenaltyActive, true);
+    advanceStart(race, 60, { ...emptyControls(), throttle: 1 });
+    advanceStart(race, 60, { ...emptyControls(), brake: true });
+    assert.equal(race.player.speed, 0);
+    assert.equal(race.startPenaltyActive, false);
+    assert.ok(race.racers[1].speed > 0);
+    advanceStart(race, 1, { ...emptyControls(), throttle: 1 });
+    assert.equal(race.player.speed, 11 * fixedStep);
+  }
+  const race = desktopStart();
+  advanceStart(race, 120);
+  advanceStart(race, 120, { ...emptyControls(), brake: true });
+  assert.equal(race.player.falseStart, false);
+});
+test("bundled PC countdown shows both signals, reports a short false-start press and pauses its clock", () => {
+  const game = load("en-US", "windows");
+  for (let i = 0; i < 3; i++) game.press("Enter");
+  game.click("gui:tracks_and_gp:track:lighthouse"); game.press("Enter");
+  assert.equal(game.texts.get("status"), "Ready!");
+  const sounds = (name: string) => [...game.voices.values()].filter((voice) => voice.path.endsWith(`/${name}.ogg`)).length;
+  assert.equal(sounds("pre_start_race"), 1);
+  game.held.add("ArrowDown"); game.frame(fixedStep / 2); game.held.delete("ArrowDown");
+  assert.equal(game.texts.get("start-penalty"), "False start · 1 s penalty");
+  assert.equal(sounds("locked"), 1);
+  game.press("Escape");
+  for (let i = 0; i < 40; i++) game.frame(0.1);
+  game.press("Escape");
+  assert.equal(game.texts.get("status"), "Ready!");
+  assert.equal(sounds("pre_start_race"), 1);
+  for (let i = 0; i < 60; i++) game.frame();
+  assert.equal(game.texts.get("status"), "Set!");
+  assert.equal(sounds("pre_start_race"), 2);
+  for (let i = 0; i < 60; i++) game.frame();
+  assert.equal(game.texts.get("status"), "GO!");
+  assert.equal(sounds("start_race"), 1);
+  assert.equal(game.texts.get("start-penalty"), "False start · 1 s penalty");
+  for (let i = 0; i < 60; i++) game.frame();
+  assert.equal(game.texts.get("start-penalty"), "");
+  assert.equal(sounds("locked"), 1);
 });
 test("source hierarchy composes rotation and nonuniform scale without inheriting LOD prototype offsets", () => {
   const document = parseXml(`<?xml version="1.0"?><scene><!-- ignored --><object name="a'b" xyz='1 2 3'/></scene>`);

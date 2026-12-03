@@ -18,14 +18,15 @@ export class GameAudio {
   private skid = false;
   private phase = "";
   private countdown = 0;
-  private elapsed = 0;
+  private race?: PcSession["race"];
+  private falseStart = false;
   private nitroReserve = 0;
   private item = false;
   private stunned = false;
   private clock = 0;
   private stateClock = 0;
   private reported = "";
-  reset(): void { audio_clear(); this.music = ""; this.engine = false; this.nitro = false; this.skid = false; this.phase = ""; this.clock = 0; this.elapsed = 0; }
+  reset(): void { audio_clear(); this.music = ""; this.engine = false; this.nitro = false; this.skid = false; this.phase = ""; this.clock = 0; this.race = undefined; }
   update(session: PcSession, dt: number): void {
     const { settings, race, screen } = session, player = race.player;
     effectVolume = settings.sfxVolume;
@@ -47,18 +48,18 @@ export class GameAudio {
       this.musicVolume = settings.musicVolume; this.paused = paused;
       audio_update("music", settings.musicVolume, 1, paused);
     }
-    if (inRace && race.elapsed < this.elapsed) this.phase = "";
+    if (inRace && this.race !== race) { this.race = race; this.phase = ""; this.falseStart = false; }
     if (screen === "race") {
-      const count = Math.ceil(race.countdown);
+      const count = race.options.desktopStart ? (race.startSignal === "ready" ? 2 : 1) : Math.ceil(race.countdown);
       if (race.phase === "countdown" && (this.phase !== "countdown" || count !== this.countdown)) menuSound("pre_start_race");
       if (race.phase === "racing" && this.phase === "countdown") menuSound("start_race");
+      if (race.options.desktopStart && player.falseStart && !this.falseStart) { menuSound("locked"); this.falseStart = true; }
       if (race.phase === "racing" && player.nitro > this.nitroReserve + 0.5) menuSound("energy_bar_full");
       if (player.item && !this.item) menuSound("grab_collectable");
       const impact = player.stun > 0 || player.wallImpact > 0;
       if (impact && !this.stunned) menuSound("crash");
       this.countdown = count; this.phase = race.phase; this.nitroReserve = player.nitro; this.item = player.item; this.stunned = impact;
     } else if (screen === "finished" && this.phase !== "finished") { menuSound("race_finish"); this.phase = "finished"; }
-    this.elapsed = race.elapsed;
     const loop = (id: "engine" | "nitro" | "skid", active: boolean, source: string, gain: number, speed: number) => {
       if (active && !this[id]) audio_play(id, `audio/sfx/${source}.ogg`, true, settings.sfxVolume * gain);
       if (!active && this[id]) audio_stop(id);

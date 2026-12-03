@@ -16,10 +16,10 @@ import { Weather, weatherModel } from "./weather.js";
 import { parseStoryProgress, storyStorageKey } from "./story.js";
 
 const callbacks = globalThis as unknown as RuneweaveCallbacks;
-const session = new PcSession();
+const mobile = ["android", "ios"].includes(app_platform());
+const session = new PcSession(mobile);
 const touch = new TouchControls();
 let keyboard = new DesktopKeyboard();
-const mobile = ["android", "ios"].includes(app_platform());
 const profiler = new FrameProfiler();
 const sound = new GameAudio();
 let showPerformance = !mobile;
@@ -310,7 +310,8 @@ function render(alpha: number, dt: number): void {
   for (const racer of race.racers) {
     const pose = interpolate(racer, alpha);
     const kart = trackData.karts.find((kart) => kart.id === racer.kartId)!;
-    const lean = racer.stun > 0 && !racer.falseStart ? Math.sin(race.elapsed * 20) * 0.2 : -racer.steering * Math.min(0.09, Math.abs(racer.speed) * 0.003);
+    const lean = racer.stun > 0 && (!racer.falseStart || race.options.desktopStart)
+      ? Math.sin(race.elapsed * 20) * 0.2 : -racer.steering * Math.min(0.09, Math.abs(racer.speed) * 0.003);
     const frame = kartFrame(pose, lean, -kartModelBounds(racer.kartId).min[1]);
     scene_set_transform_3d(racer.id, frame.position.x, frame.position.y, frame.position.z, ...frame.rotation, 1);
     for (let i = 0; i < kart.wheels.length; i++) {
@@ -415,16 +416,18 @@ function updateGame(frameDt: number): void {
     return;
   }
   if (!mobile && previousScreen !== "race") return;
+  const race = session.race, startSignal = race.startSignal, falseStart = race.player.falseStart;
   const controls = mobile
-    ? readTouchControls(touch, layout, wasd, { race: session.race, steeringAssist })
+    ? readTouchControls(touch, layout, wasd, { race, steeringAssist })
     : keyboard.read(bindings, wasd, input_key_pressed, input_key_just_pressed);
   lookBack = controls.lookBack ?? false;
   if (mobile) updateTouchControls(touch, layout);
-  if (session.race.phase === "racing") { pendingItem ||= controls.useItem; pendingRescue ||= controls.rescue; }
+  if (race.phase === "racing") { pendingItem ||= controls.useItem; pendingRescue ||= controls.rescue; }
   accumulator += dt;
+  if (accumulator < fixedStep) race.recordStartInput(controls);
   while (accumulator >= fixedStep) {
     controls.useItem = pendingItem; controls.rescue = pendingRescue;
-    session.race.step(fixedStep, controls); pendingItem = false; pendingRescue = false; accumulator -= fixedStep;
+    race.step(fixedStep, controls); pendingItem = false; pendingRescue = false; accumulator -= fixedStep;
     if (session.race.phase === "finished") {
       if (session.storyChapter) session.finishStoryRace();
       else if (session.grandPrix) session.grandPrix.scoreRound(session.race);
@@ -440,7 +443,9 @@ function updateGame(frameDt: number): void {
     }
   }
   render(accumulator / fixedStep, dt); uiClock += dt;
-  if (uiClock >= 0.1) { uiClock = 0; updateHud(session); }
+  if (uiClock >= 0.1 || race.options.desktopStart && (startSignal !== race.startSignal || falseStart !== race.player.falseStart)) {
+    uiClock = 0; updateHud(session);
+  }
 }
 callbacks.on_update = (frameDt) => {
   profiler.begin(Date.now());
