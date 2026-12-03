@@ -4,6 +4,7 @@ import { optionPages, optionTabs, trackSections } from "./menu-state.js";
 import type { PcSession, Screen } from "./session.js";
 import { courseFor, courses } from "./courses.js";
 import { bindingConflict, isKeyAction, sensedKey } from "./keyboard.js";
+import { resetCameraProfile } from "./camera-settings.js";
 
 function bindingAction(session: PcSession) {
   const dialog = session.menu.dialog;
@@ -126,7 +127,17 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
   else if (id.startsWith("tab_new_") || id === "tab_existing_online" || id === "tab_offline") m.values["account-mode"] = id;
   else if (id === "next" && page === "register") popup("registration_terms", sourceText("Terms and Agreement"));
   else if (id === "custom" && page === "options_video") popup("custom_video_settings", sourceText("Graphics Settings"));
-  else if (id === "custom_camera") popup("custom_camera_settings", sourceText("Camera Settings"));
+  else if (id === "custom_camera") {
+    popup("custom_camera_settings", sourceText("Camera Settings"));
+    const camera = session.settings.camera;
+    if (!mobile) m.cameraDraft = { ...camera.profiles[camera.preset] };
+  } else if (page === "custom_camera_settings" && m.cameraDraft && id === "reset") {
+    m.cameraDraft = resetCameraProfile(session.settings.camera);
+  } else if (page === "custom_camera_settings" && m.cameraDraft && id === "apply") {
+    const camera = session.settings.camera;
+    camera.profiles[camera.preset] = m.cameraDraft;
+    m.close();
+  }
   else if (id === "device:keyboard") m.show("options_device");
   else if (id === "device:touch") go("touch_controls");
   else if (page === "touch_controls" && id === "steering-assist") session.settings.steeringAssist = !session.settings.steeringAssist;

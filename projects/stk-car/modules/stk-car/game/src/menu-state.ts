@@ -2,6 +2,7 @@ import { menuData } from "./menu-data.js";
 import { sourceText, tr } from "./localization.js";
 import type { PcSession } from "./session.js";
 import { defaultCourse } from "./courses.js";
+import { cameraPresets, cameraRanges, isCameraOption, type CameraPreset, type CameraProfile } from "./camera-settings.js";
 
 export interface MenuDialog { page: string; title: string; purpose?: string; }
 export interface MenuChoice { value: string | number; label: string; }
@@ -12,14 +13,11 @@ const settingRanges: Record<string, MenuRange> = {
   sfx_volume: { min: 0, max: 10 },
   scale_rtts: { min: renderScales[0], max: renderScales.at(-1)! },
   font_size: { min: 50, max: 150, step: 10 },
-  fov: { min: 75, max: 115 },
-  camera_distance: { min: 0.05, max: 20, step: 0.05 },
-  camera_angle: { min: 0, max: 80 },
-  smooth_position: { min: 0, max: 0.5, step: 0.005 },
-  smooth_rotation: { min: 0, max: 0.5, step: 0.005 },
-  backward_camera_distance: { min: 0.05, max: 20, step: 0.05 },
-  backward_camera_angle: { min: 0, max: 80 },
 };
+export function cameraPresetLabel(preset: CameraPreset): string {
+  const labels = { custom: tr("Custom", "自定义"), standard: tr("Standard", "标准"), drone: tr("Drone chase", "无人机跟随") };
+  return labels[preset];
+}
 export const optionPages = ["options_general", "options_display", "options_video", "options_audio", "options_ui", "user_screen_tab", "options_input", "options_language"];
 export const optionTabs = ["tab_general", "tab_display", "tab_video", "tab_audio", "tab_ui", "tab_players", "tab_controls", "tab_language"];
 export const modeChoices = [
@@ -35,6 +33,7 @@ export class MenuState {
   fields: Record<string, string> = {};
   editing = "";
   bindingKey: string | undefined;
+  cameraDraft: CameraProfile | undefined;
   status = "";
   track = defaultCourse.id;
   grandPrix = menuData.grandPrix[0]?.id ?? "";
@@ -51,8 +50,8 @@ export class MenuState {
   draftName = "";
   selectedRow = 0;
   show(page: string): void { this.page = page; this.status = ""; this.editing = ""; }
-  popup(page: string, title: string, purpose = ""): void { this.dialog = { page, title, purpose }; this.editing = ""; this.bindingKey = undefined; this.status = ""; }
-  close(): void { this.dialog = null; this.editing = ""; this.bindingKey = undefined; this.status = ""; }
+  popup(page: string, title: string, purpose = ""): void { this.close(); this.dialog = { page, title, purpose }; }
+  close(): void { this.dialog = null; this.editing = ""; this.bindingKey = undefined; this.cameraDraft = undefined; this.status = ""; }
   get activePage(): string { return this.dialog?.page ?? this.page; }
   get selectedTrack() { return menuData.tracks.find((track) => track.id === this.track) ?? menuData.tracks.find((track) => track.id === "lighthouse")!; }
   key(id: string): string { return `${this.activePage}:${id}`; }
@@ -83,6 +82,7 @@ export class MenuState {
     return (options[id] ?? []).map((value) => ({ value, label: sourceText(value) }));
   }
   number(id: string, session: PcSession): number {
+    if (this.cameraDraft && isCameraOption(id)) return this.cameraDraft[id];
     if (id === "music_volume") return Math.round(session.settings.musicVolume * 10);
     if (id === "sfx_volume") return Math.round(session.settings.sfxVolume * 10);
     if (id === "target-value-spinner" || id === "laps") return session.settings.laps;
@@ -96,9 +96,15 @@ export class MenuState {
     return Number(this.values[this.key(id)] ?? defaults[id] ?? 0);
   }
   range(id: string, attributes: Record<string, string>): MenuRange {
+    if (isCameraOption(id)) return cameraRanges[id];
     return settingRanges[id] ?? { min: Number(attributes.min_value ?? 0), max: Number(attributes.max_value ?? 10) };
   }
-  adjust(id: string, direction: -1 | 1, session: PcSession, { min, max, step = 1 }: MenuRange): void {
+  adjust(id: string, direction: -1 | 1, session: PcSession, { min, max, step = 1 }: MenuRange, mobile: boolean): void {
+    if (!mobile && id === "camera_preset") {
+      const camera = session.settings.camera, index = cameraPresets.indexOf(camera.preset);
+      camera.preset = cameraPresets[(index + direction + cameraPresets.length) % cameraPresets.length];
+      return;
+    }
     const choices = this.choices(id);
     if (choices.length) {
       const current = this.values[this.key(id)] ?? choices[0].value, index = choices.findIndex((choice) => choice.value === current);
@@ -111,12 +117,14 @@ export class MenuState {
       ? (direction === 1 ? renderScales.find((value) => value > current) : renderScales.findLast((value) => value < current)) ?? current
       : Number((current + direction * step).toFixed(3));
     const value = Math.max(min, Math.min(max, next));
-    if (id === "music_volume") session.settings.musicVolume = value / 10;
+    if (this.cameraDraft && isCameraOption(id)) this.cameraDraft[id] = value;
+    else if (id === "music_volume") session.settings.musicVolume = value / 10;
     else if (id === "sfx_volume") session.settings.sfxVolume = value / 10;
     else if (id === "target-value-spinner" || id === "laps") session.settings.laps = value;
     else { this.values[this.key(id)] = value; if (id === "ai-spinner" && value <= 3) session.settings.aiCount = value; }
   }
-  display(id: string, session: PcSession): string {
+  display(id: string, session: PcSession, mobile: boolean): string {
+    if (!mobile && id === "camera_preset") return cameraPresetLabel(session.settings.camera.preset);
     const choices = this.choices(id);
     if (choices.length) { const value = this.values[this.key(id)] ?? choices[0].value; return choices.find((choice) => choice.value === value)?.label ?? `${value}`; }
     const value = this.number(id, session);

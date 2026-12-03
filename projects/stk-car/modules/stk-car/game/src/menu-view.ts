@@ -4,7 +4,7 @@ import { resources } from "./resources.js";
 import { menuData } from "./menu-data.js";
 import type { GuiNode } from "./menu-data-types.js";
 import { menuAction, menuPageFor } from "./menu-actions.js";
-import { modeChoices, optionPages, optionTabs, trackSections } from "./menu-state.js";
+import { cameraPresetLabel, modeChoices, optionPages, optionTabs, trackSections } from "./menu-state.js";
 import { isChinese, sourceText, tr } from "./localization.js";
 import { formatTime } from "./race.js";
 import type { PcSession } from "./session.js";
@@ -163,6 +163,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     return [];
   }
   function labelValue(id: string, fallback: string, currentPage: string): string {
+    if (m.cameraDraft && id === "camera_name") return cameraPresetLabel(session.settings.camera.preset);
     if (mobile && currentPage === "options_input" && id === "help1") return tr("Tap a device to view its controls.", "点击设备查看操作方式。");
     if (mobile && currentPage === "options_input" && id === "help2") return tr("Hold either arrow to steer. Use another finger for the action buttons.", "按住左右方向键转向，另一根手指可同时操作技能按钮。");
     if (m.dialog && id === "title") return m.dialog.title;
@@ -190,6 +191,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
       const { node, path } = box, a = node.attributes, logical = a.id ?? `node-${path}`, r = box.rect;
       if (r.width < 1 || r.height < 1 || node.tag === "spacer" || logical.startsWith("test_")) return;
       if (mobile && currentPage === "credits" && logical === "stk-website") return;
+      if (m.cameraDraft && node.children.some((child) => child.attributes.id === "use_soccer_camera")) return;
       const id = uid(menuWidgetId(currentPage, logical));
       if (currentPage === "track_info") {
         if (!playableTrack && logical === "race-options-box") return;
@@ -274,7 +276,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
   }
   function drawSpinner(id: string, logical: string, node: GuiNode, r: Rect): void {
     const range = m.range(logical, node.attributes);
-    const adjust = (direction: -1 | 1) => { m.editing = ""; m.adjust(logical, direction, session, range); changed(); };
+    const adjust = (direction: -1 | 1) => { m.editing = ""; m.adjust(logical, direction, session, range, mobile); changed(); };
     if (node.tag === "gauge" && !m.choices(logical).length) {
       const height = Math.min(r.height, mobile ? 44 : 36 * scale);
       const y = r.y + (r.height - height) / 2;
@@ -289,7 +291,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
         width: inline ? width - inlineWidth - gap : width, height: trackHeight };
       const valueRect = inline ? { x: x + width - inlineWidth, y, width: inlineWidth, height }
         : { x, y, width, height: height - trackHeight - Math.min(2 * scale, height * 0.06) };
-      const label = m.display(logical, session);
+      const label = m.display(logical, session, mobile);
       const labelSize = Math.min(17 * scale, valueRect.height * 0.8, valueRect.width / (label.length * 0.65));
       const fraction = range.max > range.min ? (m.number(logical, session) - range.min) / (range.max - range.min) : 0;
       const filled = track.width * Math.max(0, Math.min(1, fraction));
@@ -309,7 +311,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     // The source spinner skin already contains both arrows; these are hit regions only.
     button(`${id}:down`, { x: r.x, y, width: arrow, height: size }, "", () => adjust(-1), { normal: "", focused: "", adjust });
     button(`${id}:up`, { x: r.x + r.width - arrow, y, width: arrow, height: size }, "", () => adjust(1), { normal: "", focused: "", adjust });
-    text(`${id}:value`, m.display(logical, session), { x: r.x + arrow, y, width: r.width - arrow * 2, height: size }, 18 * scale);
+    text(`${id}:value`, m.display(logical, session, mobile), { x: r.x + arrow, y, width: r.width - arrow * 2, height: size }, 18 * scale);
   }
   function drawItems(id: string, logical: string, list: Item[], node: GuiNode, r: Rect, currentPage: string): void {
     const vertical = node.tag === "vertical-tabs", tabs = node.tag === "tabs" || vertical;

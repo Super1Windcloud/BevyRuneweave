@@ -435,13 +435,15 @@ export function mountHud(session: PcSession, layout: Layout, changed: () => void
     heading(tr("Paused", "已暂停"), tr("Race clock is stopped", "比赛计时已暂停"));
     centeredPanel("pause-panel", { flexDirection: "row", alignItems: "center", height: "50%", top: "30%", justifyContent: "space-between" });
     const gp = session.grandPrix, story = session.storyChapter;
-    const width = gp || story ? "32%" : "24%";
+    const buttonCount = (gp || story ? 3 : 4) + (mobile ? 0 : 1);
+    const width = `${96 / buttonCount}%`;
     button("resume", "pause-panel", tr("Resume Race", "继续比赛"), act(() => { session.screen = "race"; }), { width }, "ui/back.png");
     button("restart-race", "pause-panel", tr("Restart Race", "重新比赛"), start, { width }, "ui/restart.png");
     if (!gp && !story) button("new-race", "pause-panel", tr("New Race", "新的比赛"), act(() => session.chooseNewRace()), { width }, "ui/menu_race.png");
+    if (!mobile) button("pause-options", "pause-panel", tr("Options", "选项"), act(() => session.open("options")), { width }, "ui/main_options.png");
     button("leave-race", "pause-panel", story ? tr("Chapters", "返回章节") : gp ? tr("Leave Grand Prix", "退出大奖赛") : tr("Exit to Menu", "返回主菜单"),
       act(() => { if (story) session.returnToStory(); else if (gp) session.leaveGrandPrix(); else session.screen = "main"; }), { width }, "ui/main_quit.png");
-    if (!mobile) setRowBounds(0, { x: layout.width * 0.14, y: layout.height * 0.42, width: layout.width * 0.72, height: layout.height * 0.26 }, layout.width * 0.72 * (gp || story ? 0.32 : 0.24));
+    if (!mobile) setRowBounds(0, { x: layout.width * 0.14, y: layout.height * 0.42, width: layout.width * 0.72, height: layout.height * 0.26 }, layout.width * 0.72 * 0.96 / buttonCount);
   } else if (session.storyChapter && screen === "finished") {
     preferredFocus = mountStoryResult(session, layout, changed, start);
   } else if (session.grandPrix && (screen === "finished" || screen === "gp-ready")) {

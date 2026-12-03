@@ -6,7 +6,7 @@ import { angleDelta, engineMaxSpeed, fixedStep, interpolate, type PickupPlacemen
 import { PcSession, parseSettings } from "./session.js";
 import { trackData } from "./track-data.js";
 import { GameAudio } from "./sound.js";
-import { advanceWheelSpin, kartFrame, raceCamera, wheelTransform } from "./kart-transform.js";
+import { advanceWheelSpin, DesktopRaceCamera, kartFrame, raceCamera, wheelTransform } from "./kart-transform.js";
 import { kartModelBounds } from "./kart-collision.js";
 import { setUiLanguage, tr } from "./localization.js";
 import { resources } from "./resources.js";
@@ -35,6 +35,7 @@ let pendingRescue = false, pendingItem = false, lookBack = false;
 let worldReady = false;
 let previewId = "", previewAngle = 0;
 let camera: Pose = { ...session.race.player };
+let desktopCamera = new DesktopRaceCamera();
 const weatherId = "track-weather";
 let weather: Weather | undefined;
 type SceneLoad = { kind: "race"; course: Course; paths: string[] } | { kind: "preview"; scene: MapScene; view: NonNullable<MapScene["view"]>; paths: string[] };
@@ -118,7 +119,7 @@ function refreshUi(): void {
           const race = session.createRace(course);
           if (resources.ensure(raceResources(course, race), 90)) {
             detailWarmup = prepareRace(course, race).prewarm;
-            if (detailWarmup) followCamera(race.player, 0, false);
+            if (detailWarmup) followCamera(race, race.player, false);
           }
         }
       }
@@ -132,6 +133,9 @@ function refreshUi(): void {
   if (storyDetail) resources.ensure(courseModelPaths(storyDetail.course), 90);
   if (gp && session.screen === "finished" && !gp.finished) resources.ensure(courseModelPaths(gp.rounds[gp.roundIndex + 1]), 70);
   scene_set_3d_enabled(!!detailWarmup || ["kart", "scene-preview", "scene-loading"].includes(session.screen) || worldReady && (["race", "paused", "finished"].includes(session.screen) || ["options", "help"].includes(session.screen) && session.returnScreen === "paused"));
+  if (!mobile && worldReady && session.screen === "options" && session.returnScreen === "paused") {
+    followCamera(session.race, session.race.player, false);
+  }
   storage_write("pc-race-settings-v1", JSON.stringify(session.settings));
   mountHud(session, layout, refreshUi, startRace, viewScene, mobile, (id) => {
     if (!mobile && session.screen === "kart" && id.startsWith("gui:karts:choose-")) {
@@ -254,6 +258,7 @@ function loadScene(load: SceneLoad): void {
   keyboard = new DesktopKeyboard();
   wheelAngles.clear(); pickupVisible.clear(); trapIds.clear();
   camera = { ...session.race.player };
+  desktopCamera = new DesktopRaceCamera();
   const raceScene = prepareRace(course, session.race);
   worldReady = true; render(1, 0);
   presentScene("race", raceScene.models, origin);
@@ -316,13 +321,16 @@ function render(alpha: number, dt: number): void {
       scene_set_transform_3d(id, transform.position.x, transform.position.y, transform.position.z, ...transform.rotation, 1);
     }
   }
-  const target = interpolate(race.player, alpha), response = 1 - Math.exp(-Math.min(dt, 0.1) * 9);
-  camera.x += (target.x - camera.x) * response; camera.y += (target.y - camera.y) * response; camera.z += (target.z - camera.z) * response;
-  const lagX = camera.x - target.x, lagZ = camera.z - target.z, lag = Math.hypot(lagX, lagZ);
-  if (lag > 0.75) { camera.x = target.x + lagX * 0.75 / lag; camera.z = target.z + lagZ * 0.75 / lag; }
-  camera.heading += angleDelta(target.heading - camera.heading) * response;
-  camera.pitch += angleDelta(target.pitch - camera.pitch) * response;
-  followCamera(camera, race.player.speed, lookBack, dt);
+  const target = interpolate(race.player, alpha);
+  if (mobile) {
+    const response = 1 - Math.exp(-Math.min(dt, 0.1) * 9);
+    camera.x += (target.x - camera.x) * response; camera.y += (target.y - camera.y) * response; camera.z += (target.z - camera.z) * response;
+    const lagX = camera.x - target.x, lagZ = camera.z - target.z, lag = Math.hypot(lagX, lagZ);
+    if (lag > 0.75) { camera.x = target.x + lagX * 0.75 / lag; camera.z = target.z + lagZ * 0.75 / lag; }
+    camera.heading += angleDelta(target.heading - camera.heading) * response;
+    camera.pitch += angleDelta(target.pitch - camera.pitch) * response;
+  }
+  followCamera(race, mobile ? camera : target, lookBack, dt);
   for (let i = 0; i < race.pickups.length; i++) {
     const pickup = race.pickups[i], visible = pickup.cooldown <= 0;
     if (pickupVisible.get(i) === visible) continue;
@@ -335,9 +343,11 @@ function render(alpha: number, dt: number): void {
   }
   for (const id of trapIds) if (!active.has(id)) { scene_despawn(id); trapIds.delete(id); }
 }
-function followCamera(pose: Pose, speed: number, rear: boolean, dt = 0): void {
-  const { kartId, difficulty } = session.settings;
-  const view = raceCamera(pose, kartId, speed, engineMaxSpeed(kartId, difficulty), rear);
+function followCamera(race: Race, pose: Pose, rear: boolean, dt = 0): void {
+  const { kartId, speed } = race.player;
+  const { preset, profiles } = session.settings.camera;
+  const view = mobile ? raceCamera(pose, session.settings.kartId, speed, engineMaxSpeed(session.settings.kartId, session.settings.difficulty), rear)
+    : desktopCamera.view(pose, kartId, speed, engineMaxSpeed(kartId, race.options.difficulty), rear, profiles[preset], dt);
   if (!scene_set_camera_3d(...view)) throw new Error("3D follow camera unavailable");
   const [x, y, z] = view;
   renderWeather(session.course, x, y, z, pose.heading + (rear ? Math.PI : 0), dt);

@@ -1,5 +1,6 @@
-import type { Pose, Vec3 } from "./race.js";
+import { angleDelta, type Pose, type Vec3 } from "./race.js";
 import { kartCenterHeight } from "./kart-collision.js";
+import type { CameraProfile } from "./camera-settings.js";
 
 type Matrix3 = readonly [number, number, number, number, number, number, number, number, number];
 type Euler = readonly [number, number, number];
@@ -33,11 +34,49 @@ export function raceCamera(pose: Pose, kartId: string, speed: number, topSpeed: 
   const distance = rear ? -2 : Math.max(2, (2.8 + 5.6 * ratio) * Math.sqrt(0.2));
   const height = rear ? 0.75 + 2 * Math.tan(5 * Math.PI / 180) : 0.85 + ratio / 2.5;
   const targetHeight = rear ? 0.75 : 0.5;
+  return cameraView(pose, kartId, distance, height, targetHeight, 80);
+}
+
+function cameraView(pose: Pose, kartId: string, distance: number, height: number, targetHeight: number, fov: number) {
   const { mountBasis: m } = kartFrame(pose);
   const center = kartCenterHeight(kartId);
   return [pose.x + m[1] * height + m[2] * distance, pose.y + center + m[4] * height + m[5] * distance,
     pose.z + m[7] * height + m[8] * distance, pose.x + m[1] * targetHeight, pose.y + center + m[4] * targetHeight,
-    pose.z + m[7] * targetHeight, 80] as const;
+    pose.z + m[7] * targetHeight, fov] as const;
+}
+
+export class DesktopRaceCamera {
+  private chase?: { profile: CameraProfile; distance: number; height: number; heading: number; pitch: number; roll: number };
+
+  view(pose: Pose, kartId: string, speed: number, topSpeed: number, rear: boolean, profile: CameraProfile, dt: number) {
+    const { fov, camera_distance: distance, camera_angle: angle, smooth_position: positionTime, smooth_rotation: rotationTime } = profile;
+    const radians = Math.PI / 180;
+    const smooth = positionTime > 0 || rotationTime > 0;
+    const ratio = Math.max(-0.12, speed / topSpeed);
+    const wantedDistance = smooth ? Math.max(distance * 2, (2.8 + 5.6 * ratio) * Math.sqrt(positionTime)) : distance;
+    const wantedHeight = (smooth ? 0.85 + ratio / 2.5 : 0.75) + distance * Math.tan(angle * radians);
+    const roll = pose.roll ?? 0;
+
+    // Smooth the forward offset and orientation independently while keeping the kart position current.
+    // Keep tracking it during rear view so releasing the button returns to the live chase camera.
+    if (!this.chase || this.chase.profile !== profile) {
+      this.chase = { profile, distance: wantedDistance, height: wantedHeight, heading: pose.heading, pitch: pose.pitch, roll };
+    } else {
+      const positionWeight = positionTime > 0 ? Math.min(1, dt / positionTime) : 1;
+      const rotationWeight = rotationTime > 0 ? Math.min(1, dt / rotationTime) : 1;
+      this.chase.distance += (wantedDistance - this.chase.distance) * positionWeight;
+      this.chase.height += (wantedHeight - this.chase.height) * positionWeight;
+      this.chase.heading += angleDelta(pose.heading - this.chase.heading) * rotationWeight;
+      this.chase.pitch += angleDelta(pose.pitch - this.chase.pitch) * rotationWeight;
+      this.chase.roll += angleDelta(roll - this.chase.roll) * rotationWeight;
+    }
+    if (rear) {
+      const rearDistance = profile.backward_camera_distance;
+      return cameraView(pose, kartId, -rearDistance, 0.75 + rearDistance * Math.tan(profile.backward_camera_angle * radians), 0.75, fov);
+    }
+    const chase = this.chase;
+    return cameraView({ ...pose, heading: chase.heading, pitch: chase.pitch, roll: chase.roll }, kartId, chase.distance, chase.height, smooth ? 0.5 : 0.75, fov);
+  }
 }
 
 /** Keep the XML axle pivot; compose parent * steering(Y) * rolling(X). */

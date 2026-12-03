@@ -1080,21 +1080,77 @@
     return [scene.trackModel, ...scene.trackModelParts ?? [], scene.skyModel].filter(Boolean);
   }
 
+  // modules/stk-car/game/src/camera-settings.ts
+  var cameraPresets = ["custom", "standard", "drone"];
+  var cameraRanges = {
+    fov: { min: 75, max: 115, step: 1 },
+    camera_distance: { min: 0.05, max: 20, step: 0.05 },
+    camera_angle: { min: 0, max: 80, step: 1 },
+    smooth_position: { min: 0, max: 0.5, step: 5e-3 },
+    smooth_rotation: { min: 0, max: 0.5, step: 5e-3 },
+    backward_camera_distance: { min: 0.05, max: 20, step: 0.05 },
+    backward_camera_angle: { min: 0, max: 80, step: 1 }
+  };
+  var standard = {
+    fov: 80,
+    camera_distance: 1,
+    camera_angle: 0,
+    smooth_position: 0.2,
+    smooth_rotation: 0.125,
+    backward_camera_distance: 2,
+    backward_camera_angle: 5
+  };
+  var drone = {
+    fov: 100,
+    camera_distance: 2.6,
+    camera_angle: 33,
+    smooth_position: 0,
+    smooth_rotation: 0,
+    backward_camera_distance: 2,
+    backward_camera_angle: 10
+  };
+  var custom = { ...standard, fov: 85, camera_distance: 1.8, camera_angle: 20, smooth_position: 0.1 };
+  var defaults = { standard, drone, custom };
+  function isCameraOption(id) {
+    return Object.hasOwn(cameraRanges, id);
+  }
+  function defaultCameraSettings() {
+    return { preset: "standard", profiles: { standard: { ...standard }, drone: { ...drone }, custom: { ...custom } } };
+  }
+  function resetCameraProfile({ preset, profiles }) {
+    if (preset === "custom") return { ...profiles.custom };
+    return { ...defaults[preset], backward_camera_angle: 10 };
+  }
+  function object(value) {
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  }
+  function parseCameraSettings(value) {
+    const settings = defaultCameraSettings(), data = object(value), profiles = object(data.profiles);
+    settings.preset = cameraPresets.find((preset) => preset === data.preset) ?? settings.preset;
+    for (const preset of cameraPresets) {
+      const saved = object(profiles[preset]), profile = settings.profiles[preset];
+      for (const id of Object.keys(cameraRanges)) {
+        const value2 = saved[id], { min, max, step } = cameraRanges[id];
+        if (typeof value2 === "number" && Number.isFinite(value2)) {
+          profile[id] = Number((min + Math.round((Math.max(min, Math.min(max, value2)) - min) / step) * step).toFixed(3));
+        }
+      }
+    }
+    return settings;
+  }
+
   // modules/stk-car/game/src/menu-state.ts
   var renderScales = [30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 125, 150, 200];
   var settingRanges = {
     music_volume: { min: 0, max: 10 },
     sfx_volume: { min: 0, max: 10 },
     scale_rtts: { min: renderScales[0], max: renderScales.at(-1) },
-    font_size: { min: 50, max: 150, step: 10 },
-    fov: { min: 75, max: 115 },
-    camera_distance: { min: 0.05, max: 20, step: 0.05 },
-    camera_angle: { min: 0, max: 80 },
-    smooth_position: { min: 0, max: 0.5, step: 5e-3 },
-    smooth_rotation: { min: 0, max: 0.5, step: 5e-3 },
-    backward_camera_distance: { min: 0.05, max: 20, step: 0.05 },
-    backward_camera_angle: { min: 0, max: 80 }
+    font_size: { min: 50, max: 150, step: 10 }
   };
+  function cameraPresetLabel(preset) {
+    const labels2 = { custom: tr("Custom", "\u81EA\u5B9A\u4E49"), standard: tr("Standard", "\u6807\u51C6"), drone: tr("Drone chase", "\u65E0\u4EBA\u673A\u8DDF\u968F") };
+    return labels2[preset];
+  }
   var optionPages = ["options_general", "options_display", "options_video", "options_audio", "options_ui", "user_screen_tab", "options_input", "options_language"];
   var optionTabs = ["tab_general", "tab_display", "tab_video", "tab_audio", "tab_ui", "tab_players", "tab_controls", "tab_language"];
   var modeChoices = [
@@ -1115,6 +1171,7 @@
     fields = {};
     editing = "";
     bindingKey;
+    cameraDraft;
     status = "";
     track = defaultCourse.id;
     grandPrix = menuData.grandPrix[0]?.id ?? "";
@@ -1136,15 +1193,14 @@
       this.editing = "";
     }
     popup(page, title, purpose = "") {
+      this.close();
       this.dialog = { page, title, purpose };
-      this.editing = "";
-      this.bindingKey = void 0;
-      this.status = "";
     }
     close() {
       this.dialog = null;
       this.editing = "";
       this.bindingKey = void 0;
+      this.cameraDraft = void 0;
       this.status = "";
     }
     get activePage() {
@@ -1201,11 +1257,12 @@
       return (options[id] ?? []).map((value) => ({ value, label: sourceText(value) }));
     }
     number(id, session2) {
+      if (this.cameraDraft && isCameraOption(id)) return this.cameraDraft[id];
       if (id === "music_volume") return Math.round(session2.settings.musicVolume * 10);
       if (id === "sfx_volume") return Math.round(session2.settings.sfxVolume * 10);
       if (id === "target-value-spinner" || id === "laps") return session2.settings.laps;
       if (id === "ai-spinner") return Number(this.values[this.key(id)] ?? session2.settings.aiCount);
-      const defaults = {
+      const defaults2 = {
         scale_rtts: 100,
         gfx_level: 3,
         blur_level: 2,
@@ -1222,12 +1279,18 @@
         image_quality: 2,
         geometry_detail: 2
       };
-      return Number(this.values[this.key(id)] ?? defaults[id] ?? 0);
+      return Number(this.values[this.key(id)] ?? defaults2[id] ?? 0);
     }
     range(id, attributes) {
+      if (isCameraOption(id)) return cameraRanges[id];
       return settingRanges[id] ?? { min: Number(attributes.min_value ?? 0), max: Number(attributes.max_value ?? 10) };
     }
-    adjust(id, direction, session2, { min, max, step = 1 }) {
+    adjust(id, direction, session2, { min, max, step = 1 }, mobile2) {
+      if (!mobile2 && id === "camera_preset") {
+        const camera2 = session2.settings.camera, index = cameraPresets.indexOf(camera2.preset);
+        camera2.preset = cameraPresets[(index + direction + cameraPresets.length) % cameraPresets.length];
+        return;
+      }
       const choices = this.choices(id);
       if (choices.length) {
         const current2 = this.values[this.key(id)] ?? choices[0].value, index = choices.findIndex((choice) => choice.value === current2);
@@ -1242,7 +1305,8 @@
       const current = this.number(id, session2);
       const next = id === "scale_rtts" ? (direction === 1 ? renderScales.find((value2) => value2 > current) : renderScales.findLast((value2) => value2 < current)) ?? current : Number((current + direction * step).toFixed(3));
       const value = Math.max(min, Math.min(max, next));
-      if (id === "music_volume") session2.settings.musicVolume = value / 10;
+      if (this.cameraDraft && isCameraOption(id)) this.cameraDraft[id] = value;
+      else if (id === "music_volume") session2.settings.musicVolume = value / 10;
       else if (id === "sfx_volume") session2.settings.sfxVolume = value / 10;
       else if (id === "target-value-spinner" || id === "laps") session2.settings.laps = value;
       else {
@@ -1250,7 +1314,8 @@
         if (id === "ai-spinner" && value <= 3) session2.settings.aiCount = value;
       }
     }
-    display(id, session2) {
+    display(id, session2, mobile2) {
+      if (!mobile2 && id === "camera_preset") return cameraPresetLabel(session2.settings.camera.preset);
       const choices = this.choices(id);
       if (choices.length) {
         const value2 = this.values[this.key(id)] ?? choices[0].value;
@@ -1415,8 +1480,17 @@
     else if (id.startsWith("tab_new_") || id === "tab_existing_online" || id === "tab_offline") m.values["account-mode"] = id;
     else if (id === "next" && page === "register") popup("registration_terms", sourceText("Terms and Agreement"));
     else if (id === "custom" && page === "options_video") popup("custom_video_settings", sourceText("Graphics Settings"));
-    else if (id === "custom_camera") popup("custom_camera_settings", sourceText("Camera Settings"));
-    else if (id === "device:keyboard") m.show("options_device");
+    else if (id === "custom_camera") {
+      popup("custom_camera_settings", sourceText("Camera Settings"));
+      const camera2 = session2.settings.camera;
+      if (!mobile2) m.cameraDraft = { ...camera2.profiles[camera2.preset] };
+    } else if (page === "custom_camera_settings" && m.cameraDraft && id === "reset") {
+      m.cameraDraft = resetCameraProfile(session2.settings.camera);
+    } else if (page === "custom_camera_settings" && m.cameraDraft && id === "apply") {
+      const camera2 = session2.settings.camera;
+      camera2.profiles[camera2.preset] = m.cameraDraft;
+      m.close();
+    } else if (id === "device:keyboard") m.show("options_device");
     else if (id === "device:touch") go("touch_controls");
     else if (page === "touch_controls" && id === "steering-assist") session2.settings.steeringAssist = !session2.settings.steeringAssist;
     else if (id === "add_device" || id.startsWith("binding:")) popup("press_a_key_dialog", sourceText("Press fully and release..."), id);
@@ -1868,6 +1942,7 @@
       return [];
     }
     function labelValue(id, fallback, currentPage) {
+      if (m.cameraDraft && id === "camera_name") return cameraPresetLabel(session2.settings.camera.preset);
       if (mobile2 && currentPage === "options_input" && id === "help1") return tr("Tap a device to view its controls.", "\u70B9\u51FB\u8BBE\u5907\u67E5\u770B\u64CD\u4F5C\u65B9\u5F0F\u3002");
       if (mobile2 && currentPage === "options_input" && id === "help2") return tr("Hold either arrow to steer. Use another finger for the action buttons.", "\u6309\u4F4F\u5DE6\u53F3\u65B9\u5411\u952E\u8F6C\u5411\uFF0C\u53E6\u4E00\u6839\u624B\u6307\u53EF\u540C\u65F6\u64CD\u4F5C\u6280\u80FD\u6309\u94AE\u3002");
       if (m.dialog && id === "title") return m.dialog.title;
@@ -1895,6 +1970,7 @@
         const { node: node2, path } = box, a = node2.attributes, logical = a.id ?? `node-${path}`, r = box.rect;
         if (r.width < 1 || r.height < 1 || node2.tag === "spacer" || logical.startsWith("test_")) return;
         if (mobile2 && currentPage === "credits" && logical === "stk-website") return;
+        if (m.cameraDraft && node2.children.some((child) => child.attributes.id === "use_soccer_camera")) return;
         const id = uid(menuWidgetId(currentPage, logical));
         if (currentPage === "track_info") {
           if (!playableTrack && logical === "race-options-box") return;
@@ -2005,7 +2081,7 @@
       const range = m.range(logical, node2.attributes);
       const adjust = (direction) => {
         m.editing = "";
-        m.adjust(logical, direction, session2, range);
+        m.adjust(logical, direction, session2, range, mobile2);
         changed();
       };
       if (node2.tag === "gauge" && !m.choices(logical).length) {
@@ -2025,7 +2101,7 @@
           height: trackHeight
         };
         const valueRect = inline ? { x: x + width - inlineWidth, y: y2, width: inlineWidth, height } : { x, y: y2, width, height: height - trackHeight - Math.min(2 * scale, height * 0.06) };
-        const label2 = m.display(logical, session2);
+        const label2 = m.display(logical, session2, mobile2);
         const labelSize = Math.min(17 * scale, valueRect.height * 0.8, valueRect.width / (label2.length * 0.65));
         const fraction = range.max > range.min ? (m.number(logical, session2) - range.min) / (range.max - range.min) : 0;
         const filled = track.width * Math.max(0, Math.min(1, fraction));
@@ -2045,7 +2121,7 @@
       const arrow = Math.min(mobile2 ? 44 : 30 * scale, r.width * (mobile2 ? 0.28 : 0.18)), size = Math.min(r.height, mobile2 ? 44 : 32 * scale), y = r.y + (r.height - size) / 2;
       button2(`${id}:down`, { x: r.x, y, width: arrow, height: size }, "", () => adjust(-1), { normal: "", focused: "", adjust });
       button2(`${id}:up`, { x: r.x + r.width - arrow, y, width: arrow, height: size }, "", () => adjust(1), { normal: "", focused: "", adjust });
-      text(`${id}:value`, m.display(logical, session2), { x: r.x + arrow, y, width: r.width - arrow * 2, height: size }, 18 * scale);
+      text(`${id}:value`, m.display(logical, session2, mobile2), { x: r.x + arrow, y, width: r.width - arrow * 2, height: size }, 18 * scale);
     }
     function drawItems(id, logical, list, node2, r, currentPage) {
       const vertical = node2.tag === "vertical-tabs", tabs = node2.tag === "tabs" || vertical;
@@ -3040,12 +3116,14 @@
       heading(tr("Paused", "\u5DF2\u6682\u505C"), tr("Race clock is stopped", "\u6BD4\u8D5B\u8BA1\u65F6\u5DF2\u6682\u505C"));
       centeredPanel("pause-panel", { flexDirection: "row", alignItems: "center", height: "50%", top: "30%", justifyContent: "space-between" });
       const gp = session2.grandPrix, story = session2.storyChapter;
-      const width = gp || story ? "32%" : "24%";
+      const buttonCount = (gp || story ? 3 : 4) + (mobile2 ? 0 : 1);
+      const width = `${96 / buttonCount}%`;
       button("resume", "pause-panel", tr("Resume Race", "\u7EE7\u7EED\u6BD4\u8D5B"), act(() => {
         session2.screen = "race";
       }), { width }, "ui/back.png");
       button("restart-race", "pause-panel", tr("Restart Race", "\u91CD\u65B0\u6BD4\u8D5B"), start, { width }, "ui/restart.png");
       if (!gp && !story) button("new-race", "pause-panel", tr("New Race", "\u65B0\u7684\u6BD4\u8D5B"), act(() => session2.chooseNewRace()), { width }, "ui/menu_race.png");
+      if (!mobile2) button("pause-options", "pause-panel", tr("Options", "\u9009\u9879"), act(() => session2.open("options")), { width }, "ui/main_options.png");
       button(
         "leave-race",
         "pause-panel",
@@ -3058,7 +3136,7 @@
         { width },
         "ui/main_quit.png"
       );
-      if (!mobile2) setRowBounds(0, { x: layout2.width * 0.14, y: layout2.height * 0.42, width: layout2.width * 0.72, height: layout2.height * 0.26 }, layout2.width * 0.72 * (gp || story ? 0.32 : 0.24));
+      if (!mobile2) setRowBounds(0, { x: layout2.width * 0.14, y: layout2.height * 0.42, width: layout2.width * 0.72, height: layout2.height * 0.26 }, layout2.width * 0.72 * 0.96 / buttonCount);
     } else if (session2.storyChapter && screen === "finished") {
       preferredFocus = mountStoryResult(session2, layout2, changed, start);
     } else if (session2.grandPrix && (screen === "finished" || screen === "gp-ready")) {
@@ -3696,29 +3774,30 @@
   }
 
   // modules/stk-car/game/src/session.ts
-  var defaultSettings = () => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings() });
+  var defaultSettings = () => ({ trackId: defaultCourse.id, kartId: "tux", difficulty: 1, mode: "normal", laps: defaultCourse.defaultLaps, aiCount: 3, reverse: false, wasd: false, steeringAssist: false, musicVolume: 0.6, sfxVolume: 0.7, language: "system", keyboard: defaultBindings(), camera: defaultCameraSettings() });
   function parseSettings(value) {
-    const defaults = defaultSettings();
+    const defaults2 = defaultSettings();
     try {
       const parsed = JSON.parse(value);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return defaults;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return defaults2;
       const data = parsed;
       if (typeof data.trackId === "string" && courseFor(data.trackId)) {
-        defaults.trackId = data.trackId;
-        defaults.laps = courseFor(data.trackId).defaultLaps;
+        defaults2.trackId = data.trackId;
+        defaults2.laps = courseFor(data.trackId).defaultLaps;
       }
-      for (const key of ["laps", "difficulty", "aiCount"]) if (typeof data[key] === "number" && Number.isFinite(data[key])) defaults[key] = clamp(Math.floor(data[key]), key === "laps" ? 1 : 0, key === "laps" ? 20 : 3);
-      if (trackData.karts.some((kart) => kart.id === data.kartId)) defaults.kartId = data.kartId;
-      if (data.mode === "normal" || data.mode === "time-trial") defaults.mode = data.mode;
-      if (typeof data.reverse === "boolean") defaults.reverse = data.reverse;
-      if (typeof data.wasd === "boolean") defaults.wasd = data.wasd;
-      defaults.keyboard = parseBindings(data.keyboard);
-      if (typeof data.steeringAssist === "boolean") defaults.steeringAssist = data.steeringAssist;
-      for (const key of ["musicVolume", "sfxVolume"]) if (typeof data[key] === "number" && Number.isFinite(data[key])) defaults[key] = clamp(data[key], 0, 1);
-      if (["system", "zh-CN", "en-US"].includes(data.language)) defaults.language = data.language;
+      for (const key of ["laps", "difficulty", "aiCount"]) if (typeof data[key] === "number" && Number.isFinite(data[key])) defaults2[key] = clamp(Math.floor(data[key]), key === "laps" ? 1 : 0, key === "laps" ? 20 : 3);
+      if (trackData.karts.some((kart) => kart.id === data.kartId)) defaults2.kartId = data.kartId;
+      if (data.mode === "normal" || data.mode === "time-trial") defaults2.mode = data.mode;
+      if (typeof data.reverse === "boolean") defaults2.reverse = data.reverse;
+      if (typeof data.wasd === "boolean") defaults2.wasd = data.wasd;
+      defaults2.keyboard = parseBindings(data.keyboard);
+      defaults2.camera = parseCameraSettings(data.camera);
+      if (typeof data.steeringAssist === "boolean") defaults2.steeringAssist = data.steeringAssist;
+      for (const key of ["musicVolume", "sfxVolume"]) if (typeof data[key] === "number" && Number.isFinite(data[key])) defaults2[key] = clamp(data[key], 0, 1);
+      if (["system", "zh-CN", "en-US"].includes(data.language)) defaults2.language = data.language;
     } catch {
     }
-    return defaults;
+    return defaults2;
   }
   var PcSession = class {
     screen = "main";
@@ -3911,6 +3990,9 @@
     const distance = rear ? -2 : Math.max(2, (2.8 + 5.6 * ratio) * Math.sqrt(0.2));
     const height = rear ? 0.75 + 2 * Math.tan(5 * Math.PI / 180) : 0.85 + ratio / 2.5;
     const targetHeight = rear ? 0.75 : 0.5;
+    return cameraView(pose, kartId, distance, height, targetHeight, 80);
+  }
+  function cameraView(pose, kartId, distance, height, targetHeight, fov) {
     const { mountBasis: m } = kartFrame(pose);
     const center = kartCenterHeight(kartId);
     return [
@@ -3920,9 +4002,38 @@
       pose.x + m[1] * targetHeight,
       pose.y + center + m[4] * targetHeight,
       pose.z + m[7] * targetHeight,
-      80
+      fov
     ];
   }
+  var DesktopRaceCamera = class {
+    chase;
+    view(pose, kartId, speed, topSpeed, rear, profile, dt) {
+      const { fov, camera_distance: distance, camera_angle: angle, smooth_position: positionTime, smooth_rotation: rotationTime } = profile;
+      const radians = Math.PI / 180;
+      const smooth = positionTime > 0 || rotationTime > 0;
+      const ratio = Math.max(-0.12, speed / topSpeed);
+      const wantedDistance = smooth ? Math.max(distance * 2, (2.8 + 5.6 * ratio) * Math.sqrt(positionTime)) : distance;
+      const wantedHeight = (smooth ? 0.85 + ratio / 2.5 : 0.75) + distance * Math.tan(angle * radians);
+      const roll = pose.roll ?? 0;
+      if (!this.chase || this.chase.profile !== profile) {
+        this.chase = { profile, distance: wantedDistance, height: wantedHeight, heading: pose.heading, pitch: pose.pitch, roll };
+      } else {
+        const positionWeight = positionTime > 0 ? Math.min(1, dt / positionTime) : 1;
+        const rotationWeight = rotationTime > 0 ? Math.min(1, dt / rotationTime) : 1;
+        this.chase.distance += (wantedDistance - this.chase.distance) * positionWeight;
+        this.chase.height += (wantedHeight - this.chase.height) * positionWeight;
+        this.chase.heading += angleDelta(pose.heading - this.chase.heading) * rotationWeight;
+        this.chase.pitch += angleDelta(pose.pitch - this.chase.pitch) * rotationWeight;
+        this.chase.roll += angleDelta(roll - this.chase.roll) * rotationWeight;
+      }
+      if (rear) {
+        const rearDistance = profile.backward_camera_distance;
+        return cameraView(pose, kartId, -rearDistance, 0.75 + rearDistance * Math.tan(profile.backward_camera_angle * radians), 0.75, fov);
+      }
+      const chase = this.chase;
+      return cameraView({ ...pose, heading: chase.heading, pitch: chase.pitch, roll: chase.roll }, kartId, chase.distance, chase.height, smooth ? 0.5 : 0.75, fov);
+    }
+  };
   function wheelTransform(frame, mount, spin, steering) {
     const m = frame.basis, p = frame.mountBasis, [x, y, z] = mount, cy = Math.cos(steering), sy = Math.sin(steering), cx = Math.cos(spin), sx = Math.sin(spin);
     const local = [cy, sy * sx, sy * cx, 0, cx, -sx, -sy, cy * sx, cy * cx];
@@ -3997,6 +4108,7 @@
   var previewId = "";
   var previewAngle = 0;
   var camera = { ...session.race.player };
+  var desktopCamera = new DesktopRaceCamera();
   var weatherId = "track-weather";
   var weather;
   var pendingLoad;
@@ -4085,7 +4197,7 @@
             const race = session.createRace(course);
             if (resources.ensure(raceResources(course, race), 90)) {
               detailWarmup = prepareRace(course, race).prewarm;
-              if (detailWarmup) followCamera(race.player, 0, false);
+              if (detailWarmup) followCamera(race, race.player, false);
             }
           }
         }
@@ -4099,6 +4211,9 @@
     if (storyDetail) resources.ensure(courseModelPaths(storyDetail.course), 90);
     if (gp && session.screen === "finished" && !gp.finished) resources.ensure(courseModelPaths(gp.rounds[gp.roundIndex + 1]), 70);
     scene_set_3d_enabled(!!detailWarmup || ["kart", "scene-preview", "scene-loading"].includes(session.screen) || worldReady && (["race", "paused", "finished"].includes(session.screen) || ["options", "help"].includes(session.screen) && session.returnScreen === "paused"));
+    if (!mobile && worldReady && session.screen === "options" && session.returnScreen === "paused") {
+      followCamera(session.race, session.race.player, false);
+    }
     storage_write("pc-race-settings-v1", JSON.stringify(session.settings));
     mountHud(session, layout, refreshUi, startRace, viewScene, mobile, (id) => {
       if (!mobile && session.screen === "kart" && id.startsWith("gui:karts:choose-")) {
@@ -4248,6 +4363,7 @@
     pickupVisible.clear();
     trapIds.clear();
     camera = { ...session.race.player };
+    desktopCamera = new DesktopRaceCamera();
     const raceScene = prepareRace(course, session.race);
     worldReady = true;
     render(1, 0);
@@ -4312,18 +4428,21 @@
         scene_set_transform_3d(id, transform.position.x, transform.position.y, transform.position.z, ...transform.rotation, 1);
       }
     }
-    const target = interpolate(race.player, alpha), response = 1 - Math.exp(-Math.min(dt, 0.1) * 9);
-    camera.x += (target.x - camera.x) * response;
-    camera.y += (target.y - camera.y) * response;
-    camera.z += (target.z - camera.z) * response;
-    const lagX = camera.x - target.x, lagZ = camera.z - target.z, lag = Math.hypot(lagX, lagZ);
-    if (lag > 0.75) {
-      camera.x = target.x + lagX * 0.75 / lag;
-      camera.z = target.z + lagZ * 0.75 / lag;
+    const target = interpolate(race.player, alpha);
+    if (mobile) {
+      const response = 1 - Math.exp(-Math.min(dt, 0.1) * 9);
+      camera.x += (target.x - camera.x) * response;
+      camera.y += (target.y - camera.y) * response;
+      camera.z += (target.z - camera.z) * response;
+      const lagX = camera.x - target.x, lagZ = camera.z - target.z, lag = Math.hypot(lagX, lagZ);
+      if (lag > 0.75) {
+        camera.x = target.x + lagX * 0.75 / lag;
+        camera.z = target.z + lagZ * 0.75 / lag;
+      }
+      camera.heading += angleDelta(target.heading - camera.heading) * response;
+      camera.pitch += angleDelta(target.pitch - camera.pitch) * response;
     }
-    camera.heading += angleDelta(target.heading - camera.heading) * response;
-    camera.pitch += angleDelta(target.pitch - camera.pitch) * response;
-    followCamera(camera, race.player.speed, lookBack, dt);
+    followCamera(race, mobile ? camera : target, lookBack, dt);
     for (let i = 0; i < race.pickups.length; i++) {
       const pickup = race.pickups[i], visible = pickup.cooldown <= 0;
       if (pickupVisible.get(i) === visible) continue;
@@ -4344,9 +4463,10 @@
       trapIds.delete(id);
     }
   }
-  function followCamera(pose, speed, rear, dt = 0) {
-    const { kartId, difficulty } = session.settings;
-    const view = raceCamera(pose, kartId, speed, engineMaxSpeed(kartId, difficulty), rear);
+  function followCamera(race, pose, rear, dt = 0) {
+    const { kartId, speed } = race.player;
+    const { preset, profiles } = session.settings.camera;
+    const view = mobile ? raceCamera(pose, session.settings.kartId, speed, engineMaxSpeed(session.settings.kartId, session.settings.difficulty), rear) : desktopCamera.view(pose, kartId, speed, engineMaxSpeed(kartId, race.options.difficulty), rear, profiles[preset], dt);
     if (!scene_set_camera_3d(...view)) throw new Error("3D follow camera unavailable");
     const [x, y, z] = view;
     renderWeather(session.course, x, y, z, pose.heading + (rear ? Math.PI : 0), dt);
