@@ -1,4 +1,4 @@
-import { clamp } from "./race.js";
+import { clamp, type Racer } from "./race.js";
 import type { PcSession } from "./session.js";
 import { trackData } from "./track-data.js";
 import { resources } from "./resources.js";
@@ -21,7 +21,7 @@ export class GameAudio {
   private race?: PcSession["race"];
   private falseStart = false;
   private nitroReserve = 0;
-  private item = false;
+  private item: boolean | NonNullable<Racer["powerup"]> = false;
   private stunned = false;
   private clock = 0;
   private stateClock = 0;
@@ -48,17 +48,18 @@ export class GameAudio {
       this.musicVolume = settings.musicVolume; this.paused = paused;
       audio_update("music", settings.musicVolume, 1, paused);
     }
-    if (inRace && this.race !== race) { this.race = race; this.phase = ""; this.falseStart = false; }
+    if (inRace && this.race !== race) { this.race = race; this.phase = ""; this.falseStart = false; this.item = false; }
     if (screen === "race") {
       const count = race.options.desktopStart ? (race.startSignal === "ready" ? 2 : 1) : Math.ceil(race.countdown);
       if (race.phase === "countdown" && (this.phase !== "countdown" || count !== this.countdown)) menuSound("pre_start_race");
       if (race.phase === "racing" && this.phase === "countdown") menuSound("start_race");
       if (race.options.desktopStart && player.falseStart && !this.falseStart) { menuSound("locked"); this.falseStart = true; }
       if (race.phase === "racing" && player.nitro > this.nitroReserve + 0.5) menuSound("energy_bar_full");
-      if (player.item && !this.item) menuSound("grab_collectable");
+      const item = player.powerup ?? player.item;
+      if (item && item !== this.item) menuSound("grab_collectable");
       const impact = player.stun > 0 || player.wallImpact > 0;
       if (impact && !this.stunned) menuSound("crash");
-      this.countdown = count; this.phase = race.phase; this.nitroReserve = player.nitro; this.item = player.item; this.stunned = impact;
+      this.countdown = count; this.phase = race.phase; this.nitroReserve = player.nitro; this.item = item; this.stunned = impact;
     } else if (screen === "finished" && this.phase !== "finished") { menuSound("race_finish"); this.phase = "finished"; }
     const loop = (id: "engine" | "nitro" | "skid", active: boolean, source: string, gain: number, speed: number) => {
       if (active && !this[id]) audio_play(id, `audio/sfx/${source}.ogg`, true, settings.sfxVolume * gain);
@@ -70,7 +71,7 @@ export class GameAudio {
     if (this.clock >= 0.1 || inRace !== this.engine || pauseChanged) {
       this.clock = 0;
       loop("engine", inRace, "engine_small", 0.3, clamp(0.65 + Math.abs(player.speed) / 30, 0.65, 2));
-      loop("nitro", inRace && player.boost > 0, "nitro", 0.45, 1);
+      loop("nitro", inRace && (player.boost > 0 || player.zipperTime > 0), "nitro", 0.45, 1);
       loop("skid", inRace && player.driftCharge > 0.2, "skid", 0.3, 1);
     }
     this.stateClock += dt;

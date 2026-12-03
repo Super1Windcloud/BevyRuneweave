@@ -1,6 +1,6 @@
 import { kartFootprint, kartVelocity, type KartContact } from "./kart-collision.js";
 import { sceneWallData } from "./scene-wall-data.js";
-import type { Racer } from "./race.js";
+import type { Racer, Vec3 } from "./race.js";
 import { clipWall, type WallPoint, type WallTriangle } from "./wall-geometry.js";
 
 type Bounds = { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -153,17 +153,12 @@ export class SceneWalls {
     if (best) return { y: level, slopeX: best.slopeX, slopeZ: best.slopeZ };
   }
 
-  private contact(racer: Racer, previous: WallPoint): WallHit | undefined {
-    const body = kartFootprint(racer);
+  private sweep(body: Footprint, dx: number, dz: number, low: number, slopeX: number, slopeZ: number, originHeight: number): WallHit | undefined {
     const width = Math.abs(body.right.x) * body.width + Math.abs(body.back.x) * body.length;
     const length = Math.abs(body.right.z) * body.width + Math.abs(body.back.z) * body.length;
-    const dx = racer.x - previous.x, dz = racer.z - previous.z;
     const minX = Math.min(body.x, body.x - dx) - width, maxX = Math.max(body.x, body.x - dx) + width;
     const minZ = Math.min(body.z, body.z - dz) - length, maxZ = Math.max(body.z, body.z - dz) + length;
-    const forward = Math.tan(racer.pitch), cross = Math.tan(racer.roll ?? 0) * Math.hypot(1, forward);
-    const slopeX = -body.back.x * forward + body.right.x * cross, slopeZ = -body.back.z * forward + body.right.z * cross;
     const verticalSpan = Math.abs(slopeX) * (width + Math.abs(dx)) + Math.abs(slopeZ) * (length + Math.abs(dz));
-    const low = body.bottom + 0.15, originHeight = racer.x * slopeX + racer.z * slopeZ;
     let best: WallHit | undefined;
     const seen = new Set<Wall>();
     for (let x = Math.floor(minX / cellSize); x <= Math.floor(maxX / cellSize); x++) {
@@ -185,10 +180,21 @@ export class SceneWalls {
     return best;
   }
 
+  rollingContact(from: Vec3, to: Vec3, radius: number): WallHit | undefined {
+    const bottom = Math.min(from.y, to.y) - radius;
+    const top = Math.max(from.y, to.y) + radius;
+    const body = { x: to.x, z: to.z, right: { x: 1, z: 0 }, back: { x: 0, z: 1 }, length: radius, width: radius, bottom, top };
+    return this.sweep(body, to.x - from.x, to.z - from.z, bottom, 0, 0, 0);
+  }
+
   resolve(racer: Racer, previous: WallPoint): number {
     let impact = 0;
     for (let contactCount = 0; contactCount < 4; contactCount++) {
-      const contact = this.contact(racer, previous);
+      const body = kartFootprint(racer);
+      const forward = Math.tan(racer.pitch), cross = Math.tan(racer.roll ?? 0) * Math.hypot(1, forward);
+      const slopeX = -body.back.x * forward + body.right.x * cross, slopeZ = -body.back.z * forward + body.right.z * cross;
+      const originHeight = racer.x * slopeX + racer.z * slopeZ;
+      const contact = this.sweep(body, racer.x - previous.x, racer.z - previous.z, body.bottom + 0.15, slopeX, slopeZ, originHeight);
       if (!contact) break;
       const { x, z, depth } = contact;
       racer.x += x * (depth + 0.001); racer.z += z * (depth + 0.001);

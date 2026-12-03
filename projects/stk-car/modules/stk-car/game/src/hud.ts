@@ -9,7 +9,7 @@ import { mountSourceMenu, mountStoryIcon, textFieldColors, type MenuButton, type
 import { appTitle } from "./branding.js";
 import { storyChapters, storyGoal } from "./story.js";
 import { pollMenuBinding, pollMenuText } from "./menu-actions.js";
-import { pressedMenuAction } from "./keyboard.js";
+import { keyboardKeyLabel, pressedMenuAction } from "./keyboard.js";
 import type { Rect } from "./gui-layout.js";
 import { raceHudLayout } from "./hud-layout.js";
 import { homeMenuLayout } from "./home-layout.js";
@@ -534,6 +534,7 @@ function mountRaceHud(session: PcSession, layout: Layout, mobile: boolean, chang
     { position: "absolute", top: "41%", left: "43%" });
   image("item-icon", "root", "ui/power.png", { position: "absolute", top: layout.top, left: "34%", width: 48, height: 48 });
   label("item-hint", "root", "", 16, { position: "absolute", top: layout.top + 50, left: "32%" });
+  if (session.race.powerups) label("powerup-effect", "root", "", 15, { position: "absolute", top: layout.top + 75, left: "32%" });
   node("positions", "root", { position: "absolute", top: layout.top + (mobile ? 0 : 12), left: layout.left, flexDirection: mobile ? "row" : "column", gap: mobile ? 4 : 8 });
   for (let i = 0; i < session.race.racers.length; i++) {
     node(`position-${i}`, "positions", { flexDirection: "row", alignItems: "center", gap: 8, padding: 5, borderRadius: 10, background: [0, 0.01, 0.02, 0.5] });
@@ -588,10 +589,29 @@ export function updateHud(session: PcSession): void {
     const penalty = player.falseStart && (race.phase === "countdown" || race.startPenaltyActive);
     setLabel("start-penalty", penalty ? tr("False start · 1 s penalty", "抢跑 · 罚时 1 秒") : "", 24);
   }
-  setLabel("item-hint", player.zipperCount > 0 ? `${dimensions.mobile ? tr("Fire: zipper", "道具：加速") : tr("Space: zipper", "空格：加速")} ×${player.zipperCount}` : player.item ? dimensions.mobile ? tr("Fire: banana", "道具：香蕉") : tr("Space: drop banana", "空格：放置香蕉") : "", 16);
-  style("item-icon", { display: player.item || player.zipperCount > 0 ? "flex" : "none" });
-  const itemPath = player.zipperCount > 0 ? "ui/zipper_collect.png" : "ui/banana.png";
+  const item = player.powerup?.kind ?? (player.zipperCount > 0 ? "zipper" : player.item ? "banana" : undefined);
+  const count = player.powerup?.count ?? player.zipperCount;
+  const itemLabels = {
+    zipper: tr("Zipper", "加速"), banana: tr("Banana", "香蕉"), bowling: tr("Bowling ball", "保龄球"),
+    bubblegum: tr("Bubblegum", "泡泡糖"), parachute: tr("Parachute", "降落伞"),
+  };
+  const itemIcons = {
+    zipper: "ui/zipper_collect.png", banana: "ui/banana.png", bowling: "ui/source/gui/icons/bowling-icon.png",
+    bubblegum: "ui/source/gui/icons/bubblegum-icon.png", parachute: "ui/source/gui/icons/parachute-icon.png",
+  };
+  const fire = keyboardKeyLabel(session.settings.keyboard.fire);
+  const itemName = item === "banana" ? tr("Drop banana", "放置香蕉") : item ? itemLabels[item] : "";
+  const hint = dimensions.mobile ? player.zipperCount > 0 ? `${tr("Fire: zipper", "道具：加速")} ×${player.zipperCount}`
+    : player.item ? tr("Fire: banana", "道具：香蕉") : ""
+    : item ? `${fire}: ${itemName}${count ? ` ×${count}` : ""}` : "";
+  setLabel("item-hint", hint, 16);
+  style("item-icon", { display: item ? "flex" : "none" });
+  const itemPath = item ? itemIcons[item] : "ui/power.png";
   if (labels.get("item-icon") !== itemPath) { ui_set_image("item-icon", itemPath); labels.set("item-icon", itemPath); }
+  if (race.powerups) setLabel("powerup-effect", [
+    player.shieldTime > 0 ? tr(`Shield · ${Math.ceil(player.shieldTime)} s`, `护盾 · ${Math.ceil(player.shieldTime)} 秒`) : "",
+    player.gumTime > 0 || player.parachuteTime > 0 ? tr("Slowed", "减速中") : "",
+  ].filter(Boolean).join(" · "), 15);
   style("nitro-fill", { height: `${player.nitro / nitroCapacity * 100}%` });
   if (dimensions.mobile && session.screen === "race") {
     style("drift-charge-fill", { width: `${Math.min(1, player.driftCharge / 3) * 100}%`, background: player.driftCharge >= 1 ? [1, 0.85, 0.2, 1] : [1, 0.5, 0.15, 1] });

@@ -75,7 +75,7 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
   function frame(dt = 1 / 60) { callbacks.on_update(dt); pressed.clear(); clicked = ""; contacts.forEach((contact) => { contact.justPressed = false; }); }
   function settle() { if (!downloads.hold) for (let i = 0; i < 12; i++) frame(0); }
   settle();
-  function press(key: string) { pressed.add(key); frame(); settle(); }
+  function press(key: string, dt = 1 / 60) { pressed.add(key); frame(dt); settle(); }
   function click(id: string) { assert.ok(nodes.has(id), `Missing button ${id}`); clicked = id; frame(); settle(); }
   function start() {
     for (let i = 0; i < 3; i++) press("Enter");

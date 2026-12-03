@@ -7,13 +7,14 @@ import { PcSession, parseSettings } from "./session.js";
 import { trackData } from "./track-data.js";
 import { GameAudio } from "./sound.js";
 import { advanceWheelSpin, DesktopRaceCamera, kartFrame, raceCamera, wheelTransform } from "./kart-transform.js";
-import { kartModelBounds } from "./kart-collision.js";
+import { kartCenterHeight, kartModelBounds } from "./kart-collision.js";
 import { setUiLanguage, tr } from "./localization.js";
 import { resources } from "./resources.js";
 import { kartBackdropTransform, kartPreviewCamera } from "./kart-layout.js";
 import { type Course, type MapScene, courseFor, courseModelPaths, sceneFor } from "./courses.js";
 import { Weather, weatherModel } from "./weather.js";
 import { parseStoryProgress, storyStorageKey } from "./story.js";
+import { powerupModels } from "./powerups.js";
 
 const callbacks = globalThis as unknown as RuneweaveCallbacks;
 const mobile = ["android", "ios"].includes(app_platform());
@@ -26,12 +27,12 @@ let showPerformance = !mobile;
 let lastMetrics: FrameMetrics | null = null;
 const wheelAngles = new Map<string, number>();
 const pickupVisible = new Map<number, boolean>();
-const trapIds = new Set<string>();
+const propIds = new Set<string>();
 let accumulator = 0, uiClock = 0;
 let viewport = "", mountedScreen = "";
 let layout: Layout;
 let layoutClock = 0;
-let pendingRescue = false, pendingItem = false, lookBack = false;
+let pendingRescue = false, pendingItem: boolean | undefined, lookBack = false;
 let worldReady = false;
 let previewId = "", previewAngle = 0;
 let camera: Pose = { ...session.race.player };
@@ -100,7 +101,7 @@ function refreshUi(): void {
   }
   detailWarmup = undefined;
   layout = readLayout(mobile); layoutClock = 0;
-  touch.reset(); accumulator = 0; pendingItem = false; pendingRescue = false; lookBack = false;
+  touch.reset(); accumulator = 0; pendingItem = undefined; pendingRescue = false; lookBack = false;
   if (session.screen === "kart") {
     preparePreview();
     const camera = kartPreviewCamera(layout), [x, y, z, tx, ty, tz, fov] = camera;
@@ -156,6 +157,7 @@ function retryHomeResources(): void {
 }
 function clearScene(): void {
   scene_clear(); worldReady = false; preparedTrack = undefined; preparedRace = undefined; previewId = ""; weather = undefined;
+  propIds.clear();
 }
 function preparePreview(): void {
   if (previewId === session.settings.kartId) return;
@@ -258,7 +260,7 @@ function loadScene(load: SceneLoad): void {
   if (!session.grandPrix && !session.storyChapter) session.settings.trackId = course.id;
   session.start(); accumulator = 0; uiClock = 0; lookBack = false;
   keyboard = new DesktopKeyboard();
-  wheelAngles.clear(); pickupVisible.clear(); trapIds.clear();
+  wheelAngles.clear(); pickupVisible.clear();
   camera = { ...session.race.player };
   desktopCamera = new DesktopRaceCamera();
   const raceScene = prepareRace(course, session.race);
@@ -342,9 +344,28 @@ function render(alpha: number, dt: number): void {
   const active = new Set<string>();
   for (const trap of race.traps) {
     const id = `trap-${trap.x.toFixed(3)}-${trap.z.toFixed(3)}`; active.add(id);
-    if (!trapIds.has(id)) { spawn(id, trackData.pickupModels.banana, { ...trap, heading: 0, pitch: 0 }); trapIds.add(id); }
+    if (!propIds.has(id)) { spawn(id, trackData.pickupModels.banana, { ...trap, heading: 0, pitch: 0 }); propIds.add(id); }
   }
-  for (const id of trapIds) if (!active.has(id)) { scene_despawn(id); trapIds.delete(id); }
+  if (race.powerups) {
+    for (const prop of race.powerups.props) {
+      const id = `powerup-${prop.id}`;
+      const heading = prop.kind === "bowling" ? Math.atan2(prop.vx, -prop.vz) : 0;
+      const pitch = prop.kind === "bowling" ? prop.spin : 0;
+      active.add(id);
+      if (!propIds.has(id)) {
+        spawn(id, powerupModels[prop.kind], { ...prop, heading, pitch }); propIds.add(id);
+      } else if (prop.kind === "bowling") scene_set_transform_3d(id, prop.x, prop.y, prop.z, pitch, -heading, 0, 1);
+    }
+    for (const racer of race.racers) {
+      if (racer.shieldTime <= 0 || racer.finishedAt !== null) continue;
+      const id = `powerup-shield-${racer.id}`, pose = interpolate(racer, alpha);
+      pose.y += kartCenterHeight(racer.kartId);
+      active.add(id);
+      if (!propIds.has(id)) { spawn(id, powerupModels.shield, pose); propIds.add(id); }
+      else scene_set_transform_3d(id, pose.x, pose.y, pose.z, pose.pitch, -pose.heading, 0, 1);
+    }
+  }
+  for (const id of propIds) if (!active.has(id)) { scene_despawn(id); propIds.delete(id); }
 }
 function followCamera(race: Race, pose: Pose, rear: boolean, dt = 0): void {
   const { kartId, speed } = race.player;
@@ -374,7 +395,7 @@ function load(): void {
   setUiLanguage(session.settings.language); session.menu.close(); session.menuHistory = [];
   clearScene(); scene_set_3d_enabled(false);
   scenePreview = undefined; warmup = undefined;
-  accumulator = 0; uiClock = 0; wheelAngles.clear(); pickupVisible.clear(); trapIds.clear(); refreshUi();
+  accumulator = 0; uiClock = 0; wheelAngles.clear(); pickupVisible.clear(); refreshUi();
   resources.ensure(raceResources(session.course), 0); resources.tick(); resourceStatus();
   sound.update(session, 0);
 }
@@ -413,7 +434,7 @@ function updateGame(frameDt: number): void {
   if (session.screen === "kart") renderPreview(dt);
   if (session.screen === "scene-preview") renderScenePreview(dt);
   if (session.screen !== "race") {
-    if (previousScreen === "race") { pendingItem = false; pendingRescue = false; }
+    if (previousScreen === "race") { pendingItem = undefined; pendingRescue = false; }
     if (worldReady && ["paused", "finished"].includes(session.screen)) render(1, 0);
     return;
   }
@@ -424,12 +445,15 @@ function updateGame(frameDt: number): void {
     : keyboard.read(bindings, wasd, input_key_pressed, input_key_just_pressed);
   lookBack = controls.lookBack ?? false;
   if (mobile) updateTouchControls(touch, layout);
-  if (race.phase === "racing") { pendingItem ||= controls.useItem; pendingRescue ||= controls.rescue; }
+  if (race.phase === "racing") {
+    if (controls.useItem) pendingItem ??= lookBack;
+    pendingRescue ||= controls.rescue;
+  }
   accumulator += dt;
   if (accumulator < fixedStep) race.recordStartInput(controls);
   while (accumulator >= fixedStep) {
-    controls.useItem = pendingItem; controls.rescue = pendingRescue;
-    race.step(fixedStep, controls); pendingItem = false; pendingRescue = false; accumulator -= fixedStep;
+    controls.useItem = pendingItem !== undefined; controls.itemRear = pendingItem; controls.rescue = pendingRescue;
+    race.step(fixedStep, controls); pendingItem = undefined; pendingRescue = false; accumulator -= fixedStep;
     if (session.race.phase === "finished") {
       session.finishRace(); refreshUi(); break;
     }

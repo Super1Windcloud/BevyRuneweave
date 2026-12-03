@@ -11,6 +11,7 @@ import { kartPreviewBasis } from "../modules/stk-car/game/src/kart-layout.js";
 import { prepareMenus } from "./prepare-menus.ts";
 import { prepareWeather } from "./prepare-weather.ts";
 import { preparePickups, readRoadQuads } from "./prepare-pickups.ts";
+import { preparePowerupModels } from "./prepare-powerup-models.ts";
 
 const project = resolve(import.meta.dirname, "..");
 const sourceArgument = process.argv.find((value) => value.startsWith("--source="))?.slice(9);
@@ -141,6 +142,7 @@ function driveline(directory: string, quads: ReturnType<typeof readRoadQuads>, r
 const quads = readRoadQuads(parseXml(xml(join(track, "quads.xml"))));
 const route = driveline(track, quads);
 const pickups = preparePickups(source, track, parseXml(scene), quads, record);
+preparePowerupModels((path, data) => write(join(assets, path), data));
 const trackInfo = tags(xml(join(track, "track.xml")), "track")[0];
 function music(name: string, readXml = xml): string {
   const info = tags(readXml(join(source, "music", name)), "music")[0];

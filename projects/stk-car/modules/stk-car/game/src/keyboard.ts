@@ -30,6 +30,11 @@ export function isKeyAction(action: string): action is KeyAction {
   return Object.hasOwn(defaultKeys, action);
 }
 
+export function keyboardKeyLabel(key: string | null): string {
+  const arrows: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
+  return key ? arrows[key] ?? (key === "Space" ? tr("Space", "空格") : key.replace(/^(Key|Digit)/, "")) : tr("Unassigned", "未绑定");
+}
+
 export function parseBindings(value: unknown): KeyBindings {
   const result = defaultBindings();
   if (!value || typeof value !== "object" || Array.isArray(value)) return result;
@@ -51,11 +56,9 @@ export function bindingRows(bindings: KeyBindings, mobile: boolean) {
     menuLeft: tr("Menu Left", "菜单向左"), menuRight: tr("Menu Right", "菜单向右"),
     menuSelect: tr("Menu Select", "菜单确认"), menuCancel: tr("Menu Cancel", "菜单返回"),
   };
-  const arrows: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
   return (Object.keys(labels) as KeyAction[]).filter((action) => !mobile || action !== "pause" && Object.hasOwn(drivingKeys, action)).map((action) => {
     const key = mobile ? defaultKeys[action] : bindings[action];
-    const name = key ? arrows[key] ?? key.replace(/^(Key|Digit)/, "") : tr("Unassigned", "未绑定");
-    return { id: `binding:${action}`, text: `${labels[action]}             ${name}` };
+    return { id: `binding:${action}`, text: `${labels[action]}             ${keyboardKeyLabel(key)}` };
   });
 }
 

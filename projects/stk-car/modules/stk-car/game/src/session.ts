@@ -101,7 +101,7 @@ export class PcSession {
     }
     const laps = gp ? (gp.sprint ? 1 : course.defaultLaps) : this.settings.laps;
     const options = gp ? { ...this.settings, mode: "normal" as const, aiCount: Math.max(1, this.settings.aiCount) } : this.settings;
-    return new Race(new Circuit(route), course.pickups, laps, { ...options, desktopStart }, walls);
+    return new Race(new Circuit(route), course.pickups, laps, { ...options, desktopStart, desktopItems: !this.mobile }, walls);
   }
   start(): void {
     this.race = this.createRace(this.course, wallsForCourse(this.course.id, this.raceReverse));
