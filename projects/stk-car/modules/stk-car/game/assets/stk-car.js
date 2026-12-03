@@ -1710,6 +1710,8 @@
   var mobileSurface = [0.06, 0.09, 0.13, 0.97];
   var mobileCard = [0.11, 0.16, 0.22, 0.95];
   var mobileSelection = [0.19, 0.33, 0.4, 0.98];
+  var mobileDialogSurface = [0.96, 0.96, 0.95, 1];
+  var mobileSetting = [0.85, 0.88, 0.91, 1];
   var textFieldColors = { border: [138 / 255, 138 / 255, 138 / 255, 1], focus: [243 / 255, 164 / 255, 80 / 255, 1], background: [200 / 255, 200 / 255, 200 / 255, 1], editing: [236 / 255, 226 / 255, 201 / 255, 1] };
   var containerTags = /* @__PURE__ */ new Set(["stkgui", "div", "box", "bottombar"]);
   var gridTags = /* @__PURE__ */ new Set(["ribbon_grid", "scrollable_ribbon", "scrollable_toolbar", "ribbon", "buttonbar", "tabs", "vertical-tabs"]);
@@ -1733,9 +1735,12 @@
       return;
     }
     const image2 = menuData.images[path];
-    if (image2 && !stretch) {
-      const ratio = Math.min(rect.width / image2.width, rect.height / image2.height), width = image2.width * ratio, height = image2.height * ratio;
-      rect = { x: rect.x + (rect.width - width) / 2, y: rect.y + (rect.height - height) / 2, width, height };
+    if (!stretch) {
+      const aspect = image2 ? image2.width / image2.height : trackData.karts.some((kart) => kart.icon === path) ? 1 : void 0;
+      if (aspect) {
+        const width = Math.min(rect.width, rect.height * aspect), height = width / aspect;
+        rect = { x: rect.x + (rect.width - width) / 2, y: rect.y + (rect.height - height) / 2, width, height };
+      }
     }
     spawn(id, "image", parent, { ...position(rect), imageMode: "stretch" });
     if (!ui_set_image(id, sourceImage(path))) throw new Error(`Missing menu image ${path}`);
@@ -1889,6 +1894,7 @@
       const draw = (box) => {
         const { node: node2, path } = box, a = node2.attributes, logical = a.id ?? `node-${path}`, r = box.rect;
         if (r.width < 1 || r.height < 1 || node2.tag === "spacer" || logical.startsWith("test_")) return;
+        if (mobile2 && currentPage === "credits" && logical === "stk-website") return;
         const id = uid(menuWidgetId(currentPage, logical));
         if (currentPage === "track_info") {
           if (!playableTrack && logical === "race-options-box") return;
@@ -1981,7 +1987,10 @@
         const size = (node2.tag === "header" ? 32 : node2.tag === "small-header" ? 24 : node2.tag === "bubble" ? 15.5 : 18) * scale;
         text(id, labelValue(logical, a.text ?? "", currentPage), r, Math.max(12, size), header ? blue : ink, a.text_align ?? (node2.tag === "bubble" ? "left" : "center"));
       };
-      const filtered = (node2) => ({ ...node2, children: node2.children.filter((child) => !(currentPage === "track_info" && child.attributes.id === "ai-blue-div" && m.raceMode !== "soccer")).map(filtered) });
+      const filtered = (node2) => {
+        const attributes = mobile2 && currentPage === "high_score_selection" && node2.attributes.id === "race_mode" ? { ...node2.attributes, height: `${44 / scale + 10}` } : node2.attributes;
+        return { ...node2, attributes, children: node2.children.filter((child) => !(currentPage === "track_info" && child.attributes.id === "ai-blue-div" && m.raceMode !== "soccer")).map(filtered) };
+      };
       draw(guiLayout(filtered(currentPage === "karts" && !mobile2 ? kartMenuSource() : source), rect, scale));
     }
     function selected(id, currentPage) {
@@ -2070,7 +2079,7 @@
       list.slice(offset, offset + capacity).forEach((item, index) => {
         button2(menuWidgetId(currentPage, item.id), { x: r.x + 5 * scale, y: r.y + index * rowHeight, width: r.width - 10 * scale, height: rowHeight }, item.text, action(item.id), { selected: item.selected, horizontal: true, image: item.image });
       });
-      if (!list.length) text(`${id}:empty`, sourceText(logical.includes("score") ? "No high scores yet" : ["server_list", "friends_list", "users"].includes(logical) ? "Not connected" : "No items available"), r, 18 * scale);
+      if (!list.length) text(`${id}:empty`, logical.includes("score") ? tr("No high scores yet", "\u6682\u65E0\u6700\u9AD8\u6210\u7EE9") : sourceText(["server_list", "friends_list", "users"].includes(logical) ? "Not connected" : "No items available"), r, 18 * scale);
       if (list.length > capacity) pagination(id, r, Math.ceil(list.length / capacity));
     }
     function pagination(id, r, total) {
@@ -2302,6 +2311,113 @@
         });
       });
     }
+    function drawMobileSettingsDialog(currentPage, r) {
+      const options = /* @__PURE__ */ new Map();
+      const collect = ({ children }) => {
+        children.forEach((node2, index) => {
+          if (["checkbox", "gauge", "spinner"].includes(node2.tag)) {
+            const label2 = node2.tag === "checkbox" ? children.slice(index + 1).find((child) => child.tag === "label") : children.slice(0, index).findLast((child) => child.tag === "label");
+            options.set(node2.attributes.id, { node: node2, label: label2?.attributes.text ?? "" });
+          }
+          collect(node2);
+        });
+      };
+      collect(menuData.pages[currentPage]);
+      const id = (key) => menuWidgetId(currentPage, key);
+      const rect = (x, y, width2, height) => ({ x: r.x + x, y: r.y + y, width: width2, height });
+      const labels2 = {
+        speedstreaks: tr("Speed streaks", "\u901F\u5EA6\u7EBF"),
+        ssr: tr("Screen space reflection", "\u5C4F\u5E55\u7A7A\u95F4\u53CD\u5C04"),
+        render_driver: tr("Render driver", "\u6E32\u67D3\u9A71\u52A8"),
+        fov: tr("FOV", "\u89C6\u91CE"),
+        camera_angle: tr("Pitch", "\u4FEF\u4EF0\u89D2"),
+        smooth_rotation: tr("Pitch", "\u4FEF\u4EF0\u89D2"),
+        backward_camera_angle: tr("Pitch", "\u4FEF\u4EF0\u89D2")
+      };
+      const setting = (key, bounds2) => {
+        const option = options.get(key);
+        if (!option) throw new Error(`Missing setting ${id(key)}`);
+        const label2 = labels2[key] ?? sourceText(option.label);
+        if (option.node.tag === "checkbox") {
+          const checked = m.checked(key, session2);
+          button2(
+            id(key),
+            bounds2,
+            label2,
+            () => {
+              m.toggle(key, session2);
+              changed();
+            },
+            {
+              image: skin(checked ? "glasscheckbox_checked" : "glasscheckbox"),
+              horizontal: true,
+              normal: "",
+              background: checked ? mobileSelection : mobileCard,
+              textColor: mobileText
+            }
+          );
+          return;
+        }
+        const labelWidth = Math.min(160, bounds2.width * 0.44);
+        text(`${id(key)}:label`, label2, { ...bounds2, width: labelWidth - 5 }, Math.max(13, 16 * scale), ink, "left");
+        drawSpinner(id(key), key, option.node, { ...bounds2, x: bounds2.x + labelWidth, width: bounds2.width - labelWidth });
+      };
+      const gap = 8, footer = r.height - 44;
+      text(id("title"), m.dialog?.title ?? "", rect(0, 0, r.width, 34), 23);
+      const graphics = currentPage === "custom_video_settings";
+      const actions2 = graphics ? [["cancel", tr("Cancel", "\u53D6\u6D88")], ["apply", tr("Apply", "\u5E94\u7528")]] : [["reset", tr("Reset", "\u91CD\u7F6E")], ["cancel", tr("Cancel", "\u53D6\u6D88")], ["apply", tr("Apply", "\u5E94\u7528")]];
+      const actionWidth = Math.min(160, (r.width - gap * (actions2.length - 1)) / actions2.length);
+      const actionX = r.width - actions2.length * actionWidth - gap * (actions2.length - 1);
+      actions2.forEach(([key, label2], index) => {
+        button2(
+          id(key),
+          rect(actionX + index * (actionWidth + gap), footer, actionWidth, 44),
+          label2,
+          action(key),
+          { normal: "", background: key === "apply" ? mobileSelection : mobileCard, textColor: mobileText }
+        );
+      });
+      if (graphics) {
+        const tabKey = id("section"), section = m.listPages[tabKey] ?? 0;
+        const sections = [
+          { key: "quality", label: tr("Quality", "\u753B\u8D28"), ids: ["shadows", "particles_effects", "image_quality", "geometry_detail", "render_driver", "dynamiclight"], columns: 2 },
+          { key: "lighting", label: tr("Lighting", "\u5149\u7167"), ids: ["lightscattering", "glow", "ssr", "ibl", "lightshaft", "bloom", "ssao"], columns: 3 },
+          { key: "effects", label: tr("Effects", "\u7279\u6548"), ids: ["mlaa", "speedstreaks", "motionblur", "dof", "animated_characters", "texture_compression"], columns: 3 }
+        ];
+        const tabWidth = Math.min(174, (r.width - gap * (sections.length - 1)) / sections.length);
+        sections.forEach(({ key, label: label2 }, index) => {
+          button2(id(key), rect(index * (tabWidth + gap), 36, tabWidth, 40), label2, () => {
+            m.listPages[tabKey] = index;
+            changed();
+          }, { normal: "", background: section === index ? mobileSelection : mobileCard, textColor: mobileText });
+        });
+        const { ids, columns } = sections[section];
+        const top2 = 82, rows2 = Math.ceil(ids.length / columns);
+        const pitch2 = Math.min(58, (footer - top2 - 4) / rows2), width2 = (r.width - (columns - 1) * gap) / columns;
+        ids.forEach((key, index) => {
+          setting(key, rect(index % columns * (width2 + gap), top2 + Math.floor(index / columns) * pitch2, width2, pitch2 - 3));
+        });
+        host.focus(id(sections[section].key));
+        return;
+      }
+      const groups = [
+        { key: "player", label: tr("Player camera", "\u73A9\u5BB6\u76F8\u673A"), ids: ["fov", "camera_distance", "camera_angle"] },
+        { key: "smoothing", label: tr("Smoothing", "\u76F8\u673A\u5E73\u6ED1"), ids: ["smooth_position", "smooth_rotation"] },
+        { key: "rear", label: tr("Rear camera", "\u540E\u89C6\u76F8\u673A"), ids: ["backward_camera_distance", "backward_camera_angle"] }
+      ];
+      const top = 68, toggleTop = footer - 43, pitch = (toggleTop - top - 4) / 3;
+      const width = (r.width - gap * (groups.length - 1)) / groups.length;
+      groups.forEach(({ key, label: label2, ids }, index) => {
+        const x = index * (width + gap);
+        spawn(id(key), "node", "root", { ...position(rect(x, 36, width, toggleTop - 40)), background: mobileSetting, borderRadius: 8 });
+        text(`${id(key)}:label`, label2, rect(x + 6, 37, width - 12, 25), 16);
+        ids.forEach((entry, row2) => {
+          setting(entry, rect(x + 8, top + row2 * pitch, width - 16, pitch - 2));
+        });
+      });
+      setting("use_soccer_camera", rect(0, toggleTop, Math.min(310, r.width), 36));
+      host.focus(`${id("fov")}:down`);
+    }
     if (page === "story" || page === "story-challenge") drawStory(safeRect);
     else if (session2.screen !== "main" && !((mobile2 || page === "gp_info") && drawMobilePage(safeRect))) drawPage(page, safeRect);
     if (playableTrack) host.focus(menuWidgetId(page, "start"));
@@ -2319,11 +2435,15 @@
         host.focus(id);
         return true;
       }
-      const large = ["custom_video_settings", "custom_camera_settings", "select_challenge"].includes(m.dialog.page);
-      const marginX = mobile2 ? 0.03 : large ? 0.1 : 0.2, marginY = mobile2 ? 0.03 : large ? 0.1 : 0.18;
+      const settingsDialog = ["custom_video_settings", "custom_camera_settings"].includes(m.dialog.page);
+      const large = settingsDialog || m.dialog.page === "select_challenge";
+      const marginX = mobile2 ? settingsDialog ? 0.015 : 0.03 : large ? 0.1 : 0.2;
+      const marginY = mobile2 ? settingsDialog ? 0.015 : 0.03 : large ? 0.1 : 0.18;
       const r = { x: safeRect.x + safeRect.width * marginX, y: safeRect.y + safeRect.height * marginY, width: safeRect.width * (1 - marginX * 2), height: safeRect.height * (1 - marginY * 2) };
-      picture("menu-dialog-frame", skin("dialog"), r, true);
-      drawPage(m.dialog.page, { x: r.x + 18 * scale, y: r.y + 15 * scale, width: r.width - 36 * scale, height: r.height - 30 * scale });
+      if (mobile2) spawn("menu-dialog-frame", "node", "root", { ...position(r), background: mobileDialogSurface, borderRadius: 12 });
+      else picture("menu-dialog-frame", skin("dialog"), r, true);
+      if (mobile2 && settingsDialog) drawMobileSettingsDialog(m.dialog.page, { x: r.x + 12, y: r.y + 8, width: r.width - 24, height: r.height - 16 });
+      else drawPage(m.dialog.page, { x: r.x + 18 * scale, y: r.y + 15 * scale, width: r.width - 36 * scale, height: r.height - 30 * scale });
     }
     if (m.status) text("menu-status", m.status, { x: layout2.width * 0.22, y: layout2.height * 0.94, width: layout2.width * 0.75, height: layout2.height * 0.05 }, 15 * scale, [0.55, 0.05, 0, 1]);
     if (mobile2 && m.editing) drawTouchKeyboard(safeRect);

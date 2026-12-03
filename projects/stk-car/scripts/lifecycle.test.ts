@@ -123,6 +123,72 @@ test("settings gauges keep the labels, fill and controls aligned on desktop and 
     gauge("gui:custom_camera_settings:backward_camera_angle", "5", 0.0625);
   }
 });
+test("compact mobile menus keep back, profile portraits, score filters and settings usable", () => {
+  for (const [platform, locale, width, height] of [["android", "zh-CN", 667, 320], ["ios", "en-US", 812, 375]] as const) {
+    const game = load(locale, platform, { width, height, leftInset: 27, rightInset: 27 });
+    const bounds = (id: string) => {
+      const { left, top, width, height } = game.styles.get(id) ?? {};
+      assert.ok(typeof left === "number" && typeof top === "number" && typeof width === "number" && typeof height === "number", id);
+      return { left, top, width, height };
+    };
+    const square = (id: string) => {
+      const icon = bounds(id);
+      assert.ok(icon.width > 0);
+      assert.equal(icon.width, icon.height, id);
+    };
+    game.click("about");
+    assert.equal(game.nodes.has("gui:credits:stk-website"), false);
+    game.click("gui:credits:back");
+
+    game.click("profile");
+    square("gui:user_screen:profile:0:icon");
+    game.press("Escape");
+    game.click("highscores");
+    for (const tab of ["normal_race", "time_trial", "egg_hunt", "lap_trial", "grand_prix"]) {
+      const id = `gui:high_score_selection:tab_${tab}`;
+      assert.ok(bounds(id).height >= 44 - 1e-8, id);
+      game.click(id);
+    }
+    game.press("Escape");
+
+    game.click("options");
+    game.click("gui:options_audio:tab_players");
+    square("gui:user_screen_tab:profile:0:icon");
+    game.click("gui:user_screen_tab:tab_video");
+    game.click("gui:options_video:custom");
+    const video = "gui:custom_video_settings";
+    assert.deepEqual(game.styles.get("menu-dialog-frame")?.background, [0.96, 0.96, 0.95, 1]);
+    game.click(`${video}:shadows:up`);
+    game.click(`${video}:lighting`);
+    for (const key of ["lightscattering", "glow", "ssr", "ibl", "lightshaft", "bloom", "ssao"]) {
+      assert.ok(bounds(`${video}:${key}`).height >= 40, key);
+    }
+    assert.ok(bounds(`${video}:ssr`).top < bounds(`${video}:ibl`).top);
+    game.click(`${video}:ssr`);
+    game.click(`${video}:effects`);
+    for (const key of ["mlaa", "speedstreaks", "motionblur", "dof", "animated_characters", "texture_compression"]) {
+      assert.ok(bounds(`${video}:${key}`).height >= 40, key);
+    }
+    game.click(`${video}:lighting`);
+    assert.match(game.images.get(`${video}:ssr:icon`) ?? "", /glasscheckbox_checked\.png$/);
+    game.click(`${video}:quality`);
+    assert.equal(game.texts.get(`${video}:shadows:value:text`), "3");
+    game.click(`${video}:apply`);
+
+    game.click("gui:options_video:tab_display");
+    game.click("gui:options_display:custom_camera");
+    const camera = "gui:custom_camera_settings";
+    const player = bounds(`${camera}:player`), smoothing = bounds(`${camera}:smoothing`), rear = bounds(`${camera}:rear`);
+    assert.ok(player.left + player.width < smoothing.left && smoothing.left + smoothing.width < rear.left);
+    for (const key of ["smooth_rotation", "backward_camera_angle"]) {
+      const label = bounds(`${camera}:${key}:label`);
+      assert.ok(label.left + label.width < bounds(`${camera}:${key}:down`).left);
+      assert.equal(game.texts.get(`${camera}:${key}:label:text`), locale === "zh-CN" ? "俯仰角" : "Pitch");
+    }
+    game.click(`${camera}:cancel`);
+    assert.equal(game.nodes.has("menu-dialog-frame"), false);
+  }
+});
 test("bundled PC callbacks drive, look back and stop on suspend until resumed", () => {
   const game = load("en-US"); game.start();
   assert.ok(game.voices.get("music")?.path.endsWith("klabauter_dance.ogg"));
