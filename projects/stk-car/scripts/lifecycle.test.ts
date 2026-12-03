@@ -58,6 +58,71 @@ test("reference home entries navigate to source pages and audio volume remains f
   game.press("Escape"); game.click("options");
   game.click("gui:options_audio:music_volume:down"); assert.equal(game.voices.get("music")?.volume, 0.5);
 });
+test("settings gauges keep the labels, fill and controls aligned on desktop and compact touch screens", () => {
+  for (const [platform, locale, width, height] of [["macos", "en-US", 1280, 720], ["android", "zh-CN", 844, 390], ["ios", "en-US", 812, 375]] as const) {
+    const game = load(locale, platform, { width, height, leftInset: 20, rightInset: 20 });
+    const style = (id: string) => {
+      const { left, top, width, height } = game.styles.get(id) ?? {};
+      assert.ok(typeof left === "number" && typeof top === "number" && typeof width === "number" && typeof height === "number", id);
+      return { left, top, width, height };
+    };
+    const gauge = (id: string, label: string, fraction: number) => {
+      const track = style(`${id}:track`), value = style(`${id}:value`);
+      const down = style(`${id}:down`), up = style(`${id}:up`);
+      assert.equal(game.texts.get(`${id}:value:text`), label, id);
+      assert.equal(game.texts.get(`${id}:down:label:text`), "−");
+      assert.equal(game.texts.get(`${id}:up:label:text`), "+");
+      assert.ok(value.top + value.height < track.top || track.left + track.width < value.left, id);
+      assert.ok(down.left + down.width < track.left && Math.max(track.left + track.width, value.left + value.width) < up.left, id);
+      assert.ok(track.width > 0 && track.height > 0);
+      if (fraction === 0) assert.equal(game.nodes.has(`${id}:fill`), false, id);
+      else {
+        const fill = style(`${id}:fill`);
+        assert.equal(fill.left, track.left);
+        assert.equal(fill.top, track.top);
+        assert.equal(fill.height, track.height);
+        assert.ok(Math.abs(fill.width / track.width - fraction) < 1e-8, id);
+      }
+    };
+    game.click("options");
+    const volume = "gui:options_audio:music_volume";
+    gauge(volume, "6", 0.6);
+    gauge("gui:options_audio:sfx_volume", "7", 0.7);
+    game.click("gui:options_audio:music_enabled");
+    gauge(volume, "0", 0);
+    game.click("gui:options_audio:music_enabled");
+    for (let i = 0; i < 5; i++) game.click(`${volume}:up`);
+    gauge(volume, "10", 1);
+
+    game.click("gui:options_audio:tab_video");
+    const resolution = "gui:options_video:scale_rtts";
+    gauge(resolution, "100%", 70 / 170);
+    game.click(`${resolution}:down`);
+    gauge(resolution, "95%", 65 / 170);
+    gauge("gui:options_video:gfx_level", "3", 2 / 7);
+    gauge("gui:options_video:blur_level", "2", 1);
+    game.click("gui:options_video:custom");
+    for (const [id, label, fraction] of [["shadows", "2", 0.5], ["particles_effects", "1", 0], ["image_quality", "2", 1], ["geometry_detail", "2", 0.4]] as const) {
+      gauge(`gui:custom_video_settings:${id}`, label, fraction);
+    }
+    game.press("Escape");
+
+    game.click("gui:options_video:tab_ui");
+    gauge("gui:options_ui:font_size", "100%", 0.5);
+    game.click("gui:options_ui:tab_display");
+    game.click("gui:options_display:custom_camera");
+    const smoothing = "gui:custom_camera_settings:smooth_rotation";
+    gauge("gui:custom_camera_settings:fov", "80", 0.125);
+    gauge("gui:custom_camera_settings:camera_distance", "1", 0.95 / 19.95);
+    gauge("gui:custom_camera_settings:camera_angle", "0", 0);
+    gauge("gui:custom_camera_settings:smooth_position", "0.2", 0.4);
+    gauge(smoothing, "0.125", 0.25);
+    game.click(`${smoothing}:up`);
+    gauge(smoothing, "0.13", 0.26);
+    gauge("gui:custom_camera_settings:backward_camera_distance", "2", 1.95 / 19.95);
+    gauge("gui:custom_camera_settings:backward_camera_angle", "5", 0.0625);
+  }
+});
 test("bundled PC callbacks drive, look back and stop on suspend until resumed", () => {
   const game = load("en-US"); game.start();
   assert.ok(game.voices.get("music")?.path.endsWith("klabauter_dance.ogg"));

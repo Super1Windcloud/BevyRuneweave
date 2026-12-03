@@ -263,17 +263,42 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     return false;
   }
   function drawSpinner(id: string, logical: string, node: GuiNode, r: Rect): void {
-    const choices = m.choices(logical), min = Number(node.attributes.min_value ?? 0), max = Number(node.attributes.max_value ?? (logical === "scale_rtts" || logical === "font_size" ? 150 : 10));
+    const range = m.range(logical, node.attributes);
+    const adjust = (direction: -1 | 1) => { m.editing = ""; m.adjust(logical, direction, session, range); changed(); };
+    if (node.tag === "gauge" && !m.choices(logical).length) {
+      const height = Math.min(r.height, mobile ? 44 : 36 * scale);
+      const y = r.y + (r.height - height) / 2;
+      const arrow = Math.min(mobile ? 44 : height, r.width * 0.23);
+      const gap = Math.min(6 * scale, r.width * 0.04);
+      const x = r.x + arrow + gap;
+      const width = r.width - 2 * (arrow + gap);
+      const inline = height < 24 * scale;
+      const inlineWidth = inline ? Math.min(width * 0.46, 62 * scale) : 0;
+      const trackHeight = Math.min(8 * scale, height * 0.23);
+      const track = { x, y: y + (inline ? (height - trackHeight) / 2 : height - trackHeight),
+        width: inline ? width - inlineWidth - gap : width, height: trackHeight };
+      const valueRect = inline ? { x: x + width - inlineWidth, y, width: inlineWidth, height }
+        : { x, y, width, height: height - trackHeight - Math.min(2 * scale, height * 0.06) };
+      const label = m.display(logical, session);
+      const labelSize = Math.min(17 * scale, valueRect.height * 0.8, valueRect.width / (label.length * 0.65));
+      const fraction = range.max > range.min ? (m.number(logical, session) - range.min) / (range.max - range.min) : 0;
+      const filled = track.width * Math.max(0, Math.min(1, fraction));
+
+      spawn(`${id}:track`, "node", "root", { ...position(track), background: [0.24, 0.28, 0.34, 1], borderRadius: trackHeight / 2 });
+      if (filled > 0) spawn(`${id}:fill`, "node", "root", { ...position({ ...track, width: filled }),
+        background: [1, 0.68, 0.26, 1], borderRadius: Math.min(filled, trackHeight) / 2 });
+      text(`${id}:value`, label, valueRect, labelSize);
+
+      const arrowStyle = { normal: "", background: [0.16, 0.22, 0.30, 1], textColor: mobileText, adjust };
+      button(`${id}:down`, { x: r.x, y, width: arrow, height }, "−", () => adjust(-1), arrowStyle);
+      button(`${id}:up`, { x: r.x + r.width - arrow, y, width: arrow, height }, "+", () => adjust(1), arrowStyle);
+      return;
+    }
     skinPicture(`${id}:background`, skin("glassspinner"), r, scale);
     const arrow = Math.min(mobile ? 44 : 30 * scale, r.width * (mobile ? 0.28 : 0.18)), size = Math.min(r.height, mobile ? 44 : 32 * scale), y = r.y + (r.height - size) / 2;
     // The source spinner skin already contains both arrows; these are hit regions only.
-    const adjust = (direction: -1 | 1) => { m.editing = ""; m.adjust(logical, direction, session, min, max); changed(); };
     button(`${id}:down`, { x: r.x, y, width: arrow, height: size }, "", () => adjust(-1), { normal: "", focused: "", adjust });
     button(`${id}:up`, { x: r.x + r.width - arrow, y, width: arrow, height: size }, "", () => adjust(1), { normal: "", focused: "", adjust });
-    if (node.tag === "gauge" && !choices.length) {
-      const value = m.number(logical, session), width = Math.max(0, (r.width - arrow * 2) * Math.max(0, Math.min(1, (value - min) / Math.max(1, max - min))));
-      if (width) picture(`${id}:fill`, skin("glasssgauge_fill"), { x: r.x + arrow, y: y + size * 0.5, width, height: size * 0.25 }, true);
-    }
     text(`${id}:value`, m.display(logical, session), { x: r.x + arrow, y, width: r.width - arrow * 2, height: size }, 18 * scale);
   }
   function drawItems(id: string, logical: string, list: Item[], node: GuiNode, r: Rect, currentPage: string): void {

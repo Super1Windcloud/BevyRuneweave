@@ -5,6 +5,21 @@ import { defaultCourse } from "./courses.js";
 
 export interface MenuDialog { page: string; title: string; purpose?: string; }
 export interface MenuChoice { value: string | number; label: string; }
+interface MenuRange { min: number; max: number; step?: number; }
+const renderScales = [30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 125, 150, 200];
+const settingRanges: Record<string, MenuRange> = {
+  music_volume: { min: 0, max: 10 },
+  sfx_volume: { min: 0, max: 10 },
+  scale_rtts: { min: renderScales[0], max: renderScales.at(-1)! },
+  font_size: { min: 50, max: 150, step: 10 },
+  fov: { min: 75, max: 115 },
+  camera_distance: { min: 0.05, max: 20, step: 0.05 },
+  camera_angle: { min: 0, max: 80 },
+  smooth_position: { min: 0, max: 0.5, step: 0.005 },
+  smooth_rotation: { min: 0, max: 0.5, step: 0.005 },
+  backward_camera_distance: { min: 0.05, max: 20, step: 0.05 },
+  backward_camera_angle: { min: 0, max: 80 },
+};
 export const optionPages = ["options_general", "options_display", "options_video", "options_audio", "options_ui", "user_screen_tab", "options_input", "options_language"];
 export const optionTabs = ["tab_general", "tab_display", "tab_video", "tab_audio", "tab_ui", "tab_players", "tab_controls", "tab_language"];
 export const modeChoices = [
@@ -72,10 +87,18 @@ export class MenuState {
     if (id === "sfx_volume") return Math.round(session.settings.sfxVolume * 10);
     if (id === "target-value-spinner" || id === "laps") return session.settings.laps;
     if (id === "ai-spinner") return Number(this.values[this.key(id)] ?? session.settings.aiCount);
-    const defaults: Record<string, number> = { scale_rtts: 100, gfx_level: 3, blur_level: 2, max_players: 8, font_size: 100, fov: 55, camera_distance: 4, camera_angle: 18, smooth_position: 5, smooth_rotation: 5, shadows: 2, image_quality: 2, geometry_detail: 2 };
+    const defaults: Record<string, number> = {
+      scale_rtts: 100, gfx_level: 3, blur_level: 2, max_players: 8, font_size: 100,
+      fov: 80, camera_distance: 1, smooth_position: 0.2, smooth_rotation: 0.125,
+      backward_camera_distance: 2, backward_camera_angle: 5,
+      shadows: 2, particles_effects: 1, image_quality: 2, geometry_detail: 2,
+    };
     return Number(this.values[this.key(id)] ?? defaults[id] ?? 0);
   }
-  adjust(id: string, direction: number, session: PcSession, min = 0, max = 10): void {
+  range(id: string, attributes: Record<string, string>): MenuRange {
+    return settingRanges[id] ?? { min: Number(attributes.min_value ?? 0), max: Number(attributes.max_value ?? 10) };
+  }
+  adjust(id: string, direction: -1 | 1, session: PcSession, { min, max, step = 1 }: MenuRange): void {
     const choices = this.choices(id);
     if (choices.length) {
       const current = this.values[this.key(id)] ?? choices[0].value, index = choices.findIndex((choice) => choice.value === current);
@@ -83,8 +106,11 @@ export class MenuState {
     }
     if (id === "target-value-spinner" || id === "laps") { min = 1; max = 20; }
     if (id === "ai-spinner") min = 0;
-    const step = id === "scale_rtts" || id === "font_size" ? 10 : 1;
-    const value = Math.max(min, Math.min(max, this.number(id, session) + direction * step));
+    const current = this.number(id, session);
+    const next = id === "scale_rtts"
+      ? (direction === 1 ? renderScales.find((value) => value > current) : renderScales.findLast((value) => value < current)) ?? current
+      : Number((current + direction * step).toFixed(3));
+    const value = Math.max(min, Math.min(max, next));
     if (id === "music_volume") session.settings.musicVolume = value / 10;
     else if (id === "sfx_volume") session.settings.sfxVolume = value / 10;
     else if (id === "target-value-spinner" || id === "laps") session.settings.laps = value;
@@ -93,7 +119,8 @@ export class MenuState {
   display(id: string, session: PcSession): string {
     const choices = this.choices(id);
     if (choices.length) { const value = this.values[this.key(id)] ?? choices[0].value; return choices.find((choice) => choice.value === value)?.label ?? `${value}`; }
-    return `${this.number(id, session)}`;
+    const value = this.number(id, session);
+    return id === "scale_rtts" || id === "font_size" ? `${value}%` : `${value}`;
   }
   preview(): void { this.status = tr("Interface preview. This service or game mode is not connected yet.", "界面预览：此服务或游戏模式暂未接入。"); }
 }

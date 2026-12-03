@@ -1081,6 +1081,20 @@
   }
 
   // modules/stk-car/game/src/menu-state.ts
+  var renderScales = [30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 125, 150, 200];
+  var settingRanges = {
+    music_volume: { min: 0, max: 10 },
+    sfx_volume: { min: 0, max: 10 },
+    scale_rtts: { min: renderScales[0], max: renderScales.at(-1) },
+    font_size: { min: 50, max: 150, step: 10 },
+    fov: { min: 75, max: 115 },
+    camera_distance: { min: 0.05, max: 20, step: 0.05 },
+    camera_angle: { min: 0, max: 80 },
+    smooth_position: { min: 0, max: 0.5, step: 5e-3 },
+    smooth_rotation: { min: 0, max: 0.5, step: 5e-3 },
+    backward_camera_distance: { min: 0.05, max: 20, step: 0.05 },
+    backward_camera_angle: { min: 0, max: 80 }
+  };
   var optionPages = ["options_general", "options_display", "options_video", "options_audio", "options_ui", "user_screen_tab", "options_input", "options_language"];
   var optionTabs = ["tab_general", "tab_display", "tab_video", "tab_audio", "tab_ui", "tab_players", "tab_controls", "tab_language"];
   var modeChoices = [
@@ -1191,13 +1205,32 @@
       if (id === "sfx_volume") return Math.round(session2.settings.sfxVolume * 10);
       if (id === "target-value-spinner" || id === "laps") return session2.settings.laps;
       if (id === "ai-spinner") return Number(this.values[this.key(id)] ?? session2.settings.aiCount);
-      const defaults = { scale_rtts: 100, gfx_level: 3, blur_level: 2, max_players: 8, font_size: 100, fov: 55, camera_distance: 4, camera_angle: 18, smooth_position: 5, smooth_rotation: 5, shadows: 2, image_quality: 2, geometry_detail: 2 };
+      const defaults = {
+        scale_rtts: 100,
+        gfx_level: 3,
+        blur_level: 2,
+        max_players: 8,
+        font_size: 100,
+        fov: 80,
+        camera_distance: 1,
+        smooth_position: 0.2,
+        smooth_rotation: 0.125,
+        backward_camera_distance: 2,
+        backward_camera_angle: 5,
+        shadows: 2,
+        particles_effects: 1,
+        image_quality: 2,
+        geometry_detail: 2
+      };
       return Number(this.values[this.key(id)] ?? defaults[id] ?? 0);
     }
-    adjust(id, direction, session2, min = 0, max = 10) {
+    range(id, attributes) {
+      return settingRanges[id] ?? { min: Number(attributes.min_value ?? 0), max: Number(attributes.max_value ?? 10) };
+    }
+    adjust(id, direction, session2, { min, max, step = 1 }) {
       const choices = this.choices(id);
       if (choices.length) {
-        const current = this.values[this.key(id)] ?? choices[0].value, index = choices.findIndex((choice) => choice.value === current);
+        const current2 = this.values[this.key(id)] ?? choices[0].value, index = choices.findIndex((choice) => choice.value === current2);
         this.values[this.key(id)] = choices[(index + direction + choices.length) % choices.length].value;
         return;
       }
@@ -1206,8 +1239,9 @@
         max = 20;
       }
       if (id === "ai-spinner") min = 0;
-      const step = id === "scale_rtts" || id === "font_size" ? 10 : 1;
-      const value = Math.max(min, Math.min(max, this.number(id, session2) + direction * step));
+      const current = this.number(id, session2);
+      const next = id === "scale_rtts" ? (direction === 1 ? renderScales.find((value2) => value2 > current) : renderScales.findLast((value2) => value2 < current)) ?? current : Number((current + direction * step).toFixed(3));
+      const value = Math.max(min, Math.min(max, next));
       if (id === "music_volume") session2.settings.musicVolume = value / 10;
       else if (id === "sfx_volume") session2.settings.sfxVolume = value / 10;
       else if (id === "target-value-spinner" || id === "laps") session2.settings.laps = value;
@@ -1219,10 +1253,11 @@
     display(id, session2) {
       const choices = this.choices(id);
       if (choices.length) {
-        const value = this.values[this.key(id)] ?? choices[0].value;
-        return choices.find((choice) => choice.value === value)?.label ?? `${value}`;
+        const value2 = this.values[this.key(id)] ?? choices[0].value;
+        return choices.find((choice) => choice.value === value2)?.label ?? `${value2}`;
       }
-      return `${this.number(id, session2)}`;
+      const value = this.number(id, session2);
+      return id === "scale_rtts" || id === "font_size" ? `${value}%` : `${value}`;
     }
     preview() {
       this.status = tr("Interface preview. This service or game mode is not connected yet.", "\u754C\u9762\u9884\u89C8\uFF1A\u6B64\u670D\u52A1\u6216\u6E38\u620F\u6A21\u5F0F\u6682\u672A\u63A5\u5165\u3002");
@@ -1958,20 +1993,49 @@
       return false;
     }
     function drawSpinner(id, logical, node2, r) {
-      const choices = m.choices(logical), min = Number(node2.attributes.min_value ?? 0), max = Number(node2.attributes.max_value ?? (logical === "scale_rtts" || logical === "font_size" ? 150 : 10));
-      skinPicture(`${id}:background`, skin("glassspinner"), r, scale);
-      const arrow = Math.min(mobile2 ? 44 : 30 * scale, r.width * (mobile2 ? 0.28 : 0.18)), size = Math.min(r.height, mobile2 ? 44 : 32 * scale), y = r.y + (r.height - size) / 2;
+      const range = m.range(logical, node2.attributes);
       const adjust = (direction) => {
         m.editing = "";
-        m.adjust(logical, direction, session2, min, max);
+        m.adjust(logical, direction, session2, range);
         changed();
       };
+      if (node2.tag === "gauge" && !m.choices(logical).length) {
+        const height = Math.min(r.height, mobile2 ? 44 : 36 * scale);
+        const y2 = r.y + (r.height - height) / 2;
+        const arrow2 = Math.min(mobile2 ? 44 : height, r.width * 0.23);
+        const gap = Math.min(6 * scale, r.width * 0.04);
+        const x = r.x + arrow2 + gap;
+        const width = r.width - 2 * (arrow2 + gap);
+        const inline = height < 24 * scale;
+        const inlineWidth = inline ? Math.min(width * 0.46, 62 * scale) : 0;
+        const trackHeight = Math.min(8 * scale, height * 0.23);
+        const track = {
+          x,
+          y: y2 + (inline ? (height - trackHeight) / 2 : height - trackHeight),
+          width: inline ? width - inlineWidth - gap : width,
+          height: trackHeight
+        };
+        const valueRect = inline ? { x: x + width - inlineWidth, y: y2, width: inlineWidth, height } : { x, y: y2, width, height: height - trackHeight - Math.min(2 * scale, height * 0.06) };
+        const label2 = m.display(logical, session2);
+        const labelSize = Math.min(17 * scale, valueRect.height * 0.8, valueRect.width / (label2.length * 0.65));
+        const fraction = range.max > range.min ? (m.number(logical, session2) - range.min) / (range.max - range.min) : 0;
+        const filled = track.width * Math.max(0, Math.min(1, fraction));
+        spawn(`${id}:track`, "node", "root", { ...position(track), background: [0.24, 0.28, 0.34, 1], borderRadius: trackHeight / 2 });
+        if (filled > 0) spawn(`${id}:fill`, "node", "root", {
+          ...position({ ...track, width: filled }),
+          background: [1, 0.68, 0.26, 1],
+          borderRadius: Math.min(filled, trackHeight) / 2
+        });
+        text(`${id}:value`, label2, valueRect, labelSize);
+        const arrowStyle = { normal: "", background: [0.16, 0.22, 0.3, 1], textColor: mobileText, adjust };
+        button2(`${id}:down`, { x: r.x, y: y2, width: arrow2, height }, "\u2212", () => adjust(-1), arrowStyle);
+        button2(`${id}:up`, { x: r.x + r.width - arrow2, y: y2, width: arrow2, height }, "+", () => adjust(1), arrowStyle);
+        return;
+      }
+      skinPicture(`${id}:background`, skin("glassspinner"), r, scale);
+      const arrow = Math.min(mobile2 ? 44 : 30 * scale, r.width * (mobile2 ? 0.28 : 0.18)), size = Math.min(r.height, mobile2 ? 44 : 32 * scale), y = r.y + (r.height - size) / 2;
       button2(`${id}:down`, { x: r.x, y, width: arrow, height: size }, "", () => adjust(-1), { normal: "", focused: "", adjust });
       button2(`${id}:up`, { x: r.x + r.width - arrow, y, width: arrow, height: size }, "", () => adjust(1), { normal: "", focused: "", adjust });
-      if (node2.tag === "gauge" && !choices.length) {
-        const value = m.number(logical, session2), width = Math.max(0, (r.width - arrow * 2) * Math.max(0, Math.min(1, (value - min) / Math.max(1, max - min))));
-        if (width) picture(`${id}:fill`, skin("glasssgauge_fill"), { x: r.x + arrow, y: y + size * 0.5, width, height: size * 0.25 }, true);
-      }
       text(`${id}:value`, m.display(logical, session2), { x: r.x + arrow, y, width: r.width - arrow * 2, height: size }, 18 * scale);
     }
     function drawItems(id, logical, list, node2, r, currentPage) {
