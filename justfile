@@ -243,6 +243,10 @@ build-android-demo profile="" abis="arm64-v8a":
 package-android-apk profile="" abis="arm64-v8a":
     npm exec -- tsx scripts/package-android.ts {{profile}} --abis="{{abis}}"
 
+# Install the existing Android Debug APK on the selected ADB device.
+install artifact:
+    {{ if artifact == "apk" { "adb install -r examples/android-demo-host/app/build/outputs/apk/debug/app-debug.apk" } else { error("Supported install target: apk (just install apk)") } }}
+
 # Install and launch the Debug iOS host, or only build the Release host.
 build-ios-demo profile="":
     {{ if profile == "--release" { "true" } else { "npm exec -- tsx scripts/prepare-ios-debug-secrets.ts" } }}

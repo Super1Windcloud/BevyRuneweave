@@ -35,6 +35,10 @@ Debug output is
 `examples/android-demo-host/app/build/outputs/apk/release/app-release-unsigned.apk`.
 Use `npm run package:android -- --dry-run` to print the selected ABI and Gradle task without building.
 
+Run `just install apk` to install the existing Debug APK with `adb install -r`. Put `adb` on
+`PATH` and set `ANDROID_SERIAL` when more than one device is connected. This command only installs
+the APK and preserves app data when updating an existing installation.
+
 For Release, run `just package-android-apk --release`. Direct Gradle calls use the local runtime
 and check that each selected ABI matches the requested profile. Android Debug builds accept invalid TLS certificate chains and
 hostnames in both the launcher downloader and script HTTP API. Release builds always use strict TLS
