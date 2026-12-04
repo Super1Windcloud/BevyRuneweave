@@ -1092,14 +1092,18 @@
   };
 
   // modules/stk-car/game/src/controls.ts
+  var touchButtonImages = { left: "ui/touch/steer-left.png", right: "ui/touch/steer-right.png", boost: "ui/touch/nitro.png" };
   function touchControlRects(layout2) {
-    const size = layout2.controlSize, y = layout2.height - layout2.bottom - size, small = clamp(size * 0.68, 44, 60), steerWidth = size * 1.15;
+    const size = layout2.controlSize, y = layout2.height - layout2.bottom - size, small = clamp(size * 0.68, 44, 60);
+    const left = layout2.left + size * 0.12, steerWidth = size;
+    const boostSize = size * 0.85, boostX = layout2.width - layout2.right - boostSize - size * 0.16;
+    const brakeSize = size * 0.72;
     return {
-      left: { x: layout2.left, y, width: steerWidth, height: size },
-      right: { x: layout2.left + steerWidth + 10, y, width: steerWidth, height: size },
-      boost: { x: layout2.width - layout2.right - size, y, width: size, height: size },
-      drift: { x: layout2.width - layout2.right - size * 2 - 14, y, width: size, height: size },
-      item: { x: layout2.width - layout2.right - small, y: y - small - 12, width: small, height: small },
+      left: { x: left, y, width: steerWidth, height: size },
+      right: { x: left + steerWidth + size * 0.48, y, width: steerWidth, height: size },
+      boost: { x: boostX, y: y + (size - boostSize) / 2, width: boostSize, height: boostSize },
+      drift: { x: boostX - brakeSize - size * 0.24, y: y + (size - brakeSize) / 2, width: brakeSize, height: brakeSize },
+      item: { x: boostX + (boostSize - small) / 2, y: y - small - 12, width: small, height: small },
       rescue: { x: layout2.left + 52, y: layout2.top + 44, width: 44, height: 44 },
       "look-back": { x: layout2.left + 104, y: layout2.top + 44, width: 44, height: 44 }
     };
@@ -1114,7 +1118,7 @@
       right: Math.max(16, insets.right + 12),
       top: Math.max(12, insets.top + 10),
       bottom: Math.max(14, insets.bottom + 12),
-      controlSize: mobile2 ? clamp(Math.min(height * 0.18, (width - insets.left - insets.right) / 10), 52, 88) : 64 * unit
+      controlSize: mobile2 ? clamp(Math.min(height * 0.25, (width - insets.left - insets.right) * 0.14), 64, 128) : 64 * unit
     };
   }
   var TouchControls = class {
@@ -4828,9 +4832,15 @@
   };
   var touchState = "";
   function touchBackground(id, active = false) {
-    if (id === "boost") return active ? [0.1, 0.7, 1, 0.95] : [0.04, 0.24, 0.38, 0.85];
     if (id === "drift") return active ? [0.95, 0.5, 0.08, 0.95] : [0.2, 0.13, 0.06, 0.8];
     return active ? [0.1, 0.65, 0.75, 0.9] : [0.04, 0.08, 0.12, 0.65];
+  }
+  function hasTouchImage(id) {
+    return Object.hasOwn(touchButtonImages, id);
+  }
+  function touchImageTint(id, active = false) {
+    if (id === "boost") return active ? [1, 1, 1, 1] : [0.8, 0.88, 0.92, 0.88];
+    return active ? [0.53, 1, 1, 1] : [1, 1, 1, 0.87];
   }
   var style = (id, value) => {
     ui_set_style(id, JSON.stringify(value));
@@ -5510,12 +5520,14 @@
     node("nitro-fill", "nitro-bar", { position: "absolute", bottom: 0, width: "100%", height: "0%", background: [0.2, 0.75, 1, 1], borderRadius: 6 });
     if (mobile2 && session2.screen === "race") {
       const rects = touchControlRects(layout2);
-      for (const [id, name] of [["left", "\u2190"], ["right", "\u2192"], ["boost", tr("Nitro", "\u6C2E\u6C14")], ["drift", tr("Brake", "\u5239\u8F66")], ["item", tr("Fire", "\u9053\u5177")], ["rescue", tr("Rescue", "\u6551\u63F4")], ["look-back", tr("Rear", "\u56DE\u770B")]]) {
-        const r = rects[id];
-        const steering = id === "left" || id === "right", secondary = id === "rescue" || id === "look-back";
-        node(id, "root", { position: "absolute", left: r.x, top: r.y, width: r.width, height: r.height, borderRadius: steering ? 14 : r.width / 2, background: touchBackground(id), alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 2 });
-        if (id === "boost") image("touch-nitro-icon", id, "ui/nitro.png", { width: r.width * 0.26, height: r.height * 0.35 });
-        label(`${id}-label`, id, name, steering ? 34 : secondary ? 11 : 15, { maxWidth: "95%" });
+      for (const id of ["left", "right", "boost"]) {
+        const { x, y, width, height } = rects[id];
+        image(id, "root", touchButtonImages[id], { position: "absolute", left: x, top: y, width, height, imageTint: touchImageTint(id) });
+      }
+      for (const [id, name] of [["drift", tr("Brake", "\u5239\u8F66")], ["item", tr("Fire", "\u9053\u5177")], ["rescue", tr("Rescue", "\u6551\u63F4")], ["look-back", tr("Rear", "\u56DE\u770B")]]) {
+        const { x, y, width, height } = rects[id], secondary = id === "rescue" || id === "look-back";
+        node(id, "root", { position: "absolute", left: x, top: y, width, height, borderRadius: width / 2, background: touchBackground(id), alignItems: "center", justifyContent: "center" });
+        label(`${id}-label`, id, name, secondary ? 11 : 15, { maxWidth: "95%" });
       }
       node("drift-charge", "drift", { position: "absolute", left: "15%", bottom: 8, width: "70%", height: 4, background: [0.1, 0.08, 0.04, 0.8], borderRadius: 2 });
       node("drift-charge-fill", "drift-charge", { width: "0%", height: "100%", background: [1, 0.68, 0.15, 1], borderRadius: 2 });
@@ -5523,8 +5535,6 @@
         session2.screen = "paused";
         changed();
       }, { position: "absolute", left: layout2.left, top: layout2.top + 44, width: 44, height: 44 });
-      const hintLeft = rects.right.x + rects.right.width + 12;
-      label("touch-hint", "root", session2.settings.steeringAssist ? tr("Auto accelerate \xB7 Steering assist", "\u81EA\u52A8\u52A0\u901F \xB7 \u8F85\u52A9\u8F6C\u5411") : tr("Auto accelerate \xB7 Tap to steer", "\u81EA\u52A8\u52A0\u901F \xB7 \u70B9\u6309\u8F6C\u5411"), 13, { position: "absolute", left: hintLeft, bottom: layout2.bottom, maxWidth: Math.max(0, rects.drift.x - hintLeft - 12) });
     }
   }
   function updateTouchControls(touch2, layout2) {
@@ -5533,7 +5543,8 @@
     touchState = state;
     for (const id of Object.keys(touchControlRects(layout2))) {
       const active = touch2.active.has(id) || id === "drift" && touch2.drifting || id === "boost" && touch2.boosting;
-      style(id, { background: touchBackground(id, active) });
+      if (hasTouchImage(id)) style(id, { imageTint: touchImageTint(id, active) });
+      else style(id, { background: touchBackground(id, active) });
     }
     setLabel("drift-label", touch2.drifting ? tr("Drift", "\u6F02\u79FB") : tr("Brake", "\u5239\u8F66"), 15);
   }

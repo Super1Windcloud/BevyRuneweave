@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeLayout, touchControlRects, TouchControls, steeringAssist, type Contact, type ControlRect } from "../modules/stk-car/game/src/controls.ts";
+import { makeLayout, touchButtonImages, touchControlRects, TouchControls, steeringAssist, type Contact, type ControlRect } from "../modules/stk-car/game/src/controls.ts";
 import { raceHudLayout } from "../modules/stk-car/game/src/hud-layout.ts";
 import { Circuit, Race, emptyControls, fixedStep } from "../modules/stk-car/game/src/race.ts";
 import { parseSettings } from "../modules/stk-car/game/src/session.ts";
@@ -12,7 +12,7 @@ import { wallsForCourse } from "../modules/stk-car/game/src/scene-walls.ts";
 const center = (r: ControlRect, id = "finger"): Contact => ({ id, justPressed: true, x: r.x + r.width / 2, y: r.y + r.height / 2 });
 const overlap = (a: ControlRect, b: ControlRect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 test("landscape controls stay inside the safe area with separate thumb and instrument zones", () => {
-  for (const [width, height, left, right, bottom] of [[800, 360, 28, 0, 12], [914, 411, 32, 0, 8], [960, 540, 0, 32, 16], [1280, 800, 0, 0, 24]]) {
+  for (const [width, height, left, right, bottom] of [[640, 360, 24, 24, 12], [800, 360, 28, 0, 12], [914, 411, 32, 0, 8], [960, 540, 0, 32, 16], [1280, 800, 0, 0, 24]]) {
     const layout = makeLayout(width, height, { left, right, top: 0, bottom }, true), controls = touchControlRects(layout);
     const { mapSize, mapBottom, speedUnit, speedBottom } = raceHudLayout(layout);
     const map = { x: layout.left, y: height - mapBottom - mapSize, width: mapSize, height: mapSize };
@@ -24,6 +24,10 @@ test("landscape controls stay inside the safe area with separate thumb and instr
     }
     const all = Object.values(controls);
     all.forEach((a, index) => { all.slice(index + 1).forEach((b) => { assert.equal(overlap(a, b), false); }); });
+    assert.ok(controls.right.x + controls.right.width < width / 2);
+    assert.ok(controls.drift.x > width / 2 && controls.boost.x > controls.drift.x + controls.drift.width);
+    assert.ok(controls.left.height >= 0.2 * Math.min(height, 640));
+    assert.ok(controls.boost.height > controls.drift.height);
   }
 });
 test("turning with a tap on Brake starts a drift that survives releasing the pedal", () => {
@@ -268,9 +272,12 @@ test("Android and iOS auto accelerate only after countdown and keep the primary 
     assert.notEqual(game.texts.get("status"), "False start!");
     for (const absent of ["gas", "brake", "stick", "stick-thumb"]) assert.equal(game.nodes.has(absent), false);
     assert.ok(Number(game.styles.get("rescue")!.top) < Number(game.styles.get("left")!.top));
+    for (const [id, path] of Object.entries(touchButtonImages)) assert.equal(game.images.get(id), path);
     const arrow = game.styles.get("right")!;
     game.contacts.push({ id: "thumb", justPressed: true, x: (Number(arrow.left) + Number(arrow.width) / 2) / 914, y: (Number(arrow.top) + Number(arrow.height) / 2) / 411 });
-    game.frame(); assert.notDeepEqual(game.styles.get("right")!.background, game.styles.get("left")!.background);
+    game.frame(); assert.notDeepEqual(game.styles.get("right")!.imageTint, game.styles.get("left")!.imageTint);
+    game.contacts.length = 0; game.frame();
+    assert.deepEqual(game.styles.get("right")!.imageTint, game.styles.get("left")!.imageTint);
   }
 });
 test("steering assistance and sensitivity persist independently on Android and iOS", () => {
@@ -302,7 +309,8 @@ test("Android touch menus reach normal and time-trial races in English, Chinese 
     game.click("gui:track_info:start");
     assert.ok(game.nodes.has("left")); assert.ok(game.nodes.has("right")); assert.ok(game.nodes.has("look-back"));
     assert.equal(game.nodes.has("gas"), false); assert.equal(game.nodes.has("stick"), false);
-    assert.equal(game.texts.get("boost-label"), locale === "zh-CN" ? "氮气" : "Nitro");
+    assert.equal(game.images.get("boost"), touchButtonImages.boost);
+    assert.equal(game.texts.get("drift-label"), locale === "zh-CN" ? "刹车" : "Brake");
     for (let i = 0; i < 200; i++) game.frame();
     const initial = [...game.transforms.get("tux")!];
     for (let i = 0; i < 45; i++) game.frame();

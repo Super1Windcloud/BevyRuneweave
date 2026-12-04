@@ -747,6 +747,9 @@
     "ui/source/skins/common/scrollbar_bg.png",
     "ui/source/skins/common/table_header.png",
     "ui/speedback.png",
+    "ui/touch/nitro.png",
+    "ui/touch/steer-left.png",
+    "ui/touch/steer-right.png",
     "ui/tutorial.png",
     "ui/zipper_collect.png"
   ]

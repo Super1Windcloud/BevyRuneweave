@@ -7,8 +7,20 @@ import { trackData } from "../modules/stk-car/game/src/track-data.ts";
 import { courseModelPaths, mapScenes } from "../modules/stk-car/game/src/courses.ts";
 import { readLocalAsset } from "./asset-fixture.ts";
 import { weatherKinds, weatherModel } from "../modules/stk-car/game/src/weather.js";
+import { touchButtonImages } from "../modules/stk-car/game/src/controls.js";
 
 const assets = resolve(import.meta.dirname, "../modules/stk-car/game/assets");
+test("the original touch button artwork ships with the startup bundle", () => {
+  const manifests = ["asset-manifest.json", "startup-manifest.json"].map((file) => JSON.parse(readFileSync(join(assets, file), "utf8")) as { files: string[] });
+  for (const path of Object.values(touchButtonImages)) {
+    assert.ok(manifests.every(({ files }) => files.includes(path)), path);
+    const png = readFileSync(join(assets, path));
+    assert.equal(png.subarray(12, 16).toString(), "IHDR");
+    assert.equal(png.readUInt32BE(16), 128);
+    assert.equal(png.readUInt32BE(20), 128);
+    assert.equal(png[25], 6);
+  }
+});
 test("original menu and race music and effect resources are included in the asset manifest", () => {
   const manifest = JSON.parse(readFileSync(join(assets, "asset-manifest.json"), "utf8")) as { files: string[] };
   for (const path of [...Object.values(trackData.audio), "audio/sfx/engine_small.ogg", "audio/sfx/nitro.ogg", "audio/sfx/start_race.ogg", "audio/sfx/skid.ogg"]) {

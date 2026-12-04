@@ -9,14 +9,18 @@ export interface Contact { id: string; justPressed: boolean; x: number; y: numbe
 export interface ControlRect { x: number; y: number; width: number; height: number; }
 interface SteeringAssist { steer: number; speed: number; speedLimit: number; }
 export type TouchAction = "left" | "right" | "boost" | "drift" | "item" | "rescue" | "look-back";
+export const touchButtonImages = { left: "ui/touch/steer-left.png", right: "ui/touch/steer-right.png", boost: "ui/touch/nitro.png" } as const;
 export function touchControlRects(layout: Layout): Record<TouchAction, ControlRect> {
-  const size = layout.controlSize, y = layout.height - layout.bottom - size, small = clamp(size * 0.68, 44, 60), steerWidth = size * 1.15;
+  const size = layout.controlSize, y = layout.height - layout.bottom - size, small = clamp(size * 0.68, 44, 60);
+  const left = layout.left + size * 0.12, steerWidth = size;
+  const boostSize = size * 0.85, boostX = layout.width - layout.right - boostSize - size * 0.16;
+  const brakeSize = size * 0.72;
   return {
-    left: { x: layout.left, y, width: steerWidth, height: size },
-    right: { x: layout.left + steerWidth + 10, y, width: steerWidth, height: size },
-    boost: { x: layout.width - layout.right - size, y, width: size, height: size },
-    drift: { x: layout.width - layout.right - size * 2 - 14, y, width: size, height: size },
-    item: { x: layout.width - layout.right - small, y: y - small - 12, width: small, height: small },
+    left: { x: left, y, width: steerWidth, height: size },
+    right: { x: left + steerWidth + size * 0.48, y, width: steerWidth, height: size },
+    boost: { x: boostX, y: y + (size - boostSize) / 2, width: boostSize, height: boostSize },
+    drift: { x: boostX - brakeSize - size * 0.24, y: y + (size - brakeSize) / 2, width: brakeSize, height: brakeSize },
+    item: { x: boostX + (boostSize - small) / 2, y: y - small - 12, width: small, height: small },
     rescue: { x: layout.left + 52, y: layout.top + 44, width: 44, height: 44 },
     "look-back": { x: layout.left + 104, y: layout.top + 44, width: 44, height: 44 },
   };
@@ -24,7 +28,7 @@ export function touchControlRects(layout: Layout): Record<TouchAction, ControlRe
 export function makeLayout(width: number, height: number, insets: { left: number; right: number; top: number; bottom: number }, mobile = false): Layout {
   const unit = clamp(height / 720, 0.65, 1.2);
   return { width, height, mobile, left: Math.max(16, insets.left + 12), right: Math.max(16, insets.right + 12), top: Math.max(12, insets.top + 10), bottom: Math.max(14, insets.bottom + 12),
-    controlSize: mobile ? clamp(Math.min(height * 0.18, (width - insets.left - insets.right) / 10), 52, 88) : 64 * unit };
+    controlSize: mobile ? clamp(Math.min(height * 0.25, (width - insets.left - insets.right) * 0.14), 64, 128) : 64 * unit };
 }
 
 export class TouchControls {
