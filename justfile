@@ -156,7 +156,7 @@ fmt:
 fmt-check:
     cargo fmt --all -- --check
 
-# Remove packaged runtimes, installers, and release archives from dist/.
+# Remove the entire dist/ output directory.
 clean:
     npm exec -- tsx scripts/clean.ts
 
