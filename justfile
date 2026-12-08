@@ -156,6 +156,10 @@ fmt:
 fmt-check:
     cargo fmt --all -- --check
 
+# Remove packaged runtimes, installers, and release archives from dist/.
+clean:
+    npm exec -- tsx scripts/clean.ts
+
 # Remove generated BMS build artifacts.
 clean-bms:
     cargo clean {{bms_packages}}
