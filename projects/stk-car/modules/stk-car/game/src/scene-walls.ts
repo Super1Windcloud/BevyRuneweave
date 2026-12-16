@@ -1,4 +1,4 @@
-import { kartFootprint, kartVelocity, type KartContact } from "./kart-collision.js";
+import { kartFootprint, kartModelBounds, kartVelocity, type KartContact } from "./kart-collision.js";
 import { sceneWallData } from "./scene-wall-data.js";
 import type { Racer, Vec3 } from "./race.js";
 import { clipWall, type WallPoint, type WallTriangle } from "./wall-geometry.js";
@@ -135,6 +135,21 @@ export class SceneWalls {
   }
 
   groundAt(x: number, z: number, height: number): { y: number; slopeX: number; slopeZ: number } | undefined {
+    return this.surfaceAt(x, z, height, -2.25, 1);
+  }
+
+  rescueClearance(pose: Vec3 & { heading: number }, kartId: string, lift: number): number {
+    const { min, max } = kartModelBounds(kartId);
+    const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
+    const bodyHeight = max[1] - min[1];
+    for (const x of [min[0], 0, max[0]]) for (const z of [min[2], 0, max[2]]) {
+      const upper = this.surfaceAt(pose.x + cos * x - sin * z, pose.z + sin * x + cos * z, pose.y, bodyHeight, bodyHeight + lift + 0.1);
+      if (upper) lift = Math.min(lift, Math.max(0, upper.y - pose.y - bodyHeight - 0.1));
+    }
+    return lift;
+  }
+
+  private surfaceAt(x: number, z: number, height: number, minHeight: number, maxHeight: number) {
     const cell = this.floor.get(`${Math.floor(x / cellSize)},${Math.floor(z / cellSize)}`);
     if (!cell) return;
     let best: Ground | undefined, level = height, distance = Infinity;
@@ -147,7 +162,7 @@ export class SceneWalls {
       const y = a[1] + candidate.slopeX * dx + candidate.slopeZ * dz;
       // Keep bridge decks and roads below them separate using the active driveline height.
       const difference = y - height, gap = Math.abs(difference);
-      if (difference > 1 || difference < -2.25 || gap >= distance) continue;
+      if (difference > maxHeight || difference < minHeight || gap >= distance) continue;
       best = candidate; level = y; distance = gap;
     }
     if (best) return { y: level, slopeX: best.slopeX, slopeZ: best.slopeZ };

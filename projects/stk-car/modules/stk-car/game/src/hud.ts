@@ -540,7 +540,11 @@ function mountRaceHud(session: PcSession, layout: Layout, mobile: boolean, chang
     { position: "absolute", top: "41%", left: "43%" });
   image("item-icon", "root", "ui/power.png", { position: "absolute", top: layout.top, left: "34%", width: 48, height: 48 });
   label("item-hint", "root", "", 16, { position: "absolute", top: layout.top + 50, left: "32%" });
-  if (session.race.powerups) label("powerup-effect", "root", "", 15, { position: "absolute", top: layout.top + 75, left: "32%" });
+  if (session.race.options.desktopItems) {
+    label("powerup-effect", "root", "", 15, { position: "absolute", top: layout.top + 75, left: "32%" });
+    if (session.race.powerups) image("blocked-view", "root", "ui/source/gui/icons/plunger-icon.png",
+      { position: "absolute", top: "29%", left: "36%", width: "28%", height: "42%", display: "none" });
+  }
   node("positions", "root", { position: "absolute", top: layout.top + (mobile ? 0 : 12), left: layout.left, flexDirection: mobile ? "row" : "column", gap: mobile ? 4 : 8 });
   for (let i = 0; i < session.race.racers.length; i++) {
     node(`position-${i}`, "positions", { flexDirection: "row", alignItems: "center", gap: 8, padding: 5, borderRadius: 10, background: [0, 0.01, 0.02, 0.5] });
@@ -608,11 +612,13 @@ export function updateHud(session: PcSession): void {
     zipper: tr("Zipper", "加速"), banana: tr("Banana", "香蕉"), bowling: tr("Bowling ball", "保龄球"),
     bubblegum: tr("Bubblegum", "泡泡糖"), parachute: tr("Parachute", "降落伞"),
     switch: tr("Switch", "道具交换"), swatter: tr("Swatter", "拍子"), anvil: tr("Anvil", "铁砧"),
+    cake: tr("Cake", "蛋糕"), plunger: tr("Plunger", "吸盘"), rubberBall: tr("Rubber ball", "橡胶球"),
   };
   const itemIcons = {
     zipper: "ui/zipper_collect.png", banana: "ui/banana.png", bowling: "ui/source/gui/icons/bowling-icon.png",
     bubblegum: "ui/source/gui/icons/bubblegum-icon.png", parachute: "ui/source/gui/icons/parachute-icon.png",
     switch: "ui/source/gui/icons/swap-icon.png", swatter: "ui/source/gui/icons/swatter-icon.png", anvil: "ui/source/gui/icons/anchor-icon.png",
+    cake: "ui/source/gui/icons/cake-icon.png", plunger: "ui/source/gui/icons/plunger-icon.png", rubberBall: "ui/source/gui/icons/rubber_ball-icon.png",
   };
   const fire = keyboardKeyLabel(session.settings.keyboard.fire);
   const itemName = item === "banana" ? tr("Drop banana", "放置香蕉") : item ? itemLabels[item] : "";
@@ -623,7 +629,10 @@ export function updateHud(session: PcSession): void {
   style("item-icon", { display: item ? "flex" : "none" });
   const itemPath = item ? itemIcons[item] : "ui/power.png";
   if (labels.get("item-icon") !== itemPath) { ui_set_image("item-icon", itemPath); labels.set("item-icon", itemPath); }
-  if (race.powerups) setLabel("powerup-effect", [
+  if (race.powerups) style("blocked-view", { display: player.blockedTime > 0 ? "flex" : "none" });
+  if (race.options.desktopItems) setLabel("powerup-effect", [
+    player.bombTime > 0 ? tr(`Bomb · ${Math.ceil(player.bombTime)} s`, `炸弹 · ${Math.ceil(player.bombTime)} 秒`) : "",
+    player.pullTime > 0 ? tr("Pulled forward", "牵引中") : "",
     player.shieldTime > 0 ? tr(`Shield · ${Math.ceil(player.shieldTime)} s`, `护盾 · ${Math.ceil(player.shieldTime)} 秒`) : "",
     player.gumTime > 0 || player.parachuteTime > 0 || player.anvilTime > 0 || player.squashTime > 0 ? tr("Slowed", "减速中") : "",
     player.swatterTime > 0 ? tr(`Swatter · ${Math.ceil(player.swatterTime)} s`, `拍子 · ${Math.ceil(player.swatterTime)} 秒`) : "",

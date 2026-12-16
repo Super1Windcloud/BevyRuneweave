@@ -46,7 +46,8 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
       environment.updates.push(spec);
       return true;
     },
-    scene_spawn: () => true, scene_set_model: (id: string, path: string) => { models.set(id, path); return true; }, scene_despawn: () => true,
+    scene_spawn: () => true, scene_set_model: (id: string, path: string) => { models.set(id, path); return true; },
+    scene_despawn: (id: string) => { transforms.delete(id); return models.delete(id); },
     scene_models_state: sceneReadiness && ((ids: string[]) => {
       assert.ok(ids.includes("track") && ids.includes("sky"));
       for (const id of ids) assert.ok(models.has(id), `Missing model ${id}`);

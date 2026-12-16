@@ -3,6 +3,10 @@ export type WeatherKind = typeof weatherKinds[number];
 export interface TrackWeather { kind: WeatherKind; lightning: boolean; }
 export const weatherPeriodHeight = 8;
 export const weatherModel = (kind: WeatherKind): string => `models/weather-${kind}.glb`;
+export const kartParticles = {
+  boost: "models/race-boost.glb",
+  sparks: "models/race-sparks.glb",
+} as const;
 
 export class Weather {
   private elapsed = 0;

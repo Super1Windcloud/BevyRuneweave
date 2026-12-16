@@ -3,6 +3,7 @@ import test from "node:test";
 import { TouchControls, makeLayout, touchControlRects } from "../modules/stk-car/game/src/controls.ts";
 import { Circuit, Race, angleDelta, clamp, emptyControls, fixedStep, interpolate } from "../modules/stk-car/game/src/race.ts";
 import { trackData } from "../modules/stk-car/game/src/track-data.ts";
+import { SceneWalls } from "../modules/stk-car/game/src/scene-walls.ts";
 
 const circuit = new Circuit(trackData.route);
 const start = (race: Race) => { race.start(); for (let i = 0; i < 361; i++) race.step(fixedStep, emptyControls()); };
@@ -141,4 +142,27 @@ test("touch steering slides between arrows while a released nitro tap keeps boos
   touch.apply(released, [], layout);
   assert.equal(released.steer, 0);
   assert.equal(released.throttle, 1);
+});
+
+test("PC rescue independently limits ascent and landing under stacked road decks", () => {
+  const route = new Circuit([[0, 0, 0], [0, 0, -100], [100, 0, -100], [100, 0, 0]].map(center => ({ center, width: 12 })));
+  const walls = new SceneWalls([], [[[-5, 1.1, -25], [5, 1.1, -25], [0, 1.1, -15]]]);
+  for (const underRoof of [true, false]) {
+    const race = new Race(route, [], 1, { desktopStart: true, difficulty: 0, mode: "normal", aiCount: 0, kartId: "tux" }, walls);
+    const player = race.player;
+    race.phase = "racing";
+    const distance = underRoof ? 40 : 20;
+    Object.assign(player, route.sample(distance), { routeDistance: distance, progress: distance });
+    race.step(fixedStep, emptyControls());
+    player.z = underRoof ? -20 : -40;
+    race.step(fixedStep, { ...emptyControls(), rescue: true });
+    const { rise, drop } = player.rescueAnimation!;
+    assert.ok(underRoof ? rise < 0.26 && drop > 1 : rise > 0.7 && drop < 0.26);
+    for (let i = 0; i < 145; i++) {
+      race.step(fixedStep, emptyControls());
+      if (player.z === -20) assert.ok(player.y < 0.26);
+    }
+    assert.equal(player.rescueAnimation, undefined);
+    assert.equal(player.y, 0);
+  }
 });

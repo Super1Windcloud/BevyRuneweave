@@ -39,8 +39,13 @@ export interface Racer extends Pose {
   anvilTime: number;
   squashTime: number;
   swatterTime: number;
+  bombTime: number;
+  previousCarrier?: string;
+  blockedTime: number;
+  pullTime: number;
+  anchor?: Vec3 | Racer;
   zipperTime: number;
-  rescueAnimation?: { elapsed: number; from: Pose; to: Pose };
+  rescueAnimation?: { elapsed: number; from: Pose; to: Pose; rise: number; drop: number };
   finishedAt: number | null;
 }
 export interface PickupPlacement { kind: string; position: readonly number[]; normal?: readonly number[]; }
@@ -155,6 +160,7 @@ export class Race {
   readonly pickups: Pickup[];
   readonly traps: { x: number; z: number; y: number; lifetime: number; owner: string }[] = [];
   readonly powerups?: DesktopPowerups;
+  private readonly effects?: DesktopPowerups;
   phase: "ready" | "countdown" | "racing" | "finishing" | "finished" = "ready";
   countdown: number;
   elapsed = 0;
@@ -186,9 +192,12 @@ export class Race {
       const pose = this.startingPose(progress, lane);
       return { ...pose, previous: { ...pose }, id, kartId: kartIds[index], progress, routeDistance: circuit.wrap(progress), lane,
         speed: 0, sideSpeed: 0, nitro: 0, nitroActive: false, boost: 0, driftCharge: 0, steering: 0, offRoad: 0, stun: 0, wallImpact: 0, falseStart: false, startBoostApplied: false, item: false, zipperCount: options.mode === "time-trial" ? laps : 0,
-        shieldTime: 0, gumTime: 0, parachuteTime: 0, anvilTime: 0, squashTime: 0, swatterTime: 0, zipperTime: 0, finishedAt: null };
+        shieldTime: 0, gumTime: 0, parachuteTime: 0, anvilTime: 0, squashTime: 0, swatterTime: 0, zipperTime: 0,
+        bombTime: 0, blockedTime: 0, pullTime: 0, finishedAt: null };
     });
-    if (options.desktopItems && options.mode === "normal") this.powerups = new DesktopPowerups(circuit, this.racers, this.pickups, sceneWalls);
+    if (options.desktopItems)
+      this.effects = new DesktopPowerups(circuit, this.racers, this.pickups, sceneWalls);
+    if (options.desktopItems && options.mode === "normal") this.powerups = this.effects;
     if (lapCourse) this.lapChecks = new Map(this.racers.map((racer) => [racer, new LapProgress(lapCourse.data, lapCourse.reverse)]));
     this.finishDistanceOffset = 5 - Math.min(...this.racers.map((racer) => racer.progress));
   }
@@ -272,6 +281,7 @@ export class Race {
   private clearRescueEffects(racer: Racer): void {
     this.desktopAi?.reset(racer);
     Object.assign(racer, { rescueAnimation: undefined, speed: 0, sideSpeed: 0, offRoad: 0, nitroActive: false, boost: 0, driftCharge: 0,
+      bombTime: 0, previousCarrier: undefined, blockedTime: 0, pullTime: 0, anchor: undefined,
       zipperTime: 0, shieldTime: 0, gumTime: 0, parachuteTime: 0, anvilTime: 0, squashTime: 0, swatterTime: 0 });
   }
   private requestRescue(racer: Racer, lane = 0): void {
@@ -286,7 +296,12 @@ export class Race {
     racer.routeDistance = distance;
     racer.segment = road.segment;
     racer.lane = lane;
-    racer.rescueAnimation = { elapsed: 0, from, to: this.startingPose(distance, lane) };
+    const to = this.startingPose(distance, lane);
+    const lift = (pose: Pose, duration: number) => {
+      const height = rescueLiftSpeed * duration;
+      return this.sceneWalls?.rescueClearance(pose, racer.kartId, height) ?? height;
+    };
+    racer.rescueAnimation = { elapsed: 0, from, to, rise: lift(from, rescueTransferAt), drop: lift(to, rescueDuration - rescueTransferAt) };
   }
   private advanceRescue(racer: Racer, dt: number): void {
     const animation = racer.rescueAnimation!;
@@ -295,7 +310,8 @@ export class Race {
     const underTransfer = animation.elapsed <= rescueTransferAt;
     const pose = underTransfer ? animation.from : animation.to;
     const liftTime = underTransfer ? animation.elapsed : rescueDuration - animation.elapsed;
-    Object.assign(racer, pose, { y: pose.y + rescueLiftSpeed * liftTime });
+    const speed = underTransfer ? animation.rise / rescueTransferAt : animation.drop / (rescueDuration - rescueTransferAt);
+    Object.assign(racer, pose, { y: pose.y + speed * liftTime });
     if (!underTransfer && previous <= rescueTransferAt) racer.previous = { ...pose, y: racer.y };
     if (animation.elapsed >= rescueDuration - clockTolerance) {
       Object.assign(racer, animation.to);
@@ -346,7 +362,7 @@ export class Race {
       racer.wallImpact = Math.max(0, racer.wallImpact - dt);
       racer.boost = Math.max(0, racer.boost - dt);
       racer.zipperTime = Math.max(0, racer.zipperTime - dt);
-      this.powerups?.tickKart(racer, dt);
+      this.effects?.tickKart(racer, dt);
       const origin = (this.sceneWalls || this.lapChecks) && { x: racer.x, y: racer.y, z: racer.z };
       if (i === 0 && !finished) this.drive(racer, dt, playerControls);
       else this.driveAi(racer, i, dt, finished);
@@ -358,7 +374,7 @@ export class Race {
       }
       if (origins) origins[i] = { x: racer.x, z: racer.z };
     }
-    for (const racer of resolveKartContacts(this.racers)) {
+    for (const racer of resolveKartContacts(this.racers, this.powerups ? (a, b) => this.powerups!.contact(a, b) : undefined)) {
       // Rebase route coordinates after separation without awarding collision-correction distance.
       const origin = origins?.[this.racers.indexOf(racer)];
       if (origin) this.hitSceneWall(racer, origin);
@@ -373,13 +389,13 @@ export class Race {
         if (pickup.cooldown > 0 || !hitsPickup(racer, pickup, centerHeight)) continue;
         if (pickup.kind.includes("nitro")) racer.nitro = Math.min(nitroCapacity, racer.nitro + (pickup.kind === "big-nitro" ? 3 : 1));
         else if (pickup.kind === "banana") {
-          if (this.powerups) this.powerups.hitBanana(racer);
+          if (this.effects) this.effects.hitBanana(racer, this.elapsed, this.options.mode === "time-trial");
           else { racer.stun = 1; racer.speed *= 0.35; }
         }
         else if (pickup.kind === "bubblegum" && this.powerups) this.powerups.hitGum(racer);
         else if (this.powerups) this.powerups.collect(racer, i, this.elapsed, this.ranking.indexOf(racer) + 1);
         else racer.item = true;
-        pickup.cooldown = this.powerups || this.options.desktopStart && pickup.kind.includes("nitro") ? 2 : 7;
+        pickup.cooldown = this.effects ? 2 : 7;
       }
     }
     for (const pickup of this.pickups) pickup.cooldown = Math.max(0, pickup.cooldown - dt);
@@ -391,7 +407,7 @@ export class Race {
       }
       if (trap.lifetime <= 0) this.traps.splice(i, 1);
     }
-    this.powerups?.step(dt);
+    this.powerups?.step(dt, this.powerups.props.some(prop => prop.kind === "rubberBall") ? this.ranking : undefined);
     const lap = this.completedLaps(player);
     if (lap > Math.max(0, previousLap) && this.lapTimes.length < lap) {
       this.lapTimes.push(this.elapsed - this.lapTime);
@@ -457,7 +473,7 @@ export class Race {
     const startupFade = this.startupBoost ? clamp((2 * startupBoostSeconds - this.elapsed) / startupBoostSeconds, 0, 1) : 0;
     const baseSpeed = engineMaxSpeed(racer.kartId, this.options.difficulty);
     const falseStartStun = !this.options.desktopStart && racer.falseStart && this.elapsed < 1;
-    const increase = Math.max(boosting ? 5 : 0, 0.9 * this.startupBoost * startupFade, 15 * zipper);
+    const increase = Math.max(boosting ? 5 : 0, 0.9 * this.startupBoost * startupFade, 15 * zipper, racer.pullTime > 0 ? 7 : 0);
     const maxSpeed = racer.stun > 0 ? (falseStartStun ? 0 : 9) : (baseSpeed + increase) * powerupSpeedFactor(racer);
     const acceleration = clamp(controls.throttle, -1, 1) * (11 + 6 * Math.max(boosting ? 1 : startupFade, zipper)) - 0.07 * racer.speed;
     racer.speed = clamp(racer.speed + acceleration * dt, -8, Math.max(maxSpeed, racer.speed - 20 * dt));
@@ -520,7 +536,7 @@ export class Race {
     const speedFactor = powerupSpeedFactor(racer);
     const nitro = !finished && this.options.desktopStart && racer.stun === 0 && racer.offRoad === 0 && speedFactor === 1 &&
       racer.zipperTime === 0 && racer.speed >= cruiseSpeed * 0.85 && (plan?.speedLimit ?? Infinity) >= cruiseSpeed + 5 && this.boostAiOnStraight(racer, turn, dt);
-    const boost = Math.max(nitro ? 5 : 0, 15 * Math.min(1, racer.zipperTime), plan?.draftBoost ?? 0);
+    const boost = Math.max(nitro ? 5 : 0, 15 * Math.min(1, racer.zipperTime), plan?.draftBoost ?? 0, racer.pullTime > 0 ? 7 : 0);
     const targetSpeed = finished ? cruiseSpeed * 0.45 : racer.stun > 0 ? 8 : Math.min(cruiseSpeed + boost, plan?.speedLimit ?? Infinity) * speedFactor;
     racer.speed += clamp(targetSpeed - racer.speed, -16 * dt, (nitro ? 15 : 9) * dt);
     const distance = racer.speed * dt;

@@ -13,7 +13,7 @@ import { setUiLanguage, tr } from "./localization.js";
 import { resources } from "./resources.js";
 import { kartBackdropTransform, kartPreviewCamera } from "./kart-layout.js";
 import { type Course, type MapScene, courseFor, courseModelPaths, sceneFor } from "./courses.js";
-import { Weather, weatherModel } from "./weather.js";
+import { kartParticles, Weather, weatherModel } from "./weather.js";
 import { powerupModels } from "./powerups.js";
 
 const callbacks = globalThis as unknown as RuneweaveCallbacks;
@@ -326,6 +326,33 @@ function viewScene(): void {
   const scene = sceneFor(session.menu.track);
   if (scene?.view) loadScene({ kind: "preview", scene, view: scene.view, paths: courseModelPaths(scene) });
 }
+function renderKartParticles(race: Race, alpha: number, active: Set<string>): void {
+  const level = session.settings.particles ?? 2;
+  if (mobile || level === 0) return;
+  for (const racer of race.racers) {
+    if (racer.finishedAt !== null || racer.rescueAnimation) continue;
+    const boost = racer.nitroActive || racer.zipperTime > 0 || racer.boost > 0;
+    if (!boost && (level < 2 || !racer.driftCharge && !racer.wallImpact)) continue;
+    const kind = boost ? "boost" : "sparks", model = kartParticles[kind];
+    const pose = interpolate(racer, alpha), { max } = kartModelBounds(racer.kartId);
+    const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
+    // Fixed slots per rear wheel keep the scene bounded even during a long boost.
+    for (let i = 0; i < 6; i++) {
+      const id = `fx-${kind}-${racer.id}-${i}`;
+      const t = (race.elapsed * (boost ? 6 : 4) + i / 6) % 1;
+      const back = max[2] + 0.12 + t * (boost ? 1.6 : 0.85);
+      const side = (i % 2 ? 1 : -1) * max[0] * (boost ? 0.6 : 0.9 + t * 0.6);
+      const x = pose.x + side * cos - back * sin, z = pose.z + side * sin + back * cos;
+      const y = pose.y + (boost ? 0.23 : 0.09 + t * (1 - t)) - back * Math.sin(pose.pitch);
+      const scale = 1 - 0.9 * t;
+      active.add(id);
+      if (!propModels.has(id)) {
+        spawn(id, model, { ...pose, x, y, z }, scale);
+        propModels.set(id, model);
+      } else scene_set_transform_3d(id, x, y, z, pose.pitch, -pose.heading, 0, scale);
+    }
+  }
+}
 function render(alpha: number, dt: number): void {
   if (!worldReady) return;
   const race = session.race;
@@ -363,6 +390,7 @@ function render(alpha: number, dt: number): void {
     pickupVisuals.set(i, { kind: pickup.kind, visible });
   }
   const active = new Set<string>();
+  renderKartParticles(race, alpha, active);
   for (const trap of race.traps) {
     const id = `trap-${trap.x.toFixed(3)}-${trap.z.toFixed(3)}`; active.add(id);
     if (!propModels.has(id)) {
@@ -374,21 +402,25 @@ function render(alpha: number, dt: number): void {
     for (const prop of race.powerups.props) {
       const id = `powerup-${prop.id}`;
       const model = prop.kind === "bubblegum" && race.powerups.switched ? pickupModel("big-nitro") : powerupModels[prop.kind];
-      const heading = prop.kind === "bowling" ? Math.atan2(prop.vx, -prop.vz) : 0;
-      const pitch = prop.kind === "bowling" ? prop.spin : 0;
+      const heading = "vx" in prop ? Math.atan2(prop.vx, -prop.vz) : 0;
+      const pitch = "spin" in prop ? prop.spin : prop.kind === "plunger" ? -Math.PI / 2 : 0;
       active.add(id);
       if (!propModels.has(id)) {
         spawn(id, model, { ...prop, heading, pitch }); propModels.set(id, model);
       } else if (prop.kind === "bubblegum" && propModels.get(id) !== model && updateItemModel(id, model)) {
         propModels.set(id, model);
-      } else if (prop.kind === "bowling") scene_set_transform_3d(id, prop.x, prop.y, prop.z, pitch, -heading, 0, 1);
+      } else if (prop.kind !== "bubblegum") scene_set_transform_3d(id, prop.x, prop.y, prop.z, pitch, -heading, 0, 1);
     }
-    for (const racer of race.racers) {
-      if (racer.shieldTime <= 0 || racer.finishedAt !== null) continue;
-      const id = `powerup-shield-${racer.id}`, pose = interpolate(racer, alpha);
-      pose.y += kartCenterHeight(racer.kartId);
+  }
+  if (race.options.desktopItems) for (const racer of race.racers) {
+    if (racer.finishedAt !== null || racer.rescueAnimation) continue;
+    for (const kind of ["shield", "swatter", "anvil", "bomb"] as const) {
+      if (racer[`${kind}Time`] <= 0) continue;
+      const id = `powerup-${kind}-${racer.id}`, pose = interpolate(racer, alpha);
+      pose.y += kind === "shield" ? kartCenterHeight(racer.kartId) : kind === "swatter" ? 0.8 : 1.65;
+      if (kind === "swatter") pose.pitch += race.powerups?.swatterAngle(racer) ?? 0;
       active.add(id);
-      if (!propModels.has(id)) { spawn(id, powerupModels.shield, pose); propModels.set(id, powerupModels.shield); }
+      if (!propModels.has(id)) { spawn(id, powerupModels[kind], pose); propModels.set(id, powerupModels[kind]); }
       else scene_set_transform_3d(id, pose.x, pose.y, pose.z, pose.pitch, -pose.heading, 0, 1);
     }
   }

@@ -48,7 +48,7 @@ export function kartVelocity(racer: Racer): { x: number; z: number } {
 }
 
 /** Resolve every pair symmetrically; lateral impulses remain on each existing racer until grip damps them. */
-export function resolveKartContacts(racers: Racer[]): Set<Racer> {
+export function resolveKartContacts(racers: Racer[], onContact?: (a: Racer, b: Racer) => void): Set<Racer> {
   const moved = new Set<Racer>();
   // Revisit earlier pairs when a third kart pushes them back together.
   for (let iteration = 0; iteration < 16; iteration++) {
@@ -56,6 +56,7 @@ export function resolveKartContacts(racers: Racer[]): Set<Racer> {
     for (let i = 0; i < racers.length; i++) for (let j = i + 1; j < racers.length; j++) {
       const a = racers[i], b = racers[j], contact = kartContact(a, b);
       if (!contact) continue;
+      if (iteration === 0) onContact?.(a, b);
       overlap = true; moved.add(a); moved.add(b);
       const { x, z, depth } = contact, separation = (depth + 0.0001) / 2;
       a.x -= x * separation; a.z -= z * separation; b.x += x * separation; b.z += z * separation;

@@ -900,3 +900,30 @@ test("PC nitro respawns in two seconds with or without bonus boxes", () => {
     assert.equal(race.pickups[0].cooldown, 2 - fixedStep);
   }
 });
+
+test("desktop particle levels distinguish boost trails from drift sparks and clear the previous scene", () => {
+  for (const particles of [0, 1, 2]) {
+    const game = load("en-US", "windows");
+    game.saved.set("pc-race-settings-v1", JSON.stringify({ aiCount: 0, particles }));
+    game.callbacks.on_script_reloaded(); game.settle();
+    game.press("Enter"); game.press("Enter"); game.click("gui:race_setup:mode-time-trial");
+    game.click("gui:tracks_and_gp:track:lighthouse"); game.press("Enter");
+    for (let i = 0; i < 190; i++) game.frame();
+    game.held.add("ArrowUp");
+    for (let i = 0; i < 72; i++) game.frame();
+    game.held.add("KeyV"); game.held.add("ArrowRight");
+    for (let i = 0; i < 6; i++) game.frame();
+    const count = (prefix: string) => [...game.models.keys()].filter(id => id.startsWith(prefix)).length;
+    assert.equal(count("fx-sparks-"), particles === 2 ? 6 : 0);
+    game.press("Space");
+    assert.equal(count("fx-sparks-"), 0);
+    assert.equal(count("fx-boost-"), particles > 0 ? 6 : 0);
+    if (particles > 0) {
+      const previous = game.transforms.get("fx-boost-tux-0");
+      game.frame();
+      assert.notDeepEqual(game.transforms.get("fx-boost-tux-0"), previous);
+    }
+    game.held.clear(); game.press("Escape"); game.click("restart-race");
+    assert.equal(count("fx-"), 0);
+  }
+});

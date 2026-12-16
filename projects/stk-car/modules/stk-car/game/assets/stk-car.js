@@ -49,13 +49,14 @@
       z: -Math.cos(racer.heading) * racer.speed + Math.sin(racer.heading) * racer.sideSpeed
     };
   }
-  function resolveKartContacts(racers) {
+  function resolveKartContacts(racers, onContact) {
     const moved = /* @__PURE__ */ new Set();
     for (let iteration = 0; iteration < 16; iteration++) {
       let overlap = false;
       for (let i = 0; i < racers.length; i++) for (let j = i + 1; j < racers.length; j++) {
         const a = racers[i], b = racers[j], contact = kartContact(a, b);
         if (!contact) continue;
+        if (iteration === 0) onContact?.(a, b);
         overlap = true;
         moved.add(a);
         moved.add(b);
@@ -83,18 +84,24 @@
   var racePowerupWeights = [{ "field": 1, "sections": [[140, 0, 300, 100, 225, 75, 160, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [150, 0, 295, 130, 200, 70, 135, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0], [150, 0, 310, 135, 180, 65, 135, 0, 0, 0, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0], [155, 0, 280, 180, 170, 60, 125, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0], [170, 0, 180, 275, 150, 50, 85, 0, 0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 0, 0]] }, { "field": 5, "sections": [[130, 80, 260, 75, 230, 60, 165, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [150, 135, 240, 125, 145, 45, 135, 0, 0, 0, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0], [150, 135, 225, 144, 135, 36, 135, 15, 0, 0, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0], [160, 120, 140, 205, 110, 30, 100, 70, 30, 0, 0, 0, 35, 0, 0, 0, 0, 0, 0, 0], [145, 105, 45, 240, 0, 24, 0, 40, 80, 0, 40, 0, 80, 175, 26, 0, 0, 0, 0, 0]] }, { "field": 9, "sections": [[120, 60, 290, 50, 270, 40, 170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [145, 150, 230, 120, 160, 30, 135, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0], [150, 130, 205, 152, 130, 24, 130, 44, 0, 0, 0, 0, 35, 0, 0, 0, 0, 0, 0, 0], [165, 115, 130, 245, 70, 18, 84, 50, 30, 0, 0, 0, 60, 0, 33, 0, 0, 0, 0, 0], [100, 80, 35, 200, 0, 12, 0, 16, 67, 0, 90, 0, 90, 290, 20, 0, 0, 0, 0, 0]] }, { "field": 14, "sections": [[110, 40, 320, 25, 300, 30, 175, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [140, 155, 240, 110, 170, 20, 135, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0], [150, 125, 210, 159, 145, 15, 120, 36, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0], [135, 105, 115, 234, 60, 12, 70, 35, 24, 0, 40, 0, 80, 40, 50, 0, 0, 0, 0, 0], [90, 70, 15, 175, 0, 0, 0, 0, 50, 0, 120, 0, 125, 325, 30, 0, 0, 0, 0, 0]] }, { "field": 20, "sections": [[100, 0, 370, 0, 330, 20, 180, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [135, 160, 240, 100, 185, 15, 135, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0], [150, 120, 200, 165, 148, 10, 105, 27, 0, 0, 0, 0, 50, 0, 25, 0, 0, 0, 0, 0], [125, 90, 100, 262, 50, 8, 50, 20, 15, 0, 50, 0, 100, 50, 80, 0, 0, 0, 0, 0], [75, 60, 0, 125, 0, 0, 0, 0, 35, 0, 150, 0, 155, 400, 0, 0, 0, 0, 0, 0]] }];
 
   // modules/stk-car/game/src/powerups.ts
+  var supportedItems = ["bubblegum", "cake", "bowling", "zipper", "plunger", "switch", "swatter", "rubberBall", "parachute", "anvil"];
   function activateZipper(racer) {
     racer.speed += 4.5;
     racer.zipperTime = 4.5;
   }
   var powerupModels = {
+    cake: "models/race-cake.glb",
+    plunger: "models/race-plunger.glb",
+    rubberBall: "models/race-rubber.glb",
+    swatter: "models/race-swatter.glb",
+    anvil: "models/race-anvil.glb",
+    bomb: "models/race-bomb.glb",
     bowling: "models/race-bowling.glb",
     bubblegum: "models/race-gum.glb",
     shield: "models/race-shield.glb"
   };
   var ballRadius = 0.32;
   var propLife = 20;
-  var supportedItems = [[0, "bubblegum"], [2, "bowling"], [3, "zipper"], [5, "switch"], [6, "swatter"], [8, "parachute"], [9, "anvil"]];
   var switchDuration = 5;
   var swatterDuration = 10;
   var switchKinds = {
@@ -116,10 +123,11 @@
       rankRatio
     );
     const early = elapsed < noExplosiveItemsSeconds;
-    const pool = [1, 3].flatMap((count) => supportedItems.map(([index, kind]) => {
+    const pool = [1, 3].flatMap((count) => supportedItems.map((kind, index) => {
       const offset = count === 3 ? 10 : 0;
       const substitute = early && kind === "bowling" ? weight(offset + 1) + weight(offset + 7) : 0;
-      return { kind, count, weight: weight(offset + index) + substitute };
+      const disabled = early && (kind === "cake" || kind === "rubberBall");
+      return { kind, count, weight: disabled ? 0 : weight(offset + index) + substitute };
     }));
     let ticket = roll * pool.reduce((sum, option) => sum + option.weight, 0);
     for (const { kind, count, weight: weight2 } of pool) {
@@ -167,10 +175,39 @@
       const roll = ((value ^ value >>> 13) >>> 0) / 4294967296;
       racer.powerup = { ...bonusPowerup(roll, rank, this.racers.length, time), readyAt: time + 0.8 };
     }
-    hitBanana(racer) {
+    hitBanana(racer, elapsed, timeTrial = false) {
       if (absorbHit(racer)) return;
-      racer.stun = 1;
+      if (racer.bombTime > 0) {
+        this.burst(racer);
+        return;
+      }
+      racer.swatterTime = 0;
+      const effect = Math.floor(elapsed * 120 / 16) % (timeTrial ? 2 : 3);
+      if (racer.anvilTime > 0 || !racer.parachuteTime && effect === 1) {
+        racer.anvilTime += 2;
+        racer.speed *= 0.2;
+      } else if (racer.parachuteTime > 0 || effect === 0) racer.parachuteTime += 3;
+      else racer.bombTime = 30;
+    }
+    burst(racer) {
+      racer.bombTime = 0;
+      racer.previousCarrier = void 0;
+      racer.stun = 1.2;
       racer.speed *= 0.35;
+      racer.zipperTime = 0;
+    }
+    contact(a, b) {
+      if (a.bombTime > 0 && b.bombTime > 0) {
+        this.burst(a);
+        this.burst(b);
+        return;
+      }
+      const [from, to] = a.bombTime > 0 ? [a, b] : [b, a];
+      if (!from.bombTime || from.previousCarrier === to.id && this.racers.length > 2 || absorbHit(to)) return;
+      to.bombTime = from.bombTime;
+      to.previousCarrier = from.id;
+      to.anvilTime = to.parachuteTime = to.swatterTime = from.bombTime = 0;
+      from.previousCarrier = void 0;
     }
     hitGum(racer) {
       if (!absorbHit(racer)) {
@@ -179,6 +216,25 @@
       }
     }
     tickKart(racer, dt) {
+      if (racer.bombTime > 0) {
+        racer.bombTime -= dt;
+        if (racer.bombTime <= 0) this.burst(racer);
+      }
+      racer.blockedTime = Math.max(0, racer.blockedTime - dt);
+      racer.pullTime = Math.max(0, racer.pullTime - dt);
+      if (racer.anchor) {
+        const anchor = racer.anchor;
+        const dx = anchor.x - racer.x, dz = anchor.z - racer.z;
+        const distance = Math.hypot(dx, dz);
+        const ahead = Math.sin(racer.heading) * dx - Math.cos(racer.heading) * dz;
+        if (!racer.pullTime || distance > 50 || ahead < 1 || Math.abs(anchor.y - racer.y) > 3 || "finishedAt" in anchor && (anchor.finishedAt !== null || "rescueAnimation" in anchor && anchor.rescueAnimation)) {
+          racer.anchor = void 0;
+          racer.pullTime = 0;
+        } else {
+          racer.speed += 12 * dt * ahead / distance;
+          racer.sideSpeed += 8 * dt * (Math.cos(racer.heading) * dx + Math.sin(racer.heading) * dz) / distance;
+        }
+      }
       racer.shieldTime = Math.max(0, racer.shieldTime - dt);
       racer.gumTime = Math.max(0, racer.gumTime - dt);
       racer.parachuteTime = Math.max(0, racer.parachuteTime - dt);
@@ -200,6 +256,52 @@
             this.props.push({ ...launch, id: ++this.serial, kind: "bubblegum", owner: racer, age: 0 });
           } else racer.shieldTime += 10;
           break;
+        case "cake":
+        case "plunger": {
+          const launch = this.launch(racer, rear, 1.55, 0.55);
+          if (!launch) return;
+          const speed = item.kind === "cake" ? 50 : 35;
+          const maxRange = item.kind === "cake" ? 90 : 25;
+          const target = this.aim(racer, rear, maxRange);
+          const range = target ? Math.hypot(target.x - launch.x, target.z - launch.z) : maxRange;
+          const lead = target ? range / speed * target.speed : 0;
+          const angle = target ? Math.atan2(
+            target.x + Math.sin(target.heading) * lead - launch.x,
+            launch.z - target.z + Math.cos(target.heading) * lead
+          ) : racer.heading + (rear ? Math.PI : 0);
+          this.props.push({
+            ...launch,
+            id: ++this.serial,
+            kind: item.kind,
+            owner: racer,
+            age: 0,
+            rear,
+            range: Math.max(1, range),
+            vx: speed * Math.sin(angle),
+            vz: -speed * Math.cos(angle),
+            travelled: 0,
+            floor: launch.y - 0.55
+          });
+          break;
+        }
+        case "rubberBall": {
+          this.props.push({
+            id: ++this.serial,
+            kind: "rubberBall",
+            owner: racer,
+            age: 0,
+            segment: racer.segment,
+            x: racer.x,
+            y: racer.y + 0.5,
+            z: racer.z,
+            distance: racer.routeDistance,
+            lane: racer.lane,
+            lost: 0,
+            spin: 0,
+            passed: /* @__PURE__ */ new Set()
+          });
+          break;
+        }
         case "bowling": {
           const launch = this.launch(racer, rear, 1.55, ballRadius);
           if (!launch) return;
@@ -231,7 +333,7 @@
           this.swatterSwings.delete(racer);
           break;
         case "anvil": {
-          const leader = ranking[0];
+          const leader = ranking.find((target) => target.finishedAt === null);
           if (leader && leader !== racer && leader.finishedAt === null && !leader.rescueAnimation) {
             leader.shieldTime = 0;
             leader.parachuteTime = 0;
@@ -251,9 +353,19 @@
       if (item.kind === "zipper" && (racer.speed < 8 || turn > 0.3)) return;
       if (item.kind === "bubblegum" && racer.shieldTime > 0) return;
       if (item.kind === "parachute" && !ranking.slice(0, ranking.indexOf(racer)).some((target) => target.finishedAt === null && !target.rescueAnimation)) return;
-      if (item.kind === "anvil" && (ranking[0] === racer || ranking[0]?.finishedAt !== null || ranking[0].rescueAnimation)) return;
+      if (item.kind === "anvil") {
+        const leader = ranking.find((target) => target.finishedAt === null);
+        if (!leader || leader === racer || leader.rescueAnimation) return;
+      }
       if (item.kind === "swatter" && (racer.swatterTime > 0 || !this.swatterTarget(racer, 9))) return;
       if (item.kind === "switch" && (this.switched || ranking[0] === racer)) return;
+      if (item.kind === "rubberBall" && ranking.find((target) => target.finishedAt === null) === racer) return;
+      if (item.kind === "cake" || item.kind === "plunger") {
+        const range = item.kind === "cake" ? 90 : 25;
+        if (this.aim(racer, false, range)) this.use(racer, false, time, ranking);
+        else if (this.aim(racer, true, range)) this.use(racer, true, time, ranking);
+        return;
+      }
       if (item.kind === "bowling") {
         const forwardX = Math.sin(racer.heading), forwardZ = -Math.cos(racer.heading);
         for (const target of ranking) {
@@ -269,7 +381,7 @@
       }
       this.use(racer, false, time, ranking);
     }
-    step(dt) {
+    step(dt, ranking) {
       if (this.switched) {
         if (this.switchTime <= dt + 1e-9) this.setSwitch(false);
         else this.switchTime -= dt;
@@ -278,7 +390,8 @@
       for (let i = this.props.length - 1; i >= 0; i--) {
         const prop = this.props[i];
         prop.age += dt;
-        if (prop.age >= propLife || (prop.kind === "bowling" ? this.roll(prop, dt) : this.trap(prop))) this.props.splice(i, 1);
+        const expired = prop.age >= propLife || (prop.kind === "bubblegum" ? this.trap(prop) : prop.kind === "rubberBall" ? this.bounce(prop, dt, ranking ?? this.racers) : this.roll(prop, dt));
+        if (expired) this.props.splice(i, 1);
       }
     }
     setSwitch(switched) {
@@ -308,7 +421,10 @@
       if (swing && time > swing.recoverAt) {
         if (time <= swing.strikeAt) {
           const target = this.swatterTarget(owner, 3);
-          if (target && !absorbHit(target)) target.squashTime = 5;
+          if (target && !absorbHit(target)) {
+            if (target.bombTime > 0) this.burst(target);
+            else target.squashTime = 5;
+          }
           swing.strikeAt = 0;
         }
         return;
@@ -339,11 +455,82 @@
       }
       return false;
     }
+    aim(owner, rear, range) {
+      let best;
+      for (const target of this.racers) {
+        if (target === owner || target.finishedAt !== null || target.rescueAnimation || Math.abs(target.y - owner.y) > 1.4) continue;
+        const x = target.x - owner.x, z = target.z - owner.z, distance = Math.hypot(x, z);
+        const along = (x * Math.sin(owner.heading) - z * Math.cos(owner.heading)) * (rear ? -1 : 1);
+        if (along < 1.6 || along < distance * 0.8 || distance > range) continue;
+        range = distance;
+        best = target;
+      }
+      return best;
+    }
+    bounce(ball, dt, ranking) {
+      const target = ranking.find((racer) => racer.finishedAt === null);
+      if (!target) return true;
+      ball.lost = target === ball.owner ? ball.lost + dt : 0;
+      if (ball.lost >= 5) return true;
+      const gap = this.circuit.wrap(target.routeDistance - ball.distance);
+      const speed = 34 + Math.min(20, Math.max(0, gap - 50) / 10);
+      ball.distance = this.circuit.wrap(ball.distance + speed * dt);
+      const lane = gap < 50 ? target.lane : 0;
+      ball.lane += Math.max(-12 * dt, Math.min(12 * dt, lane - ball.lane));
+      const next = this.circuit.sample(ball.distance, ball.lane);
+      const floor = this.walls?.groundAt(next.x, next.z, next.y)?.y ?? next.y;
+      const height = gap < 50 ? 0.35 * Math.abs(Math.sin(ball.age * 4 * Math.PI)) : 4 * Math.abs(Math.sin(ball.age * Math.PI));
+      ball.x = next.x;
+      ball.z = next.z;
+      ball.y = floor + 0.5 + height;
+      ball.segment = next.segment;
+      ball.spin += speed * dt / 0.5;
+      for (const racer of ranking) {
+        if (racer === ball.owner || racer.finishedAt !== null || racer.rescueAnimation || Math.abs(racer.y - floor) > 0.9 || Math.hypot(racer.x - ball.x, racer.z - ball.z) > 1.15 || height > 1.1) continue;
+        if (racer === target) {
+          if (!absorbHit(racer)) this.burst(racer);
+          return true;
+        }
+        if (ball.passed.has(racer)) continue;
+        ball.passed.add(racer);
+        if (!absorbHit(racer)) {
+          if (racer.bombTime > 0) this.burst(racer);
+          else racer.squashTime = Math.max(2, racer.squashTime);
+        }
+      }
+      return false;
+    }
+    steer(ball, dt) {
+      let nearest = 25, angle = 0;
+      const speed = Math.hypot(ball.vx, ball.vz);
+      for (const racer of this.racers) {
+        if (racer === ball.owner || racer.finishedAt !== null || racer.rescueAnimation || Math.abs(racer.y + ballRadius - ball.y) > 1) continue;
+        const x = racer.x - ball.x, z = racer.z - ball.z, distance = Math.hypot(x, z);
+        const turn = Math.atan2(ball.vx * z - ball.vz * x, ball.vx * x + ball.vz * z);
+        if (distance >= nearest || Math.abs(turn) >= 1.3) continue;
+        nearest = distance;
+        angle = Math.sign(turn) * Math.min(Math.abs(turn), 40 * dt / speed);
+      }
+      const cos = Math.cos(angle), sin = Math.sin(angle);
+      const vx = ball.vx * cos - ball.vz * sin;
+      ball.vz = ball.vx * sin + ball.vz * cos;
+      ball.vx = vx;
+    }
     roll(ball, dt) {
+      if (ball.kind === "bowling") this.steer(ball, dt);
       const dx = ball.vx * dt, dz = ball.vz * dt;
       const next = { x: ball.x + dx, y: ball.y, z: ball.z + dz };
-      const ground = this.ground(next.x, next.z, ball.y - ballRadius, ball.segment);
-      if (ground) next.y = ground.y + ballRadius;
+      const ground = this.ground(next.x, next.z, ball.kind === "bowling" ? ball.y - ballRadius : ball.floor, ball.segment);
+      if (ball.kind === "bowling") {
+        if (ground) next.y = ground.y + ballRadius;
+      } else {
+        ball.travelled += Math.hypot(dx, dz);
+        if (ball.travelled > (ball.kind === "cake" ? 90 : 50)) return true;
+        if (ground) ball.floor = ground.y;
+        const fraction = Math.min(1, ball.travelled / ball.range);
+        const arc = ball.kind === "cake" ? Math.min(3, ball.range * 0.04) * 4 * fraction * (1 - fraction) : 0;
+        next.y = ball.floor + 0.55 + arc;
+      }
       const wall = this.walls?.rollingContact(ball, next, ballRadius);
       const limit = wall?.time ?? 1;
       const distanceSquared = dx * dx + dz * dz;
@@ -358,12 +545,17 @@
         nearest = t;
       }
       if (hit) {
-        if (!absorbHit(hit)) {
-          hit.stun = 1.2;
-          hit.speed *= 0.35;
-          hit.zipperTime = 0;
-        }
+        if (absorbHit(hit)) return true;
+        if (ball.kind !== "plunger") this.burst(hit);
+        else if (ball.rear) hit.blockedTime = 4.5;
+        else this.pull(ball.owner, hit);
         return true;
+      }
+      if (ball.kind !== "bowling") {
+        if (wall && ball.kind === "plunger" && !ball.rear) this.pull(ball.owner, ball);
+        if (wall || !ground) return true;
+        Object.assign(ball, next, { segment: ground.segment });
+        return false;
       }
       if (wall) {
         const normalSpeed = ball.vx * wall.x + ball.vz * wall.z;
@@ -377,6 +569,17 @@
       if (!ground) return true;
       Object.assign(ball, next, { segment: ground.segment, spin: ball.spin + Math.hypot(dx, dz) / ballRadius });
       return false;
+    }
+    pull(owner, anchor) {
+      if (owner.rescueAnimation || owner.finishedAt !== null) return;
+      owner.pullTime = 1;
+      owner.anchor = anchor;
+    }
+    swatterAngle(owner) {
+      const swing = this.swatterSwings.get(owner);
+      if (!swing || owner.swatterTime <= swing.recoverAt) return 0;
+      const remaining = owner.swatterTime - swing.recoverAt;
+      return -1.5 * Math.max(0, Math.min(remaining * 2, (2 / 3 - remaining) * 6));
     }
   };
 
@@ -701,10 +904,15 @@
           squashTime: 0,
           swatterTime: 0,
           zipperTime: 0,
+          bombTime: 0,
+          blockedTime: 0,
+          pullTime: 0,
           finishedAt: null
         };
       });
-      if (options2.desktopItems && options2.mode === "normal") this.powerups = new DesktopPowerups(circuit, this.racers, this.pickups, sceneWalls);
+      if (options2.desktopItems)
+        this.effects = new DesktopPowerups(circuit, this.racers, this.pickups, sceneWalls);
+      if (options2.desktopItems && options2.mode === "normal") this.powerups = this.effects;
       if (lapCourse) this.lapChecks = new Map(this.racers.map((racer) => [racer, new LapProgress(lapCourse.data, lapCourse.reverse)]));
       this.finishDistanceOffset = 5 - Math.min(...this.racers.map((racer) => racer.progress));
     }
@@ -716,6 +924,7 @@
     pickups;
     traps = [];
     powerups;
+    effects;
     phase = "ready";
     countdown;
     elapsed = 0;
@@ -825,6 +1034,11 @@
         nitroActive: false,
         boost: 0,
         driftCharge: 0,
+        bombTime: 0,
+        previousCarrier: void 0,
+        blockedTime: 0,
+        pullTime: 0,
+        anchor: void 0,
         zipperTime: 0,
         shieldTime: 0,
         gumTime: 0,
@@ -849,7 +1063,12 @@
       racer.routeDistance = distance;
       racer.segment = road.segment;
       racer.lane = lane;
-      racer.rescueAnimation = { elapsed: 0, from, to: this.startingPose(distance, lane) };
+      const to = this.startingPose(distance, lane);
+      const lift = (pose, duration) => {
+        const height = rescueLiftSpeed * duration;
+        return this.sceneWalls?.rescueClearance(pose, racer.kartId, height) ?? height;
+      };
+      racer.rescueAnimation = { elapsed: 0, from, to, rise: lift(from, rescueTransferAt), drop: lift(to, rescueDuration - rescueTransferAt) };
     }
     advanceRescue(racer, dt) {
       const animation = racer.rescueAnimation;
@@ -858,7 +1077,8 @@
       const underTransfer = animation.elapsed <= rescueTransferAt;
       const pose = underTransfer ? animation.from : animation.to;
       const liftTime = underTransfer ? animation.elapsed : rescueDuration - animation.elapsed;
-      Object.assign(racer, pose, { y: pose.y + rescueLiftSpeed * liftTime });
+      const speed = underTransfer ? animation.rise / rescueTransferAt : animation.drop / (rescueDuration - rescueTransferAt);
+      Object.assign(racer, pose, { y: pose.y + speed * liftTime });
       if (!underTransfer && previous <= rescueTransferAt) racer.previous = { ...pose, y: racer.y };
       if (animation.elapsed >= rescueDuration - clockTolerance) {
         Object.assign(racer, animation.to);
@@ -915,7 +1135,7 @@
         racer.wallImpact = Math.max(0, racer.wallImpact - dt);
         racer.boost = Math.max(0, racer.boost - dt);
         racer.zipperTime = Math.max(0, racer.zipperTime - dt);
-        this.powerups?.tickKart(racer, dt);
+        this.effects?.tickKart(racer, dt);
         const origin = (this.sceneWalls || this.lapChecks) && { x: racer.x, y: racer.y, z: racer.z };
         if (i === 0 && !finished) this.drive(racer, dt, playerControls);
         else this.driveAi(racer, i, dt, finished);
@@ -927,7 +1147,7 @@
         }
         if (origins) origins[i] = { x: racer.x, z: racer.z };
       }
-      for (const racer of resolveKartContacts(this.racers)) {
+      for (const racer of resolveKartContacts(this.racers, this.powerups ? (a, b) => this.powerups.contact(a, b) : void 0)) {
         const origin = origins?.[this.racers.indexOf(racer)];
         if (origin) this.hitSceneWall(racer, origin);
         this.updateRoad(racer, dt, false);
@@ -941,7 +1161,7 @@
           if (pickup.cooldown > 0 || !hitsPickup(racer, pickup, centerHeight)) continue;
           if (pickup.kind.includes("nitro")) racer.nitro = Math.min(nitroCapacity, racer.nitro + (pickup.kind === "big-nitro" ? 3 : 1));
           else if (pickup.kind === "banana") {
-            if (this.powerups) this.powerups.hitBanana(racer);
+            if (this.effects) this.effects.hitBanana(racer, this.elapsed, this.options.mode === "time-trial");
             else {
               racer.stun = 1;
               racer.speed *= 0.35;
@@ -949,7 +1169,7 @@
           } else if (pickup.kind === "bubblegum" && this.powerups) this.powerups.hitGum(racer);
           else if (this.powerups) this.powerups.collect(racer, i, this.elapsed, this.ranking.indexOf(racer) + 1);
           else racer.item = true;
-          pickup.cooldown = this.powerups || this.options.desktopStart && pickup.kind.includes("nitro") ? 2 : 7;
+          pickup.cooldown = this.effects ? 2 : 7;
         }
       }
       for (const pickup of this.pickups) pickup.cooldown = Math.max(0, pickup.cooldown - dt);
@@ -963,7 +1183,7 @@
         }
         if (trap.lifetime <= 0) this.traps.splice(i, 1);
       }
-      this.powerups?.step(dt);
+      this.powerups?.step(dt, this.powerups.props.some((prop) => prop.kind === "rubberBall") ? this.ranking : void 0);
       const lap = this.completedLaps(player);
       if (lap > Math.max(0, previousLap) && this.lapTimes.length < lap) {
         this.lapTimes.push(this.elapsed - this.lapTime);
@@ -1031,7 +1251,7 @@
       const startupFade = this.startupBoost ? clamp((2 * startupBoostSeconds - this.elapsed) / startupBoostSeconds, 0, 1) : 0;
       const baseSpeed = engineMaxSpeed(racer.kartId, this.options.difficulty);
       const falseStartStun = !this.options.desktopStart && racer.falseStart && this.elapsed < 1;
-      const increase = Math.max(boosting ? 5 : 0, 0.9 * this.startupBoost * startupFade, 15 * zipper);
+      const increase = Math.max(boosting ? 5 : 0, 0.9 * this.startupBoost * startupFade, 15 * zipper, racer.pullTime > 0 ? 7 : 0);
       const maxSpeed = racer.stun > 0 ? falseStartStun ? 0 : 9 : (baseSpeed + increase) * powerupSpeedFactor(racer);
       const acceleration = clamp(controls.throttle, -1, 1) * (11 + 6 * Math.max(boosting ? 1 : startupFade, zipper)) - 0.07 * racer.speed;
       racer.speed = clamp(racer.speed + acceleration * dt, -8, Math.max(maxSpeed, racer.speed - 20 * dt));
@@ -1089,7 +1309,7 @@
       const plan = finished ? void 0 : this.desktopAi?.guide(this, racer);
       const speedFactor = powerupSpeedFactor(racer);
       const nitro = !finished && this.options.desktopStart && racer.stun === 0 && racer.offRoad === 0 && speedFactor === 1 && racer.zipperTime === 0 && racer.speed >= cruiseSpeed * 0.85 && (plan?.speedLimit ?? Infinity) >= cruiseSpeed + 5 && this.boostAiOnStraight(racer, turn, dt);
-      const boost = Math.max(nitro ? 5 : 0, 15 * Math.min(1, racer.zipperTime), plan?.draftBoost ?? 0);
+      const boost = Math.max(nitro ? 5 : 0, 15 * Math.min(1, racer.zipperTime), plan?.draftBoost ?? 0, racer.pullTime > 0 ? 7 : 0);
       const targetSpeed = finished ? cruiseSpeed * 0.45 : racer.stun > 0 ? 8 : Math.min(cruiseSpeed + boost, plan?.speedLimit ?? Infinity) * speedFactor;
       racer.speed += clamp(targetSpeed - racer.speed, -16 * dt, (nitro ? 15 : 9) * dt);
       const distance = racer.speed * dt;
@@ -2706,6 +2926,19 @@
       }
     }
     groundAt(x, z, height) {
+      return this.surfaceAt(x, z, height, -2.25, 1);
+    }
+    rescueClearance(pose, kartId, lift) {
+      const { min, max } = kartModelBounds(kartId);
+      const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
+      const bodyHeight = max[1] - min[1];
+      for (const x of [min[0], 0, max[0]]) for (const z of [min[2], 0, max[2]]) {
+        const upper = this.surfaceAt(pose.x + cos * x - sin * z, pose.z + sin * x + cos * z, pose.y, bodyHeight, bodyHeight + lift + 0.1);
+        if (upper) lift = Math.min(lift, Math.max(0, upper.y - pose.y - bodyHeight - 0.1));
+      }
+      return lift;
+    }
+    surfaceAt(x, z, height, minHeight, maxHeight) {
       const cell = this.floor.get(`${Math.floor(x / cellSize)},${Math.floor(z / cellSize)}`);
       if (!cell) return;
       let best, level = height, distance = Infinity;
@@ -2717,7 +2950,7 @@
         if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
         const y = a[1] + candidate.slopeX * dx + candidate.slopeZ * dz;
         const difference = y - height, gap = Math.abs(difference);
-        if (difference > 1 || difference < -2.25 || gap >= distance) continue;
+        if (difference > maxHeight || difference < minHeight || gap >= distance) continue;
         best = candidate;
         level = y;
         distance = gap;
@@ -5577,7 +5810,15 @@
     );
     image("item-icon", "root", "ui/power.png", { position: "absolute", top: layout2.top, left: "34%", width: 48, height: 48 });
     label("item-hint", "root", "", 16, { position: "absolute", top: layout2.top + 50, left: "32%" });
-    if (session2.race.powerups) label("powerup-effect", "root", "", 15, { position: "absolute", top: layout2.top + 75, left: "32%" });
+    if (session2.race.options.desktopItems) {
+      label("powerup-effect", "root", "", 15, { position: "absolute", top: layout2.top + 75, left: "32%" });
+      if (session2.race.powerups) image(
+        "blocked-view",
+        "root",
+        "ui/source/gui/icons/plunger-icon.png",
+        { position: "absolute", top: "29%", left: "36%", width: "28%", height: "42%", display: "none" }
+      );
+    }
     node("positions", "root", { position: "absolute", top: layout2.top + (mobile2 ? 0 : 12), left: layout2.left, flexDirection: mobile2 ? "row" : "column", gap: mobile2 ? 4 : 8 });
     for (let i = 0; i < session2.race.racers.length; i++) {
       node(`position-${i}`, "positions", { flexDirection: "row", alignItems: "center", gap: 8, padding: 5, borderRadius: 10, background: [0, 0.01, 0.02, 0.5] });
@@ -5647,7 +5888,10 @@
       parachute: tr("Parachute", "\u964D\u843D\u4F1E"),
       switch: tr("Switch", "\u9053\u5177\u4EA4\u6362"),
       swatter: tr("Swatter", "\u62CD\u5B50"),
-      anvil: tr("Anvil", "\u94C1\u7827")
+      anvil: tr("Anvil", "\u94C1\u7827"),
+      cake: tr("Cake", "\u86CB\u7CD5"),
+      plunger: tr("Plunger", "\u5438\u76D8"),
+      rubberBall: tr("Rubber ball", "\u6A61\u80F6\u7403")
     };
     const itemIcons = {
       zipper: "ui/zipper_collect.png",
@@ -5657,7 +5901,10 @@
       parachute: "ui/source/gui/icons/parachute-icon.png",
       switch: "ui/source/gui/icons/swap-icon.png",
       swatter: "ui/source/gui/icons/swatter-icon.png",
-      anvil: "ui/source/gui/icons/anchor-icon.png"
+      anvil: "ui/source/gui/icons/anchor-icon.png",
+      cake: "ui/source/gui/icons/cake-icon.png",
+      plunger: "ui/source/gui/icons/plunger-icon.png",
+      rubberBall: "ui/source/gui/icons/rubber_ball-icon.png"
     };
     const fire = keyboardKeyLabel(session2.settings.keyboard.fire);
     const itemName = item === "banana" ? tr("Drop banana", "\u653E\u7F6E\u9999\u8549") : item ? itemLabels[item] : "";
@@ -5669,7 +5916,10 @@
       ui_set_image("item-icon", itemPath);
       labels.set("item-icon", itemPath);
     }
-    if (race.powerups) setLabel("powerup-effect", [
+    if (race.powerups) style("blocked-view", { display: player.blockedTime > 0 ? "flex" : "none" });
+    if (race.options.desktopItems) setLabel("powerup-effect", [
+      player.bombTime > 0 ? tr(`Bomb \xB7 ${Math.ceil(player.bombTime)} s`, `\u70B8\u5F39 \xB7 ${Math.ceil(player.bombTime)} \u79D2`) : "",
+      player.pullTime > 0 ? tr("Pulled forward", "\u7275\u5F15\u4E2D") : "",
       player.shieldTime > 0 ? tr(`Shield \xB7 ${Math.ceil(player.shieldTime)} s`, `\u62A4\u76FE \xB7 ${Math.ceil(player.shieldTime)} \u79D2`) : "",
       player.gumTime > 0 || player.parachuteTime > 0 || player.anvilTime > 0 || player.squashTime > 0 ? tr("Slowed", "\u51CF\u901F\u4E2D") : "",
       player.swatterTime > 0 ? tr(`Swatter \xB7 ${Math.ceil(player.swatterTime)} s`, `\u62CD\u5B50 \xB7 ${Math.ceil(player.swatterTime)} \u79D2`) : ""
@@ -5835,6 +6085,10 @@
   // modules/stk-car/game/src/weather.ts
   var weatherPeriodHeight = 8;
   var weatherModel = (kind) => `models/weather-${kind}.glb`;
+  var kartParticles = {
+    boost: "models/race-boost.glb",
+    sparks: "models/race-sparks.glb"
+  };
   var Weather = class {
     constructor(spec) {
       this.spec = spec;
@@ -6208,6 +6462,32 @@
     const scene = sceneFor(session.menu.track);
     if (scene?.view) loadScene({ kind: "preview", scene, view: scene.view, paths: courseModelPaths(scene) });
   }
+  function renderKartParticles(race, alpha, active) {
+    const level = session.settings.particles ?? 2;
+    if (mobile || level === 0) return;
+    for (const racer of race.racers) {
+      if (racer.finishedAt !== null || racer.rescueAnimation) continue;
+      const boost = racer.nitroActive || racer.zipperTime > 0 || racer.boost > 0;
+      if (!boost && (level < 2 || !racer.driftCharge && !racer.wallImpact)) continue;
+      const kind = boost ? "boost" : "sparks", model = kartParticles[kind];
+      const pose = interpolate(racer, alpha), { max } = kartModelBounds(racer.kartId);
+      const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
+      for (let i = 0; i < 6; i++) {
+        const id = `fx-${kind}-${racer.id}-${i}`;
+        const t = (race.elapsed * (boost ? 6 : 4) + i / 6) % 1;
+        const back = max[2] + 0.12 + t * (boost ? 1.6 : 0.85);
+        const side = (i % 2 ? 1 : -1) * max[0] * (boost ? 0.6 : 0.9 + t * 0.6);
+        const x = pose.x + side * cos - back * sin, z = pose.z + side * sin + back * cos;
+        const y = pose.y + (boost ? 0.23 : 0.09 + t * (1 - t)) - back * Math.sin(pose.pitch);
+        const scale = 1 - 0.9 * t;
+        active.add(id);
+        if (!propModels.has(id)) {
+          spawn2(id, model, { ...pose, x, y, z }, scale);
+          propModels.set(id, model);
+        } else scene_set_transform_3d(id, x, y, z, pose.pitch, -pose.heading, 0, scale);
+      }
+    }
+  }
   function render(alpha, dt) {
     if (!worldReady) return;
     const race = session.race;
@@ -6249,6 +6529,7 @@
       pickupVisuals.set(i, { kind: pickup.kind, visible });
     }
     const active = /* @__PURE__ */ new Set();
+    renderKartParticles(race, alpha, active);
     for (const trap of race.traps) {
       const id = `trap-${trap.x.toFixed(3)}-${trap.z.toFixed(3)}`;
       active.add(id);
@@ -6261,24 +6542,28 @@
       for (const prop of race.powerups.props) {
         const id = `powerup-${prop.id}`;
         const model = prop.kind === "bubblegum" && race.powerups.switched ? pickupModel("big-nitro") : powerupModels[prop.kind];
-        const heading2 = prop.kind === "bowling" ? Math.atan2(prop.vx, -prop.vz) : 0;
-        const pitch = prop.kind === "bowling" ? prop.spin : 0;
+        const heading2 = "vx" in prop ? Math.atan2(prop.vx, -prop.vz) : 0;
+        const pitch = "spin" in prop ? prop.spin : prop.kind === "plunger" ? -Math.PI / 2 : 0;
         active.add(id);
         if (!propModels.has(id)) {
           spawn2(id, model, { ...prop, heading: heading2, pitch });
           propModels.set(id, model);
         } else if (prop.kind === "bubblegum" && propModels.get(id) !== model && updateItemModel(id, model)) {
           propModels.set(id, model);
-        } else if (prop.kind === "bowling") scene_set_transform_3d(id, prop.x, prop.y, prop.z, pitch, -heading2, 0, 1);
+        } else if (prop.kind !== "bubblegum") scene_set_transform_3d(id, prop.x, prop.y, prop.z, pitch, -heading2, 0, 1);
       }
-      for (const racer of race.racers) {
-        if (racer.shieldTime <= 0 || racer.finishedAt !== null) continue;
-        const id = `powerup-shield-${racer.id}`, pose = interpolate(racer, alpha);
-        pose.y += kartCenterHeight(racer.kartId);
+    }
+    if (race.options.desktopItems) for (const racer of race.racers) {
+      if (racer.finishedAt !== null || racer.rescueAnimation) continue;
+      for (const kind of ["shield", "swatter", "anvil", "bomb"]) {
+        if (racer[`${kind}Time`] <= 0) continue;
+        const id = `powerup-${kind}-${racer.id}`, pose = interpolate(racer, alpha);
+        pose.y += kind === "shield" ? kartCenterHeight(racer.kartId) : kind === "swatter" ? 0.8 : 1.65;
+        if (kind === "swatter") pose.pitch += race.powerups?.swatterAngle(racer) ?? 0;
         active.add(id);
         if (!propModels.has(id)) {
-          spawn2(id, powerupModels.shield, pose);
-          propModels.set(id, powerupModels.shield);
+          spawn2(id, powerupModels[kind], pose);
+          propModels.set(id, powerupModels[kind]);
         } else scene_set_transform_3d(id, pose.x, pose.y, pose.z, pose.pitch, -pose.heading, 0, 1);
       }
     }
