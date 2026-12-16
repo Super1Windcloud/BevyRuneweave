@@ -26,6 +26,7 @@ export interface Racer extends Pose {
   driftCharge: number;
   steering: number;
   offRoad: number;
+  unsupported: number;
   stun: number;
   wallImpact: number;
   falseStart: boolean;
@@ -174,7 +175,7 @@ export class Race {
   private readonly finishDistanceOffset: number;
   private readonly desktopAi?: DesktopAiDriving;
   private readonly lapChecks?: ReadonlyMap<Racer, LapProgress>;
-  private readonly safeRoad = new WeakMap<Racer, { distance: number; progress: number }>();
+  private readonly safeRoad = new WeakMap<Racer, Vec3 & { distance: number; progress: number }>();
   constructor(readonly circuit: Circuit, pickups: readonly PickupPlacement[], readonly laps = 3,
     readonly options: RaceOptions = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" },
     private readonly sceneWalls?: SceneWalls, lapCourse?: { data: LapCheckData; reverse: boolean }) {
@@ -191,7 +192,7 @@ export class Race {
       const lane = position % 2 ? 1.5 : -1.5;
       const pose = this.startingPose(progress, lane);
       return { ...pose, previous: { ...pose }, id, kartId: kartIds[index], progress, routeDistance: circuit.wrap(progress), lane,
-        speed: 0, sideSpeed: 0, nitro: 0, nitroActive: false, boost: 0, driftCharge: 0, steering: 0, offRoad: 0, stun: 0, wallImpact: 0, falseStart: false, startBoostApplied: false, item: false, zipperCount: options.mode === "time-trial" ? laps : 0,
+        speed: 0, sideSpeed: 0, nitro: 0, nitroActive: false, boost: 0, driftCharge: 0, steering: 0, offRoad: 0, unsupported: 0, stun: 0, wallImpact: 0, falseStart: false, startBoostApplied: false, item: false, zipperCount: options.mode === "time-trial" ? laps : 0,
         shieldTime: 0, gumTime: 0, parachuteTime: 0, anvilTime: 0, squashTime: 0, swatterTime: 0, zipperTime: 0,
         bombTime: 0, blockedTime: 0, pullTime: 0, finishedAt: null };
     });
@@ -263,11 +264,10 @@ export class Race {
   }
   private startingPose(distance: number, lane: number) {
     const pose = this.circuit.sample(distance, lane);
-    return { ...pose, roll: 0, ...this.surfacePose(pose, pose.y) };
+    return { ...pose, roll: 0, ...this.surfacePose(pose, this.sceneWalls?.groundAt(pose.x, pose.z, pose.y)) };
   }
-  private surfacePose(pose: Pose, roadY: number): Pick<Pose, "y" | "pitch" | "roll"> | undefined {
-    const floor = this.sceneWalls?.groundAt(pose.x, pose.z, roadY);
-    if (!floor) return;
+  private surfacePose(pose: Pose, floor: ReturnType<SceneWalls["groundAt"]>): Pick<Pose, "y" | "pitch" | "roll"> | undefined {
+    if (!floor || floor.reset) return;
     const sin = Math.sin(pose.heading), cos = Math.cos(pose.heading);
     const forward = floor.slopeX * sin - floor.slopeZ * cos;
     return { y: floor.y, pitch: Math.atan(forward),
@@ -280,12 +280,11 @@ export class Race {
   }
   private clearRescueEffects(racer: Racer): void {
     this.desktopAi?.reset(racer);
-    Object.assign(racer, { rescueAnimation: undefined, speed: 0, sideSpeed: 0, offRoad: 0, nitroActive: false, boost: 0, driftCharge: 0,
+    Object.assign(racer, { rescueAnimation: undefined, speed: 0, sideSpeed: 0, offRoad: 0, unsupported: 0, nitroActive: false, boost: 0, driftCharge: 0,
       bombTime: 0, previousCarrier: undefined, blockedTime: 0, pullTime: 0, anchor: undefined,
       zipperTime: 0, shieldTime: 0, gumTime: 0, parachuteTime: 0, anvilTime: 0, squashTime: 0, swatterTime: 0 });
   }
   private requestRescue(racer: Racer, lane = 0): void {
-    if (!this.options.desktopStart) { this.rescue(racer); return; }
     if (racer.rescueAnimation || racer.finishedAt !== null) return;
     const from = { x: racer.x, y: racer.y, z: racer.z, heading: racer.heading, pitch: racer.pitch, roll: racer.roll };
     const safe = this.safeRoad.get(racer);
@@ -295,8 +294,21 @@ export class Race {
     racer.progress = safe?.progress ?? racer.progress;
     racer.routeDistance = distance;
     racer.segment = road.segment;
-    racer.lane = lane;
     const to = this.startingPose(distance, lane);
+    if (safe && this.sceneWalls?.hasGround) {
+      // The center line can cross an opening while the shoulder still has road.
+      const landing = this.sceneWalls.groundAt(to.x, to.z, to.y);
+      if (!landing || landing.reset || Math.abs(landing.y - safe.y) > 1.35) {
+        lane = (safe.x - road.x) * Math.cos(road.heading) + (safe.z - road.z) * Math.sin(road.heading);
+        to.x = safe.x; to.z = safe.z; to.y = safe.y;
+        Object.assign(to, this.surfacePose(to, this.sceneWalls.groundAt(to.x, to.z, to.y)));
+      }
+    }
+    racer.lane = lane;
+    if (!this.options.desktopStart) {
+      Object.assign(racer, to, { previous: { ...to } });
+      return;
+    }
     const lift = (pose: Pose, duration: number) => {
       const height = rescueLiftSpeed * duration;
       return this.sceneWalls?.rescueClearance(pose, racer.kartId, height) ?? height;
@@ -488,30 +500,53 @@ export class Race {
   }
   private updateRoad(racer: Racer, dt: number, advance = true, origin?: Vec3): void {
     const road = this.circuit.project(racer.x, racer.z, racer.segment);
+    // Keep the route's deck at crossings. Only fall back to chassis height on
+    // an outer bank when the route-height query can't find reachable ground.
+    const reachable = 0.2 + 2 * Math.hypot(racer.speed, racer.sideSpeed) * dt;
+    let floor = this.sceneWalls?.groundAt(racer.x, racer.z, road.y);
+    if (road.lateral > road.width * 0.35 && (!floor || Math.abs(floor.y - racer.y) > reachable)) {
+      const bank = this.sceneWalls?.groundAt(racer.x, racer.z, racer.y);
+      if (bank && Math.abs(bank.y - racer.y) <= reachable) floor = bank;
+    }
+    const surface = this.surfacePose(racer, floor);
+    const supported = surface && Math.abs(surface.y - racer.y) <= reachable;
+    // Some authored jumps have no floor along the route. Keep the central corridor
+    // traversable but don't extend its virtual road across a cliff or a reset zone.
+    const unsupported = this.sceneWalls?.hasGround && !supported && (floor?.reset || road.lateral > road.width * 0.35);
+    if (advance) {
+      racer.unsupported = unsupported ? racer.unsupported + dt : 0;
+      if (racer.unsupported >= (floor?.reset ? 0.05 : 0.18)) {
+        this.requestRescue(racer);
+        return;
+      }
+    }
     const previousDistance = racer.routeDistance;
     let delta = road.distance - previousDistance;
     if (delta > this.circuit.length / 2) delta -= this.circuit.length;
     if (delta < -this.circuit.length / 2) delta += this.circuit.length;
-    const canAdvance = Math.abs(delta) <= Math.hypot(racer.speed, racer.sideSpeed) * dt * 3 + 0.5 && road.lateral < road.width * 0.8;
-    if (!advance || canAdvance) {
-      if (advance) racer.progress = Math.max(-10, racer.progress + delta);
+    const canAdvance = Math.abs(delta) <= Math.hypot(racer.speed, racer.sideSpeed) * dt * 3 + 0.5 &&
+      (road.lateral < road.width * 0.8 || supported && road.lateral < road.width * 1.5);
+    // Rebase the player's steering target on a supported bend without awarding
+    // distance or a gate. AI movement uses the last validated distance as its
+    // path origin, so changing it here would skip part of the AI's route.
+    if (!advance || canAdvance || supported && racer === this.player) {
+      if (advance && canAdvance && !unsupported) racer.progress = Math.max(-10, racer.progress + delta);
       racer.routeDistance = this.circuit.wrap(road.distance);
     }
     racer.segment = road.segment;
-    const surface = this.surfacePose(racer, road.y);
     // A small hole in the road mesh can reveal terrain beneath a bridge.
     // Keep the current surface when the vertical change exceeds what this tick can traverse.
-    const reachable = 0.2 + 2 * Math.hypot(racer.speed, racer.sideSpeed) * dt;
-    if (surface && Math.abs(surface.y - racer.y) <= reachable) Object.assign(racer, surface);
-    else {
+    if (supported) Object.assign(racer, surface);
+    else if (!unsupported) {
       racer.y += (road.y - racer.y) * (1 - Math.exp(-dt * 25));
       racer.pitch = this.circuit.sample(road.distance).pitch;
       racer.roll = 0;
     }
     if (!advance) return;
-    if (this.options.desktopStart && canAdvance && road.lateral < road.width * 0.4 && Math.abs(racer.y - road.y) < 1.35)
-      this.safeRoad.set(racer, { distance: racer.routeDistance, progress: racer.progress });
-    if (origin && canAdvance && delta > 0) {
+    if ((supported || !this.sceneWalls?.hasGround) && canAdvance && road.lateral < road.width * 0.4 &&
+        (Math.abs(racer.y - road.y) < 1.35 || !this.safeRoad.has(racer)))
+      this.safeRoad.set(racer, { distance: racer.routeDistance, progress: racer.progress, x: racer.x, y: racer.y, z: racer.z });
+    if (origin && !unsupported && canAdvance && delta > 0) {
       const wrap = road.distance < previousDistance && previousDistance > this.circuit.length * 0.9 && road.distance < this.circuit.length * 0.1;
       // Imported finish decks can sit below the driveline. Only trust a matching
       // ground sample within the same vertical band used for safe-road recovery.
@@ -520,7 +555,24 @@ export class Race {
       const onRoad = road.lateral < road.width * 0.5 && height <= 4 && (height >= -1 || !!onDeck);
       this.lapChecks?.get(racer)?.advance(origin, racer, wrap && onRoad);
     }
-    if (road.lateral > road.width * 0.48) {
+    // Navigation quads are narrower than the playable road on several tracks.
+    // Slow materials define a speed cap, never a countdown to an automatic rescue.
+    if (supported && floor) {
+      if (floor.maxSpeed < 1) {
+        racer.offRoad += dt;
+        const blend = floor.slowdown > 0 ? Math.min(1, racer.offRoad / floor.slowdown) : 1;
+        const cap = engineMaxSpeed(racer.kartId, this.options.difficulty) * (1 - blend * (1 - floor.maxSpeed));
+        racer.speed = Math.min(racer.speed, cap);
+      } else racer.offRoad = 0;
+      return;
+    }
+    // A missing triangle is not a slow material. Only use the old navigation
+    // fallback for tracks without a collision floor.
+    if (this.sceneWalls?.hasGround) {
+      racer.offRoad = 0;
+      return;
+    }
+    if (road.lateral > road.width * 0.5) {
       racer.speed *= Math.exp(-dt * 1.5);
       racer.offRoad += dt;
     } else racer.offRoad = 0;

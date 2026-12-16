@@ -5,7 +5,8 @@ import { clipWall, type WallPoint, type WallTriangle } from "./wall-geometry.js"
 
 type Bounds = { minX: number; maxX: number; minZ: number; maxZ: number };
 type Wall = Bounds & { vertices: WallTriangle; lower: number; upper: number };
-type Ground = Bounds & { vertices: WallTriangle; inverseArea: number; slopeX: number; slopeZ: number };
+type Surface = { maxSpeed: number; slowdown: number };
+type Ground = Bounds & Surface & { vertices: WallTriangle; inverseArea: number; slopeX: number; slopeZ: number; reset: boolean };
 type Footprint = ReturnType<typeof kartFootprint>;
 type WallHit = KartContact & { time: number };
 const cellSize = 6;
@@ -113,7 +114,8 @@ export class SceneWalls {
   private readonly cells = new Map<string, Wall[]>();
   private readonly floor = new Map<string, Ground[]>();
 
-  constructor(triangles: readonly WallTriangle[], ground: readonly WallTriangle[] = []) {
+  constructor(triangles: readonly WallTriangle[], ground: readonly WallTriangle[] = [], reset: readonly WallTriangle[] = [],
+    slow: readonly (Surface & { ground: readonly WallTriangle[] })[] = []) {
     for (const vertices of triangles) {
       const [a, b, c] = vertices;
       const wall = {
@@ -123,19 +125,27 @@ export class SceneWalls {
       if (wall.upper <= wall.lower) continue;
       insert(this.cells, wall);
     }
-    for (const vertices of ground) {
+    this.insertGround(ground, false);
+    this.insertGround(reset, true);
+    for (const part of slow) this.insertGround(part.ground, false, part.maxSpeed, part.slowdown);
+  }
+
+  get hasGround(): boolean { return this.floor.size > 0; }
+
+  private insertGround(triangles: readonly WallTriangle[], reset: boolean, maxSpeed = 1, slowdown = 1): void {
+    for (const vertices of triangles) {
       const [a, b, c] = vertices;
       const ux = b[0] - a[0], uz = b[2] - a[2], vx = c[0] - a[0], vz = c[2] - a[2];
       const area = ux * vz - uz * vx;
       if (Math.abs(area) < 1e-7) continue;
       const uy = b[1] - a[1], vy = c[1] - a[1];
-      insert(this.floor, { vertices, ...bounds(vertices), inverseArea: 1 / area,
+      insert(this.floor, { vertices, reset, maxSpeed, slowdown, ...bounds(vertices), inverseArea: 1 / area,
         slopeX: (uy * vz - vy * uz) / area, slopeZ: (ux * vy - vx * uy) / area });
     }
   }
 
-  groundAt(x: number, z: number, height: number): { y: number; slopeX: number; slopeZ: number } | undefined {
-    return this.surfaceAt(x, z, height, -2.25, 1);
+  groundAt(x: number, z: number, height: number) {
+    return this.surfaceAt(x, z, height, -2.25, 1, true);
   }
 
   rescueClearance(pose: Vec3 & { heading: number }, kartId: string, lift: number): number {
@@ -143,17 +153,18 @@ export class SceneWalls {
     const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
     const bodyHeight = max[1] - min[1];
     for (const x of [min[0], 0, max[0]]) for (const z of [min[2], 0, max[2]]) {
-      const upper = this.surfaceAt(pose.x + cos * x - sin * z, pose.z + sin * x + cos * z, pose.y, bodyHeight, bodyHeight + lift + 0.1);
+      const upper = this.surfaceAt(pose.x + cos * x - sin * z, pose.z + sin * x + cos * z, pose.y, bodyHeight, bodyHeight + lift + 0.1, false);
       if (upper) lift = Math.min(lift, Math.max(0, upper.y - pose.y - bodyHeight - 0.1));
     }
     return lift;
   }
 
-  private surfaceAt(x: number, z: number, height: number, minHeight: number, maxHeight: number) {
+  private surfaceAt(x: number, z: number, height: number, minHeight: number, maxHeight: number, includeReset: boolean) {
     const cell = this.floor.get(`${Math.floor(x / cellSize)},${Math.floor(z / cellSize)}`);
     if (!cell) return;
     let best: Ground | undefined, level = height, distance = Infinity;
     for (const candidate of cell) {
+      if (candidate.reset && !includeReset) continue;
       if (x < candidate.minX || x > candidate.maxX || z < candidate.minZ || z > candidate.maxZ) continue;
       const [a, b, c] = candidate.vertices, dx = x - a[0], dz = z - a[2];
       const u = (dx * (c[2] - a[2]) - dz * (c[0] - a[0])) * candidate.inverseArea;
@@ -165,7 +176,7 @@ export class SceneWalls {
       if (difference > maxHeight || difference < minHeight || gap >= distance) continue;
       best = candidate; level = y; distance = gap;
     }
-    if (best) return { y: level, slopeX: best.slopeX, slopeZ: best.slopeZ };
+    if (best) return { y: level, slopeX: best.slopeX, slopeZ: best.slopeZ, reset: best.reset, maxSpeed: best.maxSpeed, slowdown: best.slowdown };
   }
 
   private sweep(body: Footprint, dx: number, dz: number, low: number, slopeX: number, slopeZ: number, originHeight: number): WallHit | undefined {
@@ -231,11 +242,14 @@ export function wallsForCourse(id: string, reverse = false): SceneWalls | undefi
   if (cached?.id !== id || cached.reverse !== reverse) {
     const directional = reverse ? data.reverse : data.forward;
     const walls = unpack(data.origin, data.triangles), ground = unpack(data.origin, data.ground);
+    const reset = data.reset ? unpack(data.origin, data.reset) : [];
     if (directional) {
       walls.push(...unpack(data.origin, directional.triangles));
       ground.push(...unpack(data.origin, directional.ground));
+      if (directional.reset) reset.push(...unpack(data.origin, directional.reset));
     }
-    cached = { id, reverse, walls: new SceneWalls(walls, ground) };
+    const slow = [...data.slow ?? [], ...directional?.slow ?? []].map(part => ({ ...part, ground: unpack(data.origin, part.ground) }));
+    cached = { id, reverse, walls: new SceneWalls(walls, ground, reset, slow) };
   }
   return cached.walls;
 }

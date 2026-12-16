@@ -234,3 +234,120 @@ test("separation and rescue cannot award a lap, and substeps consume each item p
   trial.step(0.05, { ...emptyControls(), useItem: true });
   assert.equal(trial.player.zipperCount, 2);
 });
+
+test("leaving the deck or entering a reset surface restores the previous safe road without awarding progress", () => {
+  const walls = new SceneWalls([], [
+    [[-10, 0, 0], [10, 0, 0], [10, 0, -100]], [[-10, 0, 0], [10, 0, -100], [-10, 0, -100]],
+  ], [[[10, 0, 0], [14, 0, -50], [10, 0, -100]]]);
+  for (const desktopStart of [false, true]) for (const side of [-1, 1]) {
+    const game = new Race(circuit, [], 1, { desktopStart, difficulty: 0, aiCount: 0, mode: "normal", kartId: "tux" }, walls);
+    game.phase = "racing"; game.elapsed = 5;
+    const kart = game.player;
+    place(kart, 50, 0);
+    game.step(fixedStep, emptyControls());
+    place(kart, 50, 11 * side, 8);
+    for (let tick = 0; tick < (side > 0 ? 8 : 24); tick++) {
+      game.step(fixedStep, emptyControls());
+      assert.equal(kart.progress, 50);
+    }
+    assert.equal(!!kart.rescueAnimation, desktopStart);
+    for (let tick = 0; tick < 150; tick++) game.step(fixedStep, emptyControls());
+    assert.equal(kart.x, 0);
+    assert.equal(kart.z, -50);
+    assert.equal(kart.unsupported, 0);
+    assert.equal(game.completedLaps(), 0);
+  }
+});
+
+test("a short mesh seam and a supported shoulder inside the road width do not trigger rescue", () => {
+  const walls = new SceneWalls([], [
+    [[-16, 0, 0], [16, 0, 0], [16, 0, -100]], [[-16, 0, 0], [16, 0, -100], [-16, 0, -100]],
+  ]);
+  const game = new Race(circuit, [], 1, { desktopStart: true, difficulty: 0, aiCount: 0, mode: "normal", kartId: "tux" }, walls);
+  game.phase = "racing"; game.elapsed = 5;
+  place(game.player, 50, 16.1);
+  for (let tick = 0; tick < 8; tick++) game.step(fixedStep, emptyControls());
+  assert.ok(game.player.unsupported > 0);
+  assert.equal(game.player.offRoad, 0);
+  game.player.x = 14.8;
+  for (let tick = 0; tick < 400; tick++) {
+    game.step(fixedStep, emptyControls());
+    assert.equal(game.player.rescueAnimation, undefined);
+  }
+  assert.equal(game.player.unsupported, 0);
+  assert.equal(game.player.offRoad, 0);
+});
+
+for (const [speed, angle] of [[16, 90], [34, 45]]) test(`course edges at ${speed} m/s and ${angle} degrees avoid prolonged gaps and unsafe rescues`, () => {
+  const controls = { ...emptyControls(), throttle: 1 };
+  for (const course of courses) for (const reverse of [false, true]) {
+    const route = new Circuit(reverse ? [...course.route].reverse() : course.route);
+    const walls = wallsForCourse(course.id, reverse)!;
+    let attempts = 0;
+    for (let distance = 10; distance < route.length; distance += 20) for (const side of [-1, 1]) {
+      const start = route.sample(distance), floor = walls.groundAt(start.x, start.z, start.y);
+      if (!floor || floor.reset) continue;
+      attempts++;
+      const game = new Race(route, [], 3, { desktopStart: true, difficulty: 1, aiCount: 0, mode: "normal", kartId: "tux" }, walls);
+      game.phase = "racing"; game.elapsed = 10;
+      const kart = game.player;
+      Object.assign(kart, start, { y: floor.y, progress: distance, routeDistance: distance, lane: 0 });
+      game.step(fixedStep, emptyControls());
+      kart.heading += side * angle * Math.PI / 180;
+      kart.speed = speed;
+      let missing = 0;
+      const context = `${course.id} reverse=${reverse} at ${distance}m side=${side}`;
+      for (let frame = 0; frame < 180; frame++) {
+        game.step(fixedStep, controls);
+        if (kart.rescueAnimation) {
+          const { x, y, z } = kart.rescueAnimation.to;
+          const landing = walls.groundAt(x, z, y);
+          assert.ok(landing && !landing.reset, context);
+          break;
+        }
+        if (kart.wallImpact > 0 || kart.speed < 1) break;
+        const support = walls.groundAt(kart.x, kart.z, kart.y);
+        missing = support && !support.reset ? 0 : missing + 1;
+        assert.ok(missing < 48, context);
+      }
+    }
+    assert.ok(attempts > 0, course.id);
+  }
+});
+
+test("paved shoulders outside the navigation width allow sustained driving without slowdown or rescue", () => {
+  const walls = new SceneWalls([], [
+    [[-24, 0, 0], [24, 0, 0], [24, 0, -150]], [[-24, 0, 0], [24, 0, -150], [-24, 0, -150]],
+  ]);
+  for (const desktopStart of [false, true]) {
+    const game = new Race(circuit, [], 3, { desktopStart, difficulty: 1, aiCount: 0, mode: "normal", kartId: "tux" }, walls);
+    game.phase = "racing"; game.elapsed = 5;
+    place(game.player, 20, 17, 12);
+    for (let tick = 0; tick < 480; tick++) {
+      game.step(fixedStep, { ...emptyControls(), throttle: 1 });
+      assert.equal(game.player.rescueAnimation, undefined);
+      assert.equal(game.player.offRoad, 0);
+    }
+    assert.ok(game.player.speed > 15);
+    assert.equal(game.player.x, 17);
+  }
+});
+
+test("Lighthouse grass limits speed by material but does not time out into rescue", () => {
+  const course = courseFor("lighthouse")!, walls = wallsForCourse(course.id)!;
+  const route = new Circuit(course.route), pose = route.sample(10, -route.sample(10).width * 0.56);
+  const floor = walls.groundAt(pose.x, pose.z, pose.y)!;
+  assert.equal(floor.maxSpeed, 0.75);
+  assert.equal(floor.slowdown, 2);
+  const game = new Race(route, [], 1, { desktopStart: true, difficulty: 1, aiCount: 0, mode: "normal", kartId: "tux" }, walls);
+  game.phase = "racing"; game.elapsed = 10;
+  Object.assign(game.player, pose, { y: floor.y, routeDistance: 10, progress: 10 });
+  for (let i = 0; i < 450; i++) {
+    game.step(fixedStep, emptyControls());
+    assert.equal(game.player.rescueAnimation, undefined);
+  }
+  assert.ok(game.player.offRoad >= 2);
+  game.player.speed = 20;
+  game.step(fixedStep, { ...emptyControls(), throttle: 1 });
+  assert.equal(game.player.speed, 15);
+});
