@@ -28,8 +28,12 @@ const groupKey = (group: ScoreGroup) => {
   const suffix = group.mode === "grand-prix" ? group.direction && group.direction !== "default" ? `-${group.direction}` : "" : group.reverse ? "-r" : "-f";
   return `scores-v1-${group.mode}-${group.id}-${group.difficulty}${suffix}`;
 };
-const variantFor = (rules: ScoreRules) => rules.mode === "grand-prix" ? (rules.raceMode === "time-trial" ? 6 + rules.aiCount * 2 : (rules.aiCount - 1) * 2) + Number(rules.sprint)
-  : (rules.laps - 1) * 4 + rules.aiCount;
+function variantFor(rules: ScoreRules): number {
+  if (rules.mode !== "grand-prix") return (rules.laps - 1) * 4 + rules.aiCount;
+  // Keep existing normal (0–5) and time trial (6–13) boards intact.
+  const base = rules.raceMode === "time-trial" ? 6 + rules.aiCount * 2 : rules.aiCount === 0 ? 14 : (rules.aiCount - 1) * 2;
+  return base + Number(rules.sprint);
+}
 const boardId = (group: ScoreGroup, variant: number) => `${groupKey(group)}-${variant}`;
 const validInt = (value: unknown, min: number, max: number): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
@@ -44,6 +48,7 @@ function rulesFor(group: ScoreGroup, variant: unknown): ScoreRules | undefined {
   if (group.mode === "grand-prix") {
     if (validInt(variant, 0, 5)) return { ...group, raceMode: "normal", aiCount: Math.floor(variant / 2) + 1, sprint: variant % 2 === 1 };
     if (validInt(variant, 6, 13)) return { ...group, raceMode: "time-trial", aiCount: Math.floor((variant - 6) / 2), sprint: variant % 2 === 1 };
+    if (validInt(variant, 14, 15)) return { ...group, raceMode: "normal", aiCount: 0, sprint: variant === 15 };
   } else if (validInt(variant, 0, 79)) {
     return { ...group, laps: Math.floor(variant / 4) + 1, aiCount: variant % 4 };
   }
@@ -51,8 +56,7 @@ function rulesFor(group: ScoreGroup, variant: unknown): ScoreRules | undefined {
 }
 
 function validField(rules: ScoreRules): boolean {
-  const minimum = rules.mode === "grand-prix" && rules.raceMode !== "time-trial" ? 1 : 0;
-  return validInt(rules.aiCount, minimum, 3) && (rules.mode === "grand-prix" || validInt(rules.laps, 1, 20));
+  return validInt(rules.aiCount, 0, 3) && (rules.mode === "grand-prix" || validInt(rules.laps, 1, 20));
 }
 
 function displayName(value: string): string {

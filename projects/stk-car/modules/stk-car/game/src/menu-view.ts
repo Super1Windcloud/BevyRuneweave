@@ -578,7 +578,7 @@ export function mountSourceMenu(session: PcSession, layout: Layout, host: MenuHo
     } else if (page === "gp_info") {
       const tracks = (random ? m.randomTracks.map(({ id }) => id) : gp?.tracks ?? []).map((id) => menuData.tracks.find((track) => track.id === id)).filter((track) => !!track);
       const playable = m.players === 1 && session.cupRounds.length >= 2;
-      const chooseAi = !mobile && m.raceMode === "time-trial" && playable;
+      const chooseAi = !mobile && playable && (m.raceMode === "normal" || m.raceMode === "time-trial");
       const left = r.width * 0.48, right = left + 16, column = r.width - right, footer = r.height - 52;
       const directionRow = !mobile && playable;
       const savedCup = !mobile && playable ? session.savedGrandPrix()?.cup : undefined;

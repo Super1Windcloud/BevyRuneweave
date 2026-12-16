@@ -5,7 +5,8 @@ import test from "node:test";
 import { defaultCameraSettings } from "../modules/stk-car/game/src/camera-settings.ts";
 import { courseFor, defaultCourse } from "../modules/stk-car/game/src/courses.ts";
 import { customCupStorageKey, parseCustomCups } from "../modules/stk-car/game/src/custom-cup.ts";
-import { cupSaveKey, GrandPrix } from "../modules/stk-car/game/src/grand-prix.ts";
+import { cupSaveKey, GrandPrix, legacyCupSaveKey } from "../modules/stk-car/game/src/grand-prix.ts";
+import { profileStorageKey } from "../modules/stk-car/game/src/profiles.ts";
 import { DesktopRaceCamera } from "../modules/stk-car/game/src/kart-transform.ts";
 import { menuData } from "../modules/stk-car/game/src/menu-data.ts";
 import { defaultBindings, DesktopKeyboard } from "../modules/stk-car/game/src/keyboard.ts";
@@ -726,7 +727,7 @@ test("PC Grand Prix cycles and persists direction modes and limits reverse to el
 });
 test("PC Grand Prix resumes on the next round after reload with the original roster and direction", () => {
   const game = load("en-US", "windows"), event = menuData.grandPrix[0];
-  const page = "gui:gp_info", key = cupSaveKey(event.id);
+  const page = "gui:gp_info", key = cupSaveKey(event.id, 1, "normal");
   const openCup = () => {
     for (let i = 0; i < 3; i++) game.press("Enter");
     game.click(`gui:tracks_and_gp:gp:${event.id}`);
@@ -786,7 +787,7 @@ test("PC custom Grand Prix edits, saves, reloads and runs its per-track settings
   assert.equal(game.texts.get("lap"), "1 / 2");
   for (let i = 0; i < 126; i++) game.frame();
   game.press("Escape"); game.click("end-race");
-  const checkpoint = JSON.parse(game.saved.get(cupSaveKey(first.id))!);
+  const checkpoint = JSON.parse(game.saved.get(cupSaveKey(first.id, 1, "normal"))!);
   assert.equal(checkpoint.revision, first.revision);
   assert.deepEqual(checkpoint.reversePlan, [true, false]);
   game.callbacks.on_script_reloaded();
@@ -797,7 +798,7 @@ test("PC custom Grand Prix edits, saves, reloads and runs its per-track settings
   assert.equal(edited.rounds[0].track, "hacienda");
   game.click(`${editor}:remove`); game.click("gui:confirm_dialog:confirm");
   assert.deepEqual(parseCustomCups(game.saved.get(customCupStorageKey)!)!.cups, []);
-  assert.equal(game.saved.has(cupSaveKey(first.id)), false);
+  assert.equal(game.saved.has(cupSaveKey(first.id, 1, "normal")), false);
 });
 test("source hierarchy composes rotation and nonuniform scale without inheriting LOD prototype offsets", () => {
   const document = parseXml(`<?xml version="1.0"?><scene><!-- ignored --><object name="a'b" xyz='1 2 3'/></scene>`);
@@ -812,4 +813,90 @@ test("source hierarchy composes rotation and nonuniform scale without inheriting
   const instances = JSON.parse(readFileSync(resolve(import.meta.dirname, "../modules/stk-car/game/assets/licenses/scene-instances.json"), "utf8")) as { category: string; matrix: number[] }[];
   assert.equal(trackData.sceneMetadata.libraryInstances, 70); assert.equal(instances.length, 164);
   assert.ok(!instances.some((instance) => instance.category === "track-lod" && instance.matrix[12] === 266.88));
+});
+
+test("legacy cups follow the previously selected player and stay finished after reload", () => {
+  const game = load("en-US", "windows"), event = menuData.grandPrix[0];
+  const key = cupSaveKey(event.id, 1, "normal"), legacy = legacyCupSaveKey(event.id);
+  const open = () => {
+    for (let i = 0; i < 3; i++) game.press("Enter");
+    game.click(`gui:tracks_and_gp:gp:${event.id}`);
+  };
+  const end = () => {
+    for (let i = 0; i < 126; i++) game.frame();
+    game.press("Escape"); game.click("end-race");
+  };
+  open(); game.click("gui:gp_info:start"); end();
+  game.saved.set(legacy, game.saved.get(key)!); game.saved.delete(key);
+  game.saved.set(profileStorageKey, JSON.stringify({ player: 0, nextId: 2, profiles: [{ id: 1, name: "A" }, { id: 1, name: "B" }] }));
+  game.callbacks.on_script_reloaded(); open();
+  assert.ok(!game.nodes.has("gui:gp_info:resume-cup"));
+  game.saved.set(profileStorageKey, JSON.stringify({ player: 1, profiles: [{ name: "A" }, { name: "B" }] }));
+  const select = (player: number) => {
+    game.callbacks.on_script_reloaded(); game.click("profile");
+    game.click(`gui:user_screen:profile:${player}`); game.press("Escape"); open();
+  };
+  select(0); assert.ok(!game.nodes.has("gui:gp_info:resume-cup"));
+  select(1); game.click("gui:gp_info:resume-cup");
+  for (let i = 1; i < event.tracks.length; i++) {
+    end();
+    if (i + 1 < event.tracks.length) game.click("gp-continue");
+  }
+  assert.equal(game.saved.get(key), "null");
+  game.callbacks.on_script_reloaded(); open();
+  assert.ok(!game.nodes.has("gui:gp_info:resume-cup"));
+});
+
+test("PC cups can start and resume a solo normal race without leaking across modes or players", () => {
+  const game = load("en-US", "windows"), event = menuData.grandPrix[0];
+  const open = (mode: string) => {
+    game.press("Enter"); game.press("Enter");
+    game.click(`gui:race_setup:mode-${mode}`);
+    game.click(`gui:tracks_and_gp:gp:${event.id}`);
+  };
+  const resume = "gui:gp_info:resume-cup";
+  open("normal");
+  for (let i = 0; i < 3; i++) game.click("gui:gp_info:ai-spinner:down");
+  game.click("gui:gp_info:start");
+  assert.ok(game.models.has("tux") && !game.models.has("comet"));
+  for (let i = 0; i < 126; i++) game.frame();
+  game.press("Escape"); game.click("end-race");
+  game.callbacks.on_script_reloaded(); open("time-trial");
+  assert.ok(!game.nodes.has(resume));
+  game.callbacks.on_script_reloaded(); game.click("profile");
+  game.click("gui:user_screen:new_user"); game.click("gui:general_text_field_dialog:ok");
+  game.press("Escape"); open("normal");
+  assert.ok(!game.nodes.has(resume));
+  game.callbacks.on_script_reloaded(); game.click("profile"); game.click("gui:user_screen:profile:0");
+  game.press("Escape"); open("normal"); game.click(resume);
+  assert.equal(game.texts.get("gp-race-round"), "Round 2 / 5");
+  assert.ok(game.models.has("tux") && !game.models.has("comet"));
+});
+
+test("PC GP standings set the next grid without changing player controls or racer identities", () => {
+  const session = new PcSession();
+  session.menu.grandPrix = menuData.grandPrix[0].id;
+  assert.ok(session.beginGrandPrix());
+  session.start();
+  const cup = session.grandPrix!, race = session.race;
+  race.phase = "finished";
+  race.racers.forEach((racer, i) => { racer.finishedAt = 40 - i; });
+  cup.scoreRound(race); cup.nextRound(); session.start();
+  assert.equal(session.race.player.id, "tux");
+  assert.deepEqual(session.race.racers.map(({ progress, lane }) => [progress, lane]),
+    race.racers.map(({ progress, lane }) => [progress, lane]).reverse());
+});
+
+test("PC nitro respawns in two seconds with or without bonus boxes", () => {
+  for (const mode of ["normal", "time-trial"] as const) {
+    const session = new PcSession();
+    session.settings.mode = mode;
+    session.settings.aiCount = 0;
+    const race = session.createRace(session.course), { x, y, z } = race.player;
+    race.pickups.splice(0, race.pickups.length, { kind: "small-nitro", position: [x, y, z], cooldown: 0 });
+    race.phase = "racing";
+    race.step(fixedStep, emptyControls());
+    assert.equal(race.player.nitro, 1);
+    assert.equal(race.pickups[0].cooldown, 2 - fixedStep);
+  }
 });

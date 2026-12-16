@@ -281,7 +281,7 @@ export function menuAction(session: PcSession, id: string, changed: () => void, 
       const index = creating ? profiles.length : m.player;
       if (creating && index >= maxProfiles) m.status = tr("The player list is full.", "本地玩家列表已满。");
       else {
-        profiles[index] = { name, story: creating ? {} : m.profile.story };
+        profiles[index] = creating ? { id: m.nextProfileId, name, story: {} } : { ...m.profile, name };
         if (session.updateProfiles(profiles, index)) m.close();
         else m.status = tr("Could not save this player.", "未能保存此玩家。");
       }

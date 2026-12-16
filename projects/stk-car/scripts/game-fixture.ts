@@ -56,7 +56,7 @@ export function load(locale: string, platform = "macos", geometry = { width: 128
     scene_set_transform_3d: (id: string, ...values: number[]) => { transforms.set(id, values); return true; },
     scene_set_camera_3d: (...values: number[]) => { assert.ok(values.every(Number.isFinite)); cameras.push(values); return true; },
     storage_read: (key: string) => saved.has(key) ? { state: "ok", value: saved.get(key) }
-      : key === "pc-race-settings-v1" || key === customCupStorageKey || key.startsWith("scores-v1-") ? { state: "missing" } : { state: "ok", value: "120.4" },
+      : key === "pc-race-settings-v1" || key === customCupStorageKey || key.startsWith("scores-v1-") || key.startsWith("supercar-cup-") || key === "supercar-profiles-v1" ? { state: "missing" } : { state: "ok", value: "120.4" },
     storage_write: (key: string, value: string) => {
       if (storageWriteFailures.has(key)) return { state: "error", error: "test storage write failed" };
       saved.set(key, value);

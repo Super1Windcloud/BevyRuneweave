@@ -3,7 +3,7 @@ import { trackData } from "./track-data.js";
 import { MenuState, renderScales } from "./menu-state.js";
 import type { UiLanguage } from "./localization.js";
 import { courseFor, defaultCourse, type Course } from "./courses.js";
-import { cupSaveKey, GrandPrix, grandPrixCourses, grandPrixDirections, randomGrandPrixId, restoreGrandPrix, type GrandPrixDirection } from "./grand-prix.js";
+import { cupSaveKey, GrandPrix, grandPrixCourses, grandPrixDirections, legacyCupSaveKey, randomGrandPrixId, restoreGrandPrix, type GrandPrixDirection } from "./grand-prix.js";
 import { tr } from "./localization.js";
 import { menuData } from "./menu-data.js";
 import { wallsForCourse, type SceneWalls } from "./scene-walls.js";
@@ -76,6 +76,8 @@ export class PcSession {
   resourceFailed = false;
   resultLapPage = 0;
   grandPrix: GrandPrix | undefined;
+  private cupOwner = 1;
+  private rosterUnavailable = false;
   private customLibrary: CustomCups | undefined = { nextId: 1, cups: [] };
   cupSaveFailed = false;
   private mobileStoryProgress: StoryProgress = {};
@@ -124,7 +126,13 @@ export class PcSession {
     const next = { ...library, cups: library.cups.filter(({ id }) => id !== cup.id) };
     if (storage_write(customCupStorageKey, JSON.stringify(next)).state !== "ok") return false;
     this.customLibrary = next;
-    if (typeof storage_remove === "function") storage_remove(cupSaveKey(cup.id));
+    if (typeof storage_remove === "function") {
+      storage_remove(legacyCupSaveKey(cup.id));
+      for (const { id } of this.menu.profiles) {
+        storage_remove(cupSaveKey(cup.id, id, "normal"));
+        storage_remove(cupSaveKey(cup.id, id, "time-trial"));
+      }
+    }
     this.menu.grandPrix = menuData.grandPrix[0]?.id ?? "";
     return true;
   }
@@ -134,16 +142,26 @@ export class PcSession {
     if (!this.mobile) {
       const saved = storage_read(profileStorageKey);
       const roster = saved.state === "ok" ? parseProfiles(saved.value) : undefined;
-      if (roster) { this.menu.profiles = roster.profiles; this.menu.player = roster.player; return; }
+      this.rosterUnavailable = saved.state !== "missing" && !roster;
+      if (this.rosterUnavailable) { this.storySaveFailed = true; return; }
+      if (roster) {
+        this.menu.profiles = roster.profiles;
+        this.menu.player = roster.player;
+        this.menu.nextProfileId = roster.nextId;
+        return;
+      }
     }
     const legacy = storage_read(storyStorageKey);
     const story = parseStoryProgress(legacy.state === "ok" ? legacy.value : "{}");
     if (this.mobile) this.mobileStoryProgress = story;
-    else { this.menu.profiles = [{ name: "Player", story }]; this.menu.player = 0; }
+    else { this.menu.profiles = [{ id: 1, name: "Player", story }]; this.menu.player = 0; }
   }
   updateProfiles(profiles: PlayerProfile[], player: number): boolean {
-    if (!profiles[player]) return false;
-    if (!this.mobile && storage_write(profileStorageKey, JSON.stringify({ profiles, player })).state !== "ok") return false;
+    if (this.rosterUnavailable || !profiles[player]) return false;
+    const nextId = Math.max(this.menu.nextProfileId, ...profiles.map(({ id }) => id + 1));
+    if (!Number.isSafeInteger(nextId)) return false;
+    if (!this.mobile && storage_write(profileStorageKey, JSON.stringify({ profiles, player, nextId })).state !== "ok") return false;
+    this.menu.nextProfileId = nextId;
     this.menu.profiles = profiles;
     this.menu.player = player;
     if (!this.mobile) this.storySaveFailed = false;
@@ -197,7 +215,9 @@ export class PcSession {
         aiCount: goal.mode === "normal" ? goal.aiCount : 0, desktopStart }, walls, lapCourse);
     }
     const laps = gp?.laps ?? this.settings.laps;
-    const options = gp ? { ...this.settings, mode: gp.mode, aiCount: gp.mode === "normal" ? Math.max(1, this.settings.aiCount) : this.settings.aiCount } : this.settings;
+    const options = gp ? { ...this.settings, mode: gp.mode,
+      aiCount: this.mobile && gp.mode === "normal" ? Math.max(1, this.settings.aiCount) : this.settings.aiCount,
+      grid: desktopStart && gp.roundIndex > 0 ? gp.standings.map(({ id }) => id) : undefined } : this.settings;
     return new Race(new Circuit(route), course.pickups, laps, { ...options, desktopStart, desktopItems: !this.mobile }, walls, lapCourse);
   }
   start(): void {
@@ -311,6 +331,7 @@ export class PcSession {
     if (rounds.length < 2 || this.menu.players !== 1 || !random && !event) return false;
     const raceMode = !this.mobile && mode === "time-trial" ? "time-trial" : "normal";
     const direction = this.mobile ? "default" : this.settings.grandPrixDirection ?? "default";
+    this.cupOwner = this.menu.profile.id;
     this.grandPrix = new GrandPrix(event?.name ?? tr("Random Grand Prix", "随机大奖赛"), rounds, this.menu.grandPrixSprint, !this.mobile, id, raceMode, direction, undefined, this.customCup);
     this.cupSaveFailed = false;
     this.screen = "gp-ready";
@@ -319,8 +340,12 @@ export class PcSession {
   saveGrandPrix(): void {
     const cup = this.grandPrix;
     if (this.mobile || !cup?.completedRounds || typeof storage_write !== "function") return;
-    const key = cupSaveKey(cup.id);
-    if (cup.finished && typeof storage_remove === "function" && storage_remove(key).state !== "error") {
+    if (this.rosterUnavailable) { this.cupSaveFailed = true; return; }
+    const key = cupSaveKey(cup.id, this.cupOwner, cup.mode);
+    // Keep a completion marker if deleting the new key could expose an old shared save.
+    const maskLegacy = cup.finished && this.cupOwner === 1 && typeof storage_read === "function" &&
+      storage_read(legacyCupSaveKey(cup.id)).state !== "missing";
+    if (cup.finished && !maskLegacy && typeof storage_remove === "function" && storage_remove(key).state !== "error") {
       this.cupSaveFailed = false;
       return;
     }
@@ -328,16 +353,22 @@ export class PcSession {
     this.cupSaveFailed = storage_write(key, data).state !== "ok";
   }
   savedGrandPrix() {
-    if (this.mobile || typeof storage_read !== "function") return undefined;
+    if (this.mobile || this.rosterUnavailable || typeof storage_read !== "function") return undefined;
     const id = this.menu.grandPrix, event = this.cupEntry;
     if (id !== randomGrandPrixId && !event) return undefined;
-    const saved = storage_read(cupSaveKey(id));
-    return saved.state === "ok" ? restoreGrandPrix(id, event?.name ?? tr("Random Grand Prix", "随机大奖赛"), saved.value, this.customCup) : undefined;
+    const mode = this.menu.raceMode, owner = this.menu.profile.id;
+    if (this.menu.players !== 1 || (mode !== "normal" && mode !== "time-trial")) return undefined;
+    let saved = storage_read(cupSaveKey(id, owner, mode));
+    if (saved.state === "missing" && owner === 1) saved = storage_read(legacyCupSaveKey(id));
+    if (saved.state !== "ok") return undefined;
+    const restored = restoreGrandPrix(id, event?.name ?? tr("Random Grand Prix", "随机大奖赛"), saved.value, this.customCup);
+    return restored?.cup.mode === mode ? restored : undefined;
   }
   resumeGrandPrix(): boolean {
     const saved = this.savedGrandPrix();
     if (!saved || this.menu.players !== 1) return false;
     const { cup, aiCount, difficulty, kartId } = saved;
+    this.cupOwner = this.menu.profile.id;
     this.grandPrix = cup;
     this.storyChapter = undefined;
     this.storyResult = undefined;

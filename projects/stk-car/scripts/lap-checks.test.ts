@@ -72,3 +72,26 @@ test("PC race entry counts verified laps, including forward and reverse steering
     assert.equal(race.lapTimes.length, 1);
   }
 });
+
+for (const driver of ["player", "AI"]) {
+  for (const course of courses) for (const reverse of [false, true]) {
+    test(`PC ${driver} finishes ${course.id} ${reverse ? "reverse" : "forward"} with scene collision`, () => {
+      const session = new PcSession();
+      Object.assign(session.settings, { trackId: course.id, reverse, aiCount: driver === "AI" ? 1 : 0, laps: 1, mode: "time-trial" });
+      session.start();
+      const race = session.race, racer = race.racers[driver === "AI" ? 1 : 0], input = emptyControls();
+      for (let tick = 0; tick < 600 / fixedStep && racer.finishedAt === null; tick++) {
+        if (driver === "player") {
+          const target = race.circuit.sample(racer.routeDistance + Math.max(4.5, racer.speed * 0.4));
+          const error = angleDelta(Math.atan2(target.x - racer.x, racer.z - target.z) - racer.heading);
+          input.throttle = race.phase === "countdown" || racer.speed > 8 ? 0 : 0.8;
+          input.steer = clamp(error * 3.4, -1, 1);
+          input.brake = racer.speed > 9 || Math.abs(error) > 0.65 && racer.speed > 5;
+        }
+        race.step(fixedStep, input);
+      }
+      assert.ok(racer.finishedAt !== null, `Stopped at ${racer.progress} / ${race.circuit.length}`);
+      assert.equal(race.completedLaps(racer), 1);
+    });
+  }
+}

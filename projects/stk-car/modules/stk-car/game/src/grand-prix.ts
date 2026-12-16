@@ -31,7 +31,9 @@ interface Standing {
   totalTime: number;
 }
 
-export const cupSaveKey = (id: string): string => `supercar-cup-v1-${id}`;
+export const legacyCupSaveKey = (id: string): string => `supercar-cup-v1-${id}`;
+export const cupSaveKey = (id: string, playerId: number, mode: RaceOptions["mode"]): string =>
+  `supercar-cup-v2-${playerId}-${mode === "normal" ? "n" : "t"}-${id}`;
 
 interface CupCheckpoint {
   tracks: string[]; reversePlan: boolean[]; completed: number; skipped: number; standings: Standing[];
@@ -51,7 +53,7 @@ export function restoreGrandPrix(id: string, name: string, value: string, custom
   if (!saved || !Array.isArray(saved.tracks) || saved.tracks.length < 2 || saved.tracks.length > courses.length ||
       !validInt(saved.completed, 1, saved.tracks.length - 1) || !validInt(saved.skipped, 0, saved.completed) ||
       typeof saved.kartId !== "string" || !kartIds.has(saved.kartId) || !validInt(saved.difficulty, 0, 3) ||
-      (saved.mode !== "normal" && saved.mode !== "time-trial") || !validInt(saved.aiCount, saved.mode === "normal" ? 1 : 0, 3) ||
+      (saved.mode !== "normal" && saved.mode !== "time-trial") || !validInt(saved.aiCount, 0, 3) ||
       typeof saved.sprint !== "boolean" || !saved.direction || !grandPrixDirections.includes(saved.direction) ||
       !Array.isArray(saved.reversePlan) || saved.reversePlan.length !== saved.tracks.length || saved.reversePlan.some((reverse) => typeof reverse !== "boolean") ||
       !Array.isArray(saved.standings) || saved.standings.length !== saved.aiCount + 1) return undefined;

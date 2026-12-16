@@ -71,7 +71,7 @@ test("PC local profiles import legacy trophies and keep progress separate throug
   const dialog = "gui:general_text_field_dialog";
   game.click(`${dialog}:ok`);
   const roster = () => parseProfiles(game.saved.get(profileStorageKey)!)!;
-  assert.deepEqual(roster(), { player: 1, profiles: [{ name: "Player", story: { "first-lap": 100 } }, { name: "Player 2", story: {} }] });
+  assert.deepEqual(roster(), { player: 1, nextId: 3, profiles: [{ id: 1, name: "Player", story: { "first-lap": 100 } }, { id: 2, name: "Player 2", story: {} }] });
   game.press("Escape"); game.click("story");
   assert.ok(game.nodes.has("story-chapter:coast-rivals:locked"));
   game.callbacks.on_script_reloaded();
@@ -93,7 +93,9 @@ test("PC local profiles import legacy trophies and keep progress separate throug
   game.callbacks.on_script_reloaded(); game.click("profile");
   game.click("gui:user_screen:profile:1"); game.click("gui:user_screen:delete");
   game.click("gui:confirm_dialog:confirm");
-  assert.deepEqual(roster(), { player: 0, profiles: [{ name: "Playe", story: { "first-lap": 100 } }] });
+  assert.deepEqual(roster(), { player: 0, nextId: 3, profiles: [{ id: 1, name: "Playe", story: { "first-lap": 100 } }] });
+  game.click("gui:user_screen:new_user"); game.click(`${dialog}:ok`);
+  assert.equal(roster().profiles[1].id, 3);
   assert.equal(game.saved.get(storyStorageKey), legacy);
 });
 

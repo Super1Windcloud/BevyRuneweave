@@ -63,7 +63,8 @@ export class MenuState {
   get selectedScoreBoard(): ScoreBoard | undefined {
     return this.scoreBoards.find((board) => board.id === this.dialog?.purpose);
   }
-  profiles: PlayerProfile[] = [{ name: "Player", story: {} }];
+  profiles: PlayerProfile[] = [{ id: 1, name: "Player", story: {} }];
+  nextProfileId = 2;
   player = 0;
   get profile(): PlayerProfile { return this.profiles[this.player]; }
   players = 1;

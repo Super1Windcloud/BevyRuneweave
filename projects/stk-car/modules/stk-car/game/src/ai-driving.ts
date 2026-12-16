@@ -8,6 +8,29 @@ export const aiSteeringRate = 4;
 
 export class DesktopAiDriving {
   private readonly plans = new Map<Racer, Plan>();
+  private readonly progress = new WeakMap<Racer, { distance: number; idle: number; retryAt: number; attempts: number }>();
+
+  /** A spinning kart can report full speed while oscillating around one route node. */
+  recoveryLane(racer: Racer, dt: number, width: number): number | undefined {
+    let state = this.progress.get(racer);
+    if (!state) {
+      state = { distance: racer.progress, idle: 0, retryAt: racer.progress, attempts: 0 };
+      this.progress.set(racer, state);
+    }
+    if (racer.progress >= state.distance + 1 || racer.stun > 0) {
+      state.distance = racer.progress;
+      state.idle = 0;
+      if (racer.progress > state.retryAt + 12) state.attempts = 0;
+      return;
+    }
+    state.idle += dt;
+    if (state.idle < 2.5) return;
+    state.idle = 0;
+    state.distance = state.retryAt = racer.progress;
+    // Try the center first, then alternate sides if the center itself is blocked.
+    const offset = Math.min(2, this.edge(racer, width));
+    return [0, -offset, offset][state.attempts++ % 3];
+  }
 
   reset(racer: Racer): void { this.plans.delete(racer); }
 

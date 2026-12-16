@@ -234,3 +234,20 @@ test("PC score dialogs confirm removal scope and track details retain the legacy
   game.click("gui:tracks_and_gp:track:lighthouse");
   assert.equal(game.texts.get("gui:track_info:legacy-score:text"), `Legacy best · ${formatTime(95)}`);
 });
+
+test("solo normal GP scores coexist with the original normal and time trial variants", () => {
+  const files = new Map<string, string>(), store = memoryStore(files);
+  const cup = { mode: "grand-prix", id: menuData.grandPrix[0].id, difficulty: 1 } as const;
+  for (const raceMode of ["normal", "time-trial"] as const) for (let aiCount = 0; aiCount <= 3; aiCount++) {
+    for (const sprint of [true, false]) {
+      assert.ok(store.record({ ...cup, raceMode, aiCount, sprint }, { ...driver, seconds: 50 }).saved);
+    }
+  }
+  const boards = memoryStore(files).list("grand-prix");
+  assert.equal(boards.length, 16);
+  const solo = boards.find(({ rules }) => rules.mode === "grand-prix" && rules.raceMode === "normal" && !rules.sprint && !rules.aiCount)!;
+  const session = new PcSession();
+  assert.ok(session.prepareScoreRace(solo.rules));
+  session.start();
+  assert.equal(session.race.racers.length, 1);
+});
