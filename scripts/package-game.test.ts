@@ -5,16 +5,30 @@ import test from "node:test";
 import { gameInfo, options } from "./package-game.js";
 import { discoverProjects } from "./publish-release.js";
 
-test("defaults to a local embedded debug game and rejects conflicting or foreign targets", () => {
-  const { platform, profile, mode } = options(["ts"]);
+test("defaults to a local embedded debug game and rejects unsupported targets and modes", () => {
+  const { platform, profile, mode, cross } = options(["ts"]);
+  assert.equal(cross, false);
   assert.equal(profile, "debug");
   assert.equal(mode, "embed");
   assert.deepEqual(options(["lua", platform, "--external", "--release"]),
-    { game: "lua", platform, mode: "external", profile: "release" });
+    { game: "lua", platform, mode: "external", profile: "release", cross: false });
   for (const args of [["../ts"], ["ts", "--embed", "--external"], ["ts", "--unknown"],
-    ["ts", platform === "windows" ? "macos" : "windows"]]) {
+    ["ts", "android"]]) {
     assert.throws(() => options(args));
   }
+});
+
+test("only macOS to Windows uses xwin, with both asset layouts and profiles", () => {
+  assert.deepEqual(options(["stk-car", "windows", "--release"], "macos"), {
+    game: "stk-car", platform: "windows", mode: "embed", profile: "release", cross: true,
+  });
+  assert.deepEqual(options(["ts", "windows", "--external"], "macos"), {
+    game: "ts", platform: "windows", mode: "external", profile: "debug", cross: true,
+  });
+  assert.equal(options(["lua", "windows"], "windows").cross, false);
+  assert.throws(() => options(["js", "linux"], "macos"));
+  assert.throws(() => options(["js", "windows"], "linux"));
+  assert.throws(() => options(["js", "macos"], "windows"));
 });
 
 test("selects one project and validates existing game metadata across languages", () => {

@@ -1,23 +1,45 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createZip, discoverProjects, prepareAssets, prepareScript } from "./publish-release.js";
 
 const root = resolve(import.meta.dirname, "..");
 const host = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform;
 const usage = "just package-game <project> [macos|windows|linux] [--release] [--embed|--external]";
+const windowsTarget = "x86_64-pc-windows-msvc";
 
-export function options([game, ...args]: string[]) {
+export function options([game, ...args]: string[], buildHost: string = host) {
   if (!game || !/^[\w-]+$/.test(game)) throw new Error(usage);
-  const platform = args[0] && !args[0].startsWith("-") ? args.shift() : host;
-  if (!platform || !["macos", "windows", "linux"].includes(platform) || platform !== host) {
-    throw new Error(`Build on the target OS (current host: ${host}). ${usage}`);
+  const platform = args[0] && !args[0].startsWith("-") ? args.shift() : buildHost;
+  const cross = buildHost === "macos" && platform === "windows";
+  if (!platform || !["macos", "windows", "linux"].includes(platform) || (platform !== buildHost && !cross)) {
+    throw new Error(`Unsupported target on ${buildHost}. ${usage}`);
   }
   if (args.some(arg => !["--release", "--embed", "--external"].includes(arg)) ||
       (args.includes("--external") && args.includes("--embed"))) throw new Error(usage);
-  return { game, platform, profile: args.includes("--release") ? "release" : "debug",
+  return { game, platform, cross, profile: args.includes("--release") ? "release" : "debug",
     mode: args.includes("--external") ? "external" : "embed" };
+}
+
+function windowsEnvironment() {
+  // Homebrew's LLVM is keg-only on both Apple Silicon and Intel Macs.
+  const paths = [process.env.PATH, "/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"].filter(Boolean);
+  const env = { ...process.env, PATH: paths.join(delimiter) };
+  try {
+    execFileSync("cargo", ["xwin", "--version"], { stdio: "ignore", env });
+  } catch {
+    throw new Error("Install cargo-xwin with cargo install cargo-xwin");
+  }
+  const installed = execFileSync("rustup", ["target", "list", "--installed"], { encoding: "utf8" });
+  if (!installed.split(/\s+/).includes(windowsTarget)) throw new Error(`Run rustup target add ${windowsTarget}`);
+  try {
+    execFileSync("llvm-rc", ["/?"], { stdio: "ignore", env });
+    execFileSync("llvm-readobj", ["--version"], { stdio: "ignore", env });
+  } catch {
+    throw new Error("Install LLVM with brew install llvm or add llvm-rc and llvm-readobj to PATH");
+  }
+  return env;
 }
 
 export function gameInfo(assets: string, language: string, entry: string) {
@@ -80,7 +102,8 @@ function windowsIcon(png: string, staging: string) {
 }
 
 async function main() {
-  const { game, platform, profile, mode } = options(process.argv.slice(2));
+  const { game, platform, profile, mode, cross } = options(process.argv.slice(2));
+  const env = cross ? windowsEnvironment() : process.env;
   const [project] = discoverProjects(game);
   if (!project) throw new Error(`Unknown project: ${game}`);
   const info = gameInfo(project.assets, project.language, project.scriptEntry);
@@ -102,10 +125,11 @@ async function main() {
     const archive = mode === "embed" ? join(staging, "game.zip") : "";
     if (archive) createZip(assets, archive);
     if (mac) macBundle(contents, info, staging);
-    const messages = execFileSync("cargo", ["build", "-p", "game-runner", "--message-format=json-render-diagnostics",
+    const build = cross ? ["xwin", "build", "--target", windowsTarget] : ["build"];
+    const messages = execFileSync("cargo", [...build, "-p", "game-runner", "--message-format=json-render-diagnostics",
       ...(profile === "release" ? ["--release"] : [])], {
       cwd: root, stdio: ["ignore", "pipe", "inherit"], encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env,
+      env: { ...env,
         RUNEWEAVE_GAME_ZIP: archive, RUNEWEAVE_GAME_ID: info.name,
         RUNEWEAVE_GAME_TITLE: info.title, RUNEWEAVE_GAME_VERSION: info.version,
         ...(win ? { RUNEWEAVE_GAME_ICON: windowsIcon(info.png, staging) } : {}),
@@ -119,10 +143,26 @@ async function main() {
       execFileSync("codesign", ["--force", "--sign", "-", app]);
       execFileSync("codesign", ["--verify", "--strict", app]);
     }
-    execFileSync(executable, ["--check-package"], {
-      cwd: staging, stdio: "inherit",
-      env: { ...process.env, HOME: staging, XDG_CACHE_HOME: staging, LOCALAPPDATA: staging },
-    });
+    if (cross) {
+      const headers = execFileSync("llvm-readobj", ["--file-header", "--coff-resources", executable],
+        { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
+      const binary = readFileSync(executable);
+      if (!headers.includes("IMAGE_FILE_MACHINE_AMD64") || !headers.includes("GROUP_ICON") ||
+          !headers.includes("VERSIONINFO") || !binary.includes(readFileSync(info.png)) ||
+          !binary.includes(Buffer.from(info.title, "utf16le")) || !binary.includes(Buffer.from(info.version, "utf16le"))) {
+        throw new Error("Windows x64 executable or game resources failed verification");
+      }
+      if (archive && !binary.includes(readFileSync(archive))) throw new Error("Embedded game ZIP is missing");
+      if (!readFileSync(join(assets, project.scriptEntry)).subarray(0, 5).equals(Buffer.from("RWSC\x01"))) {
+        throw new Error("Expected an encrypted script entry");
+      }
+      console.log("Verified Windows x64 package statically. Run the EXE with --check-package on Windows.");
+    } else {
+      execFileSync(executable, ["--check-package"], {
+        cwd: staging, stdio: "inherit",
+        env: { ...process.env, HOME: staging, XDG_CACHE_HOME: staging, LOCALAPPDATA: staging },
+      });
+    }
     const destination = join(base, mode);
     const previous = staging + ".previous";
     if (existsSync(destination)) renameSync(destination, previous);

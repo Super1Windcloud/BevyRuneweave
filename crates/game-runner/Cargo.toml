@@ -12,7 +12,7 @@ sha2 = "0.10.9"
 tempfile.workspace = true
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2"] }
 
-[target.'cfg(windows)'.build-dependencies]
+[target.'cfg(any(windows, target_os = "macos"))'.build-dependencies]
 winres = "0.1.12"
 
 [lints]

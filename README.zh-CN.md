@@ -279,7 +279,8 @@ macOS 设置 Dock 图标，Android 与 iOS 使用各自平台生成的 launcher/
 
 ## 单游戏桌面打包
 
-在目标系统上运行，项目参数为 `projects/` 下的目录名。构建机需要 Rust、项目的 Node.js
+默认打包当前系统的游戏，macOS 还可交叉打包 Windows x64 EXE。项目参数为 `projects/`
+下的目录名。构建机需要 Rust、项目的 Node.js
 依赖和环境变量或仓库根目录 `.env` 中的 `RUNEWEAVE_SCRIPT_KEY`（64 个十六进制字符）。
 产物直接启动游戏，玩家无需安装 Node.js、Rust 或 Launcher。
 
@@ -298,4 +299,22 @@ macOS 两种模式都分发完整的 `.app`，外置资源位于 `Contents/Resou
 内嵌模式将 ZIP 编入可执行文件，在用户缓存的 `Runeweave/games/<包摘要>/` 下按需解压
 和修复。两种模式都复用发布脚本的脚本加密与启动清单，STK Car 的扩展资源仍按需下载。
 本地 PNG 用作应用图标，远程图标使用仓库默认图标。Windows 需要不超过 256 像素的方形 PNG。
-打包器会运行可执行文件的 `--check-package` 校验配置、入口和加密文件头，不启动图形窗口。
+原生打包会运行可执行文件的 `--check-package` 校验配置、入口和加密文件头，不启动图形窗口。
+
+### 在 macOS 上打包 Windows EXE
+
+```bash
+# 首次配置，仅执行缺少的步骤
+rustup target add x86_64-pc-windows-msvc
+cargo install cargo-xwin
+brew install llvm
+
+just package-game stk-car windows --release
+```
+
+默认生成 `dist/games/stk-car/windows/release/embed/SuperCar.exe`。加 `--external`
+可输出到同级的 `external/`，需一起分发 EXE 和 `assets/`。首次使用 cargo-xwin 时可能需要
+联网下载 Windows SDK 和 MSVC 运行库。交叉打包会静态检查 x64 架构、图标、版本、加密脚本头
+和内嵌 ZIP。在 Windows 上运行 `.\SuperCar.exe --check-package` 可检查资源加载路径，
+直接运行 EXE 可验证实际游戏启动。两种模式都依赖 Windows x64 的 Visual C++ 运行库
+（`VCRUNTIME140.dll`）。若系统缺少该库，请安装微软的 x64 Visual C++ Redistributable。

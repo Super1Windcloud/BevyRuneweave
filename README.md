@@ -317,7 +317,8 @@ launches outside a packaged `.app` bundle.
 
 ## Standalone desktop games
 
-Build on the target OS using the directory name under `projects/`. The build machine needs Rust,
+Build for the current OS or cross-compile Windows x64 games on macOS. Pass the directory name
+under `projects/`. The build machine needs Rust,
 the repository's Node.js dependencies and a 64-hex-digit `RUNEWEAVE_SCRIPT_KEY` in the environment
 or root `.env`. Players can launch the game directly without Node.js, Rust or the launcher.
 
@@ -337,5 +338,24 @@ Embedded builds compile a ZIP into the executable and extract or repair files un
 `Runeweave/games/<archive digest>/` in the user cache. Both modes use release script encryption
 and startup manifests. STK Car still downloads extra content on demand. Use a local PNG for the
 app icon (square, up to 256px on Windows). Remote icons fall back to the repository icon.
-Packaging runs the executable with `--check-package` to validate the configuration, entry path
+Native packaging runs the executable with `--check-package` to validate the configuration, entry path
 and encrypted script header without opening a window.
+
+### Build a Windows EXE on macOS
+
+```bash
+# One-time prerequisites
+rustup target add x86_64-pc-windows-msvc
+cargo install cargo-xwin
+brew install llvm
+
+just package-game stk-car windows --release
+```
+
+The default output is `dist/games/stk-car/windows/release/embed/SuperCar.exe`. With `--external`,
+ship the EXE and `assets/` from the adjacent `external/` directory. The first cargo-xwin build may
+download the Windows SDK and MSVC runtime. Cross-builds statically check the x64 architecture,
+icon, version, encrypted script header and embedded ZIP. On Windows, run
+`.\SuperCar.exe --check-package` to check asset resolution and launch the EXE to test gameplay.
+Both layouts depend on `VCRUNTIME140.dll`. Install the Microsoft Visual C++ Redistributable
+for x64 if the Windows machine lacks the runtime.

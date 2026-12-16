@@ -190,7 +190,7 @@ build-runtime platform profile="" capabilities="":
 build-runtime-windows profile="" capabilities="":
     npm exec -- tsx scripts/build-runtime.ts windows {{profile}} {{capabilities}}
 
-# Package a standalone desktop game on this host. Defaults to debug and embedded assets.
+# Package a desktop game natively or for Windows x64 on macOS. Defaults to debug and embedded assets.
 package-game game *options:
     npm run package:game -- {{if game =~ "^[a-zA-Z0-9_-]+$" { game } else { error("Invalid game directory") }}} {{if options =~ "^[a-zA-Z0-9 -]*$" { options } else { error("Invalid packaging options") }}}
 
