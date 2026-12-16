@@ -1,0 +1,19 @@
+[package]
+name = "game-runner"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+bevy-runeweave = { path = "../.." }
+serde_json.workspace = true
+crc32fast = "1"
+sha2 = "0.10.9"
+tempfile.workspace = true
+zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1.12"
+
+[lints]
+workspace = true

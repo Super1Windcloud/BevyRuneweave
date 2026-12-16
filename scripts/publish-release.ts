@@ -3,10 +3,10 @@ import { execFileSync } from "node:child_process";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { deflateRawSync } from "node:zlib";
 import { build, transform } from "esbuild";
 import { gameCatalog, gameCatalogName, listReleaseAssets, releaseAssetLabel, startupAssetFiles, syncReleaseAssets, verifyReleasePacks, type ReleaseCandidate } from "./release-assets.js";
-import { resourceCatalog } from "../projects/stk-car/modules/stk-car/game/src/resource-catalog.js";
 
 const require = createRequire(import.meta.url);
 const luamin = require("luamin") as { minify(source: string): string };
@@ -51,7 +51,7 @@ function safeRelativePath(path: string) {
     path.split(/[\\/]/).every((part) => part.length > 0 && part !== "." && part !== "..");
 }
 
-function discoverProjects(): ReleaseProject[] {
+export function discoverProjects(directory?: string): ReleaseProject[] {
   const projectsRoot = join(root, "projects");
   const metadata = JSON.parse(execFileSync(
     "cargo",
@@ -63,7 +63,7 @@ function discoverProjects(): ReleaseProject[] {
   );
 
   return readdirSync(projectsRoot, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && (directory === undefined || entry.name === directory))
     .sort((left, right) => left.name.localeCompare(right.name))
     .map((entry) => {
       const projectRoot = join(projectsRoot, entry.name);
@@ -131,7 +131,7 @@ function api(path: string, init: RequestInit = {}) {
   });
 }
 
-function createZip(source: string, destination: string) {
+export function createZip(source: string, destination: string) {
   const files: { name: string; data: Buffer }[] = [];
   const visit = (directory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -274,11 +274,11 @@ function bundleLua(project: ReleaseProject): string {
   return bundledModules.join("\n");
 }
 
-async function prepareScript(project: ReleaseProject): Promise<string> {
+export async function prepareScript(project: ReleaseProject): Promise<string> {
   return project.language === "lua" ? compressLua(bundleLua(project)) : bundleJavaScript(project);
 }
 
-function prepareAssets(project: ReleaseProject, destination: string, bundled: string) {
+export function prepareAssets(project: ReleaseProject, destination: string, bundled: string) {
   const startup = startupAssetFiles(project.assets);
   if (startup) {
     for (const file of startup) { const target = join(destination, file); mkdirSync(dirname(target), { recursive: true }); cpSync(join(project.assets, file), target); }
@@ -306,8 +306,10 @@ async function main() {
     (language === "typescript" && project.language === "ts"),
   );
   if (!catalogOnly && selectedProjects.length === 0) throw new Error(`No projects match language: ${language}`);
-  if (upload && selectedProjects.some((project) => project.packageName === "stk-car"))
+  if (upload && selectedProjects.some((project) => project.packageName === "stk-car")) {
+    const { resourceCatalog } = await import("../projects/stk-car/modules/stk-car/game/src/resource-catalog.js");
     await verifyReleasePacks(resourceCatalog.packs, api);
+  }
   const candidates: ReleaseCandidate[] = [];
   for (const project of selectedProjects) {
     const bundled = await prepareScript(project);
@@ -366,4 +368,6 @@ async function main() {
   });
 }
 
-main().catch((error) => { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; });
+}

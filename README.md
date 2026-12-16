@@ -314,3 +314,28 @@ must be rebuilt to display the new icon; the desktop runtime also embeds its fal
 rebuild its `.dll`, `.dylib`, or `.so`. No runtime API or game-bundle changes are required.
 The GPUI desktop launcher sets its macOS Dock icon at startup too, including direct `cargo run`
 launches outside a packaged `.app` bundle.
+
+## Standalone desktop games
+
+Build on the target OS using the directory name under `projects/`. The build machine needs Rust,
+the repository's Node.js dependencies and a 64-hex-digit `RUNEWEAVE_SCRIPT_KEY` in the environment
+or root `.env`. Players can launch the game directly without Node.js, Rust or the launcher.
+
+```bash
+just package-game ts                          # Native debug build with embedded assets
+just package-game stk-car macos --external    # macOS with separate assets
+just package-game lua windows --release       # Windows release
+just package-game js linux --embed --release  # Linux release
+```
+
+Each build replaces its own `dist/games/<project>/<os>/<debug|release>/<embed|external>/` output.
+Ship the adjacent `assets/` directory with external Windows and Linux builds. On macOS distribute
+the entire ad-hoc signed, unnotarized `.app`. Changing external files under
+`Contents/Resources/assets/` requires signing the app again.
+
+Embedded builds compile a ZIP into the executable and extract or repair files under
+`Runeweave/games/<archive digest>/` in the user cache. Both modes use release script encryption
+and startup manifests. STK Car still downloads extra content on demand. Use a local PNG for the
+app icon (square, up to 256px on Windows). Remote icons fall back to the repository icon.
+Packaging runs the executable with `--check-package` to validate the configuration, entry path
+and encrypted script header without opening a window.

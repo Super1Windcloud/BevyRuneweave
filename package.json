@@ -18,6 +18,7 @@
     "doc": "docs"
   },
   "scripts": {
+    "package:game": "tsx --env-file-if-exists=.env scripts/package-game.ts",
     "package:windows": "tsx scripts/package-desktop.ts windows",
     "package:macos": "tsx scripts/package-desktop.ts macos",
     "package:android": "tsx scripts/package-android.ts",
@@ -31,7 +32,7 @@
     "test:desktop-paths": "tsx --test scripts/desktop-host-paths.test.ts",
     "test:ios-download": "tsx --test scripts/ios-download.test.ts",
     "test:mobile-resources": "tsx --test scripts/mobile-resource-cleanup.test.ts",
-    "test:release-assets": "tsx --test scripts/release-assets.test.ts",
+    "test:release-assets": "tsx --test scripts/release-assets.test.ts scripts/package-game.test.ts",
     "test:build-defaults": "tsx --test scripts/benchmark.test.ts scripts/runtime-build-cache.test.ts",
     "test": "npm run typecheck:scripts && npm run test:build-defaults && npm run test:release-assets && npm run test:host-locales"
   },

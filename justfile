@@ -190,6 +190,10 @@ build-runtime platform profile="" capabilities="":
 build-runtime-windows profile="" capabilities="":
     npm exec -- tsx scripts/build-runtime.ts windows {{profile}} {{capabilities}}
 
+# Package a standalone desktop game on this host. Defaults to debug and embedded assets.
+package-game game *options:
+    npm run package:game -- {{if game =~ "^[a-zA-Z0-9_-]+$" { game } else { error("Invalid game directory") }}} {{if options =~ "^[a-zA-Z0-9 -]*$" { options } else { error("Invalid packaging options") }}}
+
 # Package language assets and optionally upload them to a GitHub release.
 package-assets language="all" tag="0.0.1":
     npm exec -- tsx --env-file-if-exists=.env scripts/publish-release.ts --tag="{{tag}}" --language="{{language}}" --no-upload

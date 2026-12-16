@@ -276,3 +276,26 @@ Windows 打包需要 `makensis`，macOS 可通过 `brew install nsis` 安装后�
 
 所有示例宿主统一使用 `assets/branding/bevy_icon.png`：Windows/Linux 设置运行时窗口图标，
 macOS 设置 Dock 图标，Android 与 iOS 使用各自平台生成的 launcher/AppIcon 资源。
+
+## 单游戏桌面打包
+
+在目标系统上运行，项目参数为 `projects/` 下的目录名。构建机需要 Rust、项目的 Node.js
+依赖和环境变量或仓库根目录 `.env` 中的 `RUNEWEAVE_SCRIPT_KEY`（64 个十六进制字符）。
+产物直接启动游戏，玩家无需安装 Node.js、Rust 或 Launcher。
+
+```bash
+just package-game ts                          # 本机 Debug，默认内嵌
+just package-game stk-car macos --external    # macOS 外置资源
+just package-game lua windows --release       # Windows Release
+just package-game js linux --embed --release  # Linux Release
+```
+
+输出位于 `dist/games/<项目>/<系统>/<debug|release>/<embed|external>/`。重新打包会替换
+同一目录的旧产物。Windows 和 Linux 的外置模式需连同相邻的 `assets/` 一起分发。
+macOS 两种模式都分发完整的 `.app`，外置资源位于 `Contents/Resources/assets/`，
+改动后需要重新签名。默认仅作本地 ad-hoc 签名，未公证。
+
+内嵌模式将 ZIP 编入可执行文件，在用户缓存的 `Runeweave/games/<包摘要>/` 下按需解压
+和修复。两种模式都复用发布脚本的脚本加密与启动清单，STK Car 的扩展资源仍按需下载。
+本地 PNG 用作应用图标，远程图标使用仓库默认图标。Windows 需要不超过 256 像素的方形 PNG。
+打包器会运行可执行文件的 `--check-package` 校验配置、入口和加密文件头，不启动图形窗口。
