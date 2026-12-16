@@ -17,13 +17,14 @@ test("home actions stay inside safe areas with separate touch targets", () => {
         assert.ok(r.x + r.width <= other.x || other.x + other.width <= r.x || r.y + r.height <= other.y || other.y + other.height <= r.y);
       }
     }
-    if (home.feature) assert.equal(home.feature.width, home.feature.height);
+    assert.ok(home.backdrop.width >= width && home.backdrop.height >= height - 1e-6);
+    assert.ok(Math.abs(home.backdrop.width / home.backdrop.height - 1672 / 941) < 1e-6);
   }
 });
 
 test("home previews, utilities and story progress have visible labels on mobile", () => {
   const game = load("zh-CN", "android", { width: 670, height: 290, leftInset: 34, rightInset: 0 });
-  assert.ok(!game.nodes.has("home-track-image"));
+  assert.equal(game.images.get("home-coast"), "branding/coast.jpg");
   assert.equal(game.texts.get("story-detail"), "0 / 5 座奖杯");
   assert.equal(game.texts.get("gpeditor-label"), "编辑赛程");
   for (const id of ["multiplayer", "online", "addons"]) assert.equal(game.texts.get(`${id}-availability`), "预览");
@@ -32,6 +33,18 @@ test("home previews, utilities and story progress have visible labels on mobile"
   assert.equal(game.texts.get("story-detail"), "1 / 5 座奖杯");
   game.click("story");
   assert.ok(game.nodes.has("story-chapter:coast-rivals"));
+});
+
+test("desktop home shows saved trophies and truncates long profile names only for display", () => {
+  const game = load("en-US", "macos"), name = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const roster = JSON.stringify({ nextId: 2, player: 0, profiles: [{ id: 1, name, story: { "first-lap": 100 } }] });
+  game.saved.set("supercar-profiles-v1", roster);
+  game.callbacks.on_script_reloaded();
+  assert.match(game.texts.get("profile-name")!, /^ABC.*…$/);
+  assert.equal(game.saved.get("supercar-profiles-v1"), roster);
+  assert.equal(game.texts.get("story-detail"), "1 / 5 trophies");
+  assert.notDeepEqual(game.styles.get("story-stage-0")?.background, game.styles.get("story-stage-1")?.background);
+  assert.ok(game.nodes.has("story-stage-4"));
 });
 
 test("home status appears for pending or failed track assets and disappears when ready", () => {

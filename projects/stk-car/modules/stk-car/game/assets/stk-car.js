@@ -5103,26 +5103,39 @@
     return Array.from({ length: count }, (_, index) => ({ x: x + (tile + gap) * index, y, width: tile, height }));
   }
   function homeMenuLayout(layout2) {
-    const { left, top } = layout2;
-    const width = layout2.width - left - layout2.right, height = layout2.height - top - layout2.bottom;
-    const gap = clamp(width * 0.012, 6, 16), toolGap = Math.min(10, gap);
-    const header = clamp(height * 0.14, 44, 72);
-    const toolColumns = width < 570 && height >= 290 ? 4 : 8;
-    const toolRows = 8 / toolColumns, toolHeight = clamp(height * 0.14, 46, 62);
-    const footer = top + height - toolRows * toolHeight - (toolRows - 1) * toolGap;
-    const bodyTop = top + header + gap, bodyHeight = footer - gap - bodyTop;
-    const featureSize = width >= 700 && bodyHeight >= 172 ? Math.min(Math.round(width * 0.4), bodyHeight) : 0;
-    const actionWidth = width - (featureSize ? featureSize + gap : 0);
-    const previewHeight = clamp(bodyHeight * 0.31, 44, 88);
-    const brandWidth = clamp(width * 0.3, 120, 300), profileWidth = clamp(width * 0.21, 90, 190);
+    const { width, height } = layout2;
+    const inset = Math.max(layout2.left, Math.round(width * 0.047));
+    const right = Math.max(layout2.right, Math.round(width * 0.047));
+    const w = width - inset - right, h = height - layout2.top - layout2.bottom;
+    const gap = clamp(Math.floor(h * 0.021), 4, 18);
+    const columns = w < 520 && h >= 322 ? 4 : 8;
+    const toolHeight = clamp(Math.floor(h * 0.092), 44, 72);
+    const toolTop = height - layout2.bottom - 8 / columns * toolHeight;
+    const short = h < 252;
+    const rail = Math.min(w, short ? w : clamp(width * 0.345, 296, 580));
+    const header = clamp(h * 0.16, 44, 145);
+    const profileWidth = clamp(w * 0.158, 90, 198), profileHeight = clamp(h * 0.08, 44, 66);
+    const logoWidth = Math.min(rail, w * 0.43, header * 4.3);
+    const actionTop = layout2.top + header + gap;
+    const available = toolTop - gap - actionTop;
+    const previewHeight = clamp(available * 0.19, 44, 101);
+    const rows = short ? 1 : 2;
+    const primaryHeight = Math.min(135, Math.floor((available - previewHeight) / rows) - gap);
+    const slack = available - previewHeight - (primaryHeight + gap) * rows;
+    const y = actionTop + Math.floor(slack * 0.45);
+    const primary = short ? row(inset, y, rail, primaryHeight, 2, gap) : [0, 1].map((i) => ({ x: inset, y: y + i * (primaryHeight + gap), width: rail, height: primaryHeight }));
+    const profileY = layout2.top + Math.floor((header - profileHeight) * 0.22);
+    const artWidth = Math.max(width, height * 1672 / 941);
+    const artHeight = artWidth * 941 / 1672;
     return {
-      logo: { x: left, y: top, width: brandWidth, height: header },
-      status: { x: left + brandWidth + gap, y: top, width: Math.max(1, width - brandWidth - profileWidth - gap * 2), height: header },
-      profile: { x: left + width - profileWidth, y: top, width: profileWidth, height: header },
-      primary: row(left, bodyTop, actionWidth, bodyHeight - previewHeight - gap, 2, gap),
-      secondary: row(left, footer - gap - previewHeight, actionWidth, previewHeight, 3, gap),
-      tools: Array.from({ length: toolRows }, (_, i) => row(left, footer + i * (toolHeight + toolGap), width, toolHeight, toolColumns, toolGap)).flat(),
-      feature: featureSize ? { x: left + width - featureSize, y: bodyTop + (bodyHeight - featureSize) / 2, width: featureSize, height: featureSize } : void 0
+      backdrop: { x: (width - artWidth) * 0.58, y: (height - artHeight) * 0.46, width: artWidth, height: artHeight },
+      logo: { x: inset, y: layout2.top + Math.floor(slack * 0.22), width: logoWidth, height: header },
+      status: { x: inset + logoWidth + gap, y: profileY, width: Math.max(1, w - logoWidth - profileWidth - gap * 2), height: profileHeight },
+      profile: { x: inset + w - profileWidth, y: profileY, width: profileWidth, height: profileHeight },
+      primary,
+      secondary: row(inset, primary[1].y + primaryHeight + gap, rail, previewHeight, 3, gap),
+      dock: { x: 0, y: toolTop - gap, width, height: height - toolTop + gap },
+      tools: Array.from({ length: 8 / columns }, (_, i) => row(inset, toolTop + i * toolHeight, w, toolHeight, columns, 2)).flat()
     };
   }
 
@@ -5186,11 +5199,11 @@
     const gap = (row2.width - width * count) / Math.max(1, count - 1);
     for (let i = 0; i < count; i++) buttons[first + i].bounds = { ...row2, x: row2.x + (width + gap) * i, width };
   }
-  var homeInk = [0.96, 0.97, 0.99, 1];
-  var homeMuted = [0.72, 0.78, 0.84, 1];
-  var homeSurface = [0.09, 0.13, 0.18, 1];
-  var homeFocus = [0.18, 0.26, 0.35, 1];
-  var gold = [1, 0.72, 0.32, 1];
+  var homeInk = [1, 0.985, 0.94, 1];
+  var homeMuted = [0.77, 0.85, 0.97, 1];
+  var homeSurface = [0.048, 0.105, 0.21, 0.94];
+  var homeFocus = [0.1, 0.37, 0.65, 1];
+  var gold = [1, 0.81, 0.23, 1];
   function absolute(rect) {
     return { position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height };
   }
@@ -5201,6 +5214,7 @@
   function mountMainMenu(session2, act, layout2, retryResources) {
     const parent = "main-surface", bounds2 = homeMenuLayout(layout2);
     node(parent, "root", { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", background: [0.035, 0.055, 0.08, 1] });
+    image("home-coast", parent, "branding/coast.jpg", { ...absolute(bounds2.backdrop), imageMode: "stretch" });
     const open = (page) => act(() => session2.openMenu(page));
     const chooseKarts = (players) => act(() => {
       session2.menu.players = players;
@@ -5209,9 +5223,39 @@
       session2.openMenu("karts", "kart");
       if (players > 1) session2.menu.popup("splitscreen_player_dialog", tr("Splitscreen Multiplayer", "\u5206\u5C4F\u591A\u4EBA\u6E38\u620F"), "splitscreen");
     });
-    node("logo", parent, { ...absolute(bounds2.logo), flexDirection: "column", justifyContent: "center", alignItems: "start" });
-    label("logo:text", "logo", appTitle, Math.min(bounds2.logo.width * 0.18, bounds2.logo.height * 0.75), {}, gold);
-    ui_set_font("logo:text", "fonts/SigmarOne.otf");
+    const logoSize = Math.min(bounds2.logo.width * 0.172, bounds2.logo.height * 0.72);
+    node("logo", parent, { ...absolute(bounds2.logo), justifyContent: "start", alignItems: "center" });
+    for (const shadow of [true, false]) {
+      const id = shadow ? "logo:shadow" : "logo:text";
+      label(
+        id,
+        "logo",
+        appTitle,
+        logoSize,
+        { position: "absolute", left: shadow ? 2 : 0, top: shadow ? logoSize * 0.065 : 0 },
+        shadow ? [0.88, 0.2, 0.09, 1] : homeInk
+      );
+      ui_set_font(id, "fonts/SigmarOne.otf");
+    }
+    const square = Math.max(2, Math.round(logoSize * 0.081));
+    const stripe = logoSize * 1.27;
+    for (let i = 0; i < 10; i++) node(`flag-${i}`, "logo", {
+      position: "absolute",
+      top: stripe + i % 2 * square,
+      left: square * i,
+      width: square,
+      height: square,
+      background: homeInk
+    });
+    node("logo-stripe", "logo", {
+      position: "absolute",
+      left: 12 * square,
+      top: stripe,
+      width: logoSize * 3.85,
+      height: 2 * square,
+      background: gold,
+      borderRadius: square
+    });
     const failure = resources.status(courseModelPaths(session2.course)).error;
     const retryWidth = failure && failure !== "runtime_update_required" ? clamp(bounds2.status.width * 0.3, 44, 116) : 0;
     const statusWidth = retryWidth ? bounds2.status.width - retryWidth - 6 : bounds2.status.width;
@@ -5223,14 +5267,21 @@
       label("retry-home-resources-label", "retry-home-resources", tr("Retry", "\u91CD\u8BD5"), layout2.mobile ? 13 : 17, {}, homeInk);
     }
     const primary = (id, value, subtitle, r, action, icon) => {
-      const amber = id === "singleplayer", ink2 = amber ? [0.12, 0.09, 0.05, 1] : homeInk;
-      const size = clamp(r.height * 0.43, 28, 70), padding = clamp(r.width * 0.06, 8, 22);
+      const amber = id === "singleplayer", ink2 = amber ? [0.08, 0.1, 0.18, 1] : homeInk;
+      const size = clamp(r.height * 0.58, 26, 76), padding = clamp(r.width * 0.052, 8, 26);
+      const titleSize = clamp(Math.min(r.height * 0.3, r.width * 0.065), 15, 34);
+      node(`${id}-shadow`, parent, {
+        ...absolute(r),
+        top: r.y + Math.min(5, r.height * 0.06),
+        borderRadius: 14,
+        background: amber ? [0.85, 0.31, 0.035, 1] : [0.015, 0.045, 0.105, 1]
+      });
       homeButton(
         id,
         r,
         action,
         { flexDirection: "row", padding, gap: padding * 0.6, justifyContent: "start", borderRadius: 14 },
-        amber ? [0.94, 0.63, 0.24, 1] : [0.11, 0.18, 0.25, 1],
+        amber ? [0.99, 0.62, 0.105, 1] : [0.085, 0.19, 0.36, 0.97],
         amber ? gold : homeFocus
       );
       if (icon) image(`${id}-icon`, id, icon, { width: size, height: size, flexShrink: 0 });
@@ -5238,50 +5289,50 @@
         node(`${id}-icon`, id, { width: size, height: size, flexShrink: 0 });
         mountStoryIcon(`${id}-book`, `${id}-icon`, { x: 0, y: 0, width: size, height: size });
       }
-      node(`${id}-copy`, id, { width: r.width - size - padding * 2.6, flexDirection: "column", gap: 3 });
-      label(`${id}-label`, `${id}-copy`, value, clamp(r.height * 0.22, 16, 27), { maxWidth: "100%" }, ink2);
-      label(`${id}-detail`, `${id}-copy`, subtitle, clamp(r.height * 0.11, 11, 16), { maxWidth: "100%" }, amber ? [0.26, 0.17, 0.08, 1] : homeMuted);
+      node(`${id}-copy`, id, { width: r.width - size - padding * 3.5 - titleSize, flexDirection: "column", gap: 1 });
+      label(`${id}-label`, `${id}-copy`, value, titleSize, { maxWidth: "100%" }, ink2);
+      label(`${id}-detail`, `${id}-copy`, subtitle, clamp(r.height * 0.15, 11, 17), { maxWidth: "100%" }, amber ? [0.28, 0.18, 0.05, 1] : homeMuted);
+      label(`${id}-arrow`, id, ">", titleSize, {}, amber ? ink2 : gold);
+      ui_set_font(`${id}-arrow`, "fonts/SigmarOne.otf");
     };
-    primary("singleplayer", tr("Singleplayer", "\u5355\u4EBA\u6E38\u620F"), tr("Race or time trial", "\u6B63\u5E38\u6BD4\u8D5B \xB7 \u7ADE\u901F\u6A21\u5F0F"), bounds2.primary[0], chooseKarts(1), "ui/source/gui/icons/karts.png");
+    primary("singleplayer", tr("Singleplayer", "\u5355\u4EBA\u6E38\u620F"), tr("Race or time trial", "\u666E\u901A\u8D5B \xB7 \u8BA1\u65F6\u8D5B"), bounds2.primary[0], chooseKarts(1), "ui/source/gui/icons/karts.png");
     const trophies = Object.keys(session2.storyProgress).length;
     primary("story", tr("Story Mode", "\u6545\u4E8B\u6A21\u5F0F"), tr(`${trophies} / ${storyChapters.length} trophies`, `${trophies} / ${storyChapters.length} \u5EA7\u5956\u676F`), bounds2.primary[1], open("story"));
+    if (bounds2.primary[1].height >= 86) {
+      node("story-progress", "story-copy", { flexDirection: "row", gap: 4, padding: 2 });
+      for (const index of storyChapters.keys()) node(`story-stage-${index}`, "story-progress", {
+        width: Math.min(31, bounds2.primary[1].width * 0.065),
+        height: 5,
+        borderRadius: 3,
+        background: index < trophies ? gold : [0.65, 0.79, 0.95, 0.32]
+      });
+    }
     const secondary = [
-      ["multiplayer", tr("Split Screen", "\u5206\u5C4F\u591A\u4EBA"), "menu_multi", chooseKarts(2)],
-      ["online", tr("Online", "\u8054\u673A"), "menu_online", open("online")],
-      ["addons", tr("Add-ons", "\u9644\u52A0\u7EC4\u4EF6"), "menu_addons", open("addons_screen")]
+      ["multiplayer", tr("Split Screen", "\u5206\u5C4F\u591A\u4EBA"), "player_view", chooseKarts(2)],
+      ["online", tr("Online", "\u8054\u673A"), "main_network", open("online")],
+      ["addons", tr("Add-ons", "\u9644\u52A0\u7EC4\u4EF6"), "package-update", open("addons_screen")]
     ];
     secondary.forEach(([id, value, icon, action], index) => {
-      const r = bounds2.secondary[index], size = clamp(r.height * 0.44, 19, 36);
-      homeButton(id, r, action, { flexDirection: "row", gap: 7, padding: 6 }, [0.075, 0.105, 0.145, 1]);
-      image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
-      node(`${id}-copy`, id, { maxWidth: r.width - size - 19, flexDirection: "column" });
-      label(`${id}-label`, `${id}-copy`, value, clamp(r.height * 0.21, 12, 18), {}, homeInk);
-      label(`${id}-availability`, `${id}-copy`, tr("Preview", "\u9884\u89C8"), 11, {}, homeMuted);
+      const r = bounds2.secondary[index], size = r.height >= 68 ? clamp(r.height * 0.39, 24, 36) : 0;
+      homeButton(id, r, action, { flexDirection: "column", gap: 2, padding: 2 });
+      if (size) image(`${id}-icon`, id, `ui/source/gui/icons/${icon}.png`, { width: size, height: size, flexShrink: 0 });
+      label(`${id}-label`, id, value, clamp(r.width * 0.12, 12, 17), {}, homeInk);
+      label(`${id}-availability`, id, tr("Preview", "\u9884\u89C8"), 11, {}, homeMuted);
     });
-    if (bounds2.feature) {
-      const r = bounds2.feature, caption = Math.min(40, r.height * 0.17);
-      image("home-track-image", parent, "branding/lighthouse.jpg", { ...absolute(r), borderRadius: 14, imageMode: "stretch" });
-      node("home-track-caption", parent, {
-        ...absolute({ x: r.x, y: r.y + r.height - caption, width: r.width, height: caption }),
-        justifyContent: "center",
-        padding: 9,
-        borderRadius: 8,
-        background: [0.035, 0.055, 0.08, 0.87]
-      });
-      label("home-track-name", "home-track-caption", sourceText("Around the Lighthouse"), 14, {}, homeInk);
-    }
-    homeButton("profile", bounds2.profile, open("user_screen"), { flexDirection: "row", gap: 7, padding: 5 });
+    homeButton("profile", bounds2.profile, open("user_screen"), { flexDirection: "row", gap: 7, padding: 5, borderRadius: 32 });
     const profileName = session2.menu.profile.name, kart = trackData.karts.find((entry) => entry.id === session2.settings.kartId);
     const avatar = Math.min(32, bounds2.profile.height * 0.6);
     image("profile-icon", "profile", kart.icon, { width: avatar, height: avatar, flexShrink: 0 });
-    label(
-      "profile-name",
-      "profile",
-      profileName === "Player" ? tr("Player", "\u73A9\u5BB6") : profileName,
-      clamp(bounds2.profile.height * 0.31, 13, 19),
-      { maxWidth: bounds2.profile.width - avatar - 17 },
-      homeInk
-    );
+    const profileSize = clamp(bounds2.profile.height * 0.31, 13, 19), nameWidth = bounds2.profile.width - avatar - 17;
+    const displayName2 = profileName === "Player" ? tr("Player", "\u73A9\u5BB6") : profileName;
+    const characters = Array.from(displayName2);
+    const estimate = (char) => /[a-z0-9 ]/.test(char) ? 0.56 : 1;
+    let units = characters.reduce((sum, char) => sum + estimate(char), 0);
+    if (units * profileSize > nameWidth) {
+      while (characters.length && (units + 1) * profileSize > nameWidth) units -= estimate(characters.pop());
+      characters.push("\u2026");
+    }
+    label("profile-name", "profile", characters.join(""), profileSize, { maxWidth: nameWidth }, homeInk);
     const tools = [
       ["options", tr("Options", "\u9009\u9879"), "main_options", act(() => session2.open("options"))],
       ["help", tr("Help", "\u5E2E\u52A9"), "main_help", act(() => session2.open("help"))],
@@ -5292,11 +5343,13 @@
       ["about", tr("About", "\u5173\u4E8E"), "main_about", open("credits")],
       ["quit", tr("Quit", "\u9000\u51FA"), "main_quit", act(() => session2.menu.popup("confirm_dialog", tr(`Quit ${appTitle}?`, `\u9000\u51FA ${appTitle}\uFF1F`), "quit"))]
     ];
+    node("home-dock", parent, { ...absolute(bounds2.dock), background: [0.017, 0.046, 0.105, 0.94] });
     tools.forEach(([id, name, icon, action], index) => {
       const r = bounds2.tools[index], size = clamp(r.height * 0.39, 18, 26);
-      homeButton(id, r, action, { flexDirection: "column", gap: 2, padding: 2 }, [0.065, 0.095, 0.13, 1]);
+      const wide = r.width >= 118;
+      homeButton(id, r, action, { flexDirection: wide ? "row" : "column", gap: wide ? 9 : 1, padding: 2 }, [0, 0, 0, 0]);
       image(`${id}-icon`, id, `ui/${icon}.png`, { width: size, height: size, flexShrink: 0 });
-      label(`${id}-label`, id, name, r.width < 65 ? 11 : 13, { maxWidth: "100%" }, homeInk);
+      label(`${id}-label`, id, name, wide ? 16 : r.width < 80 ? 11 : 13, { maxWidth: "100%" }, homeInk);
     });
   }
   function heading(title, subtitle) {

@@ -7,7 +7,7 @@ test("PC menus follow system language and exclude touch HUD", () => {
     const game = load(locale);
     assert.equal(game.texts.get("singleplayer-label"), locale.startsWith("zh") ? "单人游戏" : "Singleplayer");
     assert.equal(game.texts.get("logo:text"), "SuperCar");
-    assert.equal(game.images.get("home-track-image"), "branding/lighthouse.jpg");
+    assert.equal(game.images.get("home-coast"), "branding/coast.jpg");
     assert.equal(game.transforms.size, 0);
     game.resize(); game.frame(); game.start();
     assert.equal(game.nodes.has("stick"), false);

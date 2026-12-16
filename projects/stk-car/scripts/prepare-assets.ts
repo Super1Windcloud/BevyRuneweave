@@ -26,7 +26,8 @@ const track = join(source, "tracks/lighthouse");
 const kart = join(source, "karts/tux");
 const sourceFiles = new Map<string, string>();
 const textures = new Map<string, string>();
-const generatedFiles = new Set<string>();
+// The original menu illustration is versioned directly with the startup assets.
+const generatedFiles = new Set(["branding/coast.jpg"]);
 
 function indexTextures(directory: string) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {

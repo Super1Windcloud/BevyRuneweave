@@ -76,12 +76,16 @@ test("PC menu moves between rows, activates with Space, and cancels from the mai
   const game = load("en-US", "windows");
   const muted = game.styles.get("multiplayer")?.background;
   game.press("ArrowDown");
+  const storyFocus = game.styles.get("story")?.background;
+  game.press("ArrowDown");
+  assert.notDeepEqual(game.styles.get("story")?.background, storyFocus);
+  assert.notDeepEqual(game.styles.get("online")?.background, muted);
+  game.press("ArrowLeft");
   assert.notDeepEqual(game.styles.get("multiplayer")?.background, muted);
   game.press("ArrowRight");
   assert.deepEqual(game.styles.get("multiplayer")?.background, muted);
-  assert.notDeepEqual(game.styles.get("online")?.background, muted);
   game.press("ArrowDown");
-  game.press("ArrowLeft");
+  game.press("ArrowRight");
   game.press("Space");
   assert.ok(game.nodes.has("gui:help1:page1"));
   game.press("Backspace");
