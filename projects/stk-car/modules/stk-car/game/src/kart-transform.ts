@@ -1,6 +1,7 @@
 import { angleDelta, type Pose, type Vec3 } from "./race.js";
 import { kartCenterHeight } from "./kart-collision.js";
 import type { CameraProfile } from "./camera-settings.js";
+import type { SceneWalls } from "./scene-walls.js";
 
 type Matrix3 = readonly [number, number, number, number, number, number, number, number, number];
 type Euler = readonly [number, number, number];
@@ -26,6 +27,35 @@ export function kartFrame(pose: Pose, lean = 0, lift = 0): KartFrame {
   const roll = pose.roll ?? 0, mountBasis = rotated(roll), basis = lean ? rotated(roll + lean) : mountBasis;
   // STK compensates wheel positions for visual body lean, keeping their mounting plane on the road.
   return { position: { x: pose.x, y: pose.y + lift, z: pose.z }, basis, mountBasis, rotation: eulerXyz(basis) };
+}
+
+/** Sample after interpolation so the wheels can straddle two road triangles.
+ * Lift the whole assembly and keep the same pose for camera and attachments. */
+export function supportedPose(pose: Pose, wheels: readonly { position: readonly number[] }[], walls?: SceneWalls): Pose {
+  if (!walls?.hasGround) return pose;
+  const center = walls.visualHeight(pose.x, pose.z, pose.y) - pose.y;
+  // Fit pitch to the two axles, then recheck their rotated contact points.
+  for (let pass = 0; pass < 2; pass++) {
+    const m = kartFrame(pose).mountBasis;
+    let front = 0, rear = 0, frontZ = 0, rearZ = 0;
+    for (const wheel of wheels) {
+      const [side, , back] = wheel.position;
+      const x = pose.x + m[0] * side + m[2] * back;
+      const y = pose.y + m[3] * side + m[5] * back;
+      const z = pose.z + m[6] * side + m[8] * back;
+      const lift = walls.visualHeight(x, z, y, pose.y) - y;
+      if (back < 0) { front = Math.max(front, lift); frontZ = back; }
+      else { rear = Math.max(rear, lift); rearZ = back; }
+    }
+    const span = rearZ - frontZ;
+    if (pass === 0 && span > 0 && Math.abs(front - rear) > 0.02) {
+      pose = { ...pose, pitch: Math.atan2(Math.sin(pose.pitch) * span + front - rear, Math.cos(pose.pitch) * span) };
+      continue;
+    }
+    const lift = Math.max(center, front, rear);
+    return lift > 0 ? { ...pose, y: pose.y + lift } : pose;
+  }
+  return pose;
 }
 
 /** Single-player Standard camera, with STK's FOV and speed-dependent distance. */

@@ -1,5 +1,7 @@
 export type WallPoint = { x: number; z: number };
 export type WallTriangle = readonly [readonly number[], readonly number[], readonly number[]];
+// Steeper faces need explicit driveline support to distinguish them from walls.
+export const maxRoadGrade = 1 / 0.6;
 
 export function horizontalWallSection(vertices: WallTriangle, height: number): WallPoint[] {
   const segment: WallPoint[] = [];

@@ -1,7 +1,7 @@
 import { kartFootprint, kartModelBounds, kartVelocity, type KartContact } from "./kart-collision.js";
 import { sceneWallData } from "./scene-wall-data.js";
 import type { Racer, Vec3 } from "./race.js";
-import { clipWall, type WallPoint, type WallTriangle } from "./wall-geometry.js";
+import { clipWall, maxRoadGrade, type WallPoint, type WallTriangle } from "./wall-geometry.js";
 
 type Bounds = { minX: number; maxX: number; minZ: number; maxZ: number };
 type Wall = Bounds & { vertices: WallTriangle; lower: number; upper: number };
@@ -113,9 +113,10 @@ function sweptContact(body: Footprint, dx: number, dz: number, polygon: readonly
 export class SceneWalls {
   private readonly cells = new Map<string, Wall[]>();
   private readonly floor = new Map<string, Ground[]>();
+  private readonly ramps = new Map<string, Ground[]>();
 
   constructor(triangles: readonly WallTriangle[], ground: readonly WallTriangle[] = [], reset: readonly WallTriangle[] = [],
-    slow: readonly (Surface & { ground: readonly WallTriangle[] })[] = []) {
+    slow: readonly (Surface & { ground: readonly WallTriangle[] })[] = [], ramps: readonly WallTriangle[] = []) {
     for (const vertices of triangles) {
       const [a, b, c] = vertices;
       const wall = {
@@ -128,24 +129,40 @@ export class SceneWalls {
     this.insertGround(ground, false);
     this.insertGround(reset, true);
     for (const part of slow) this.insertGround(part.ground, false, part.maxSpeed, part.slowdown);
+    this.insertGround(ramps, false, 1, 1, this.ramps);
   }
 
   get hasGround(): boolean { return this.floor.size > 0; }
 
-  private insertGround(triangles: readonly WallTriangle[], reset: boolean, maxSpeed = 1, slowdown = 1): void {
+  private insertGround(triangles: readonly WallTriangle[], reset: boolean, maxSpeed = 1, slowdown = 1, grid = this.floor): void {
     for (const vertices of triangles) {
       const [a, b, c] = vertices;
       const ux = b[0] - a[0], uz = b[2] - a[2], vx = c[0] - a[0], vz = c[2] - a[2];
       const area = ux * vz - uz * vx;
       if (Math.abs(area) < 1e-7) continue;
       const uy = b[1] - a[1], vy = c[1] - a[1];
-      insert(this.floor, { vertices, reset, maxSpeed, slowdown, ...bounds(vertices), inverseArea: 1 / area,
+      insert(grid, { vertices, reset, maxSpeed, slowdown, ...bounds(vertices), inverseArea: 1 / area,
         slopeX: (uy * vz - vy * uz) / area, slopeZ: (ux * vy - vx * uy) / area });
     }
   }
 
-  groundAt(x: number, z: number, height: number) {
+  groundAt(x: number, z: number, height: number, grade = 0) {
+    // On a near-vertical chute even a small lateral offset can move the road
+    // several metres vertically. Only widen the search for matching steep faces.
+    if (Math.abs(grade) > maxRoadGrade) {
+      const chute = this.surfaceAt(x, z, height, -6, 6, true, this.floor, true);
+      if (chute) return chute;
+    }
     return this.surfaceAt(x, z, height, -2.25, 1, true);
+  }
+
+  // Only explicitly authored ramp covers may span a jump. A wheel crossing
+  // an ordinary seam must not pull the chassis onto another deck.
+  visualHeight(x: number, z: number, y: number, centerY = y): number {
+    const ceiling = Math.max(centerY, y + 0.3);
+    const floor = this.surfaceAt(x, z, ceiling, y - ceiling, 0, false);
+    const ramp = this.ramps.size ? this.surfaceAt(x, z, y + 4, -4, 0, false, this.ramps) : undefined;
+    return Math.max(y, floor?.y ?? y, ramp?.y ?? y);
   }
 
   rescueClearance(pose: Vec3 & { heading: number }, kartId: string, lift: number): number {
@@ -159,13 +176,15 @@ export class SceneWalls {
     return lift;
   }
 
-  private surfaceAt(x: number, z: number, height: number, minHeight: number, maxHeight: number, includeReset: boolean) {
-    const cell = this.floor.get(`${Math.floor(x / cellSize)},${Math.floor(z / cellSize)}`);
+  private surfaceAt(x: number, z: number, height: number, minHeight: number, maxHeight: number, includeReset: boolean, grid = this.floor, steep = false) {
+    const cell = grid.get(`${Math.floor(x / cellSize)},${Math.floor(z / cellSize)}`);
     if (!cell) return;
     let best: Ground | undefined, level = height, distance = Infinity;
+    let upper: Ground | undefined, upperY = -Infinity;
     for (const candidate of cell) {
       if (candidate.reset && !includeReset) continue;
       if (x < candidate.minX || x > candidate.maxX || z < candidate.minZ || z > candidate.maxZ) continue;
+      if (steep && Math.hypot(candidate.slopeX, candidate.slopeZ) < 1) continue;
       const [a, b, c] = candidate.vertices, dx = x - a[0], dz = z - a[2];
       const u = (dx * (c[2] - a[2]) - dz * (c[0] - a[0])) * candidate.inverseArea;
       const v = ((b[0] - a[0]) * dz - (b[2] - a[2]) * dx) * candidate.inverseArea;
@@ -173,8 +192,15 @@ export class SceneWalls {
       const y = a[1] + candidate.slopeX * dx + candidate.slopeZ * dz;
       // Keep bridge decks and roads below them separate using the active driveline height.
       const difference = y - height, gap = Math.abs(difference);
-      if (difference > maxHeight || difference < minHeight || gap >= distance) continue;
+      if (difference > maxHeight || difference < minHeight) continue;
+      if (!candidate.reset && y > upperY) { upper = candidate; upperY = y; }
+      if (gap >= distance) continue;
       best = candidate; level = y; distance = gap;
+    }
+    // A ramp can be laid over an uncut road (Hacienda). Only merge layers
+    // closer than the shortest chassis, never a bridge, reset or rescue ceiling.
+    if (includeReset && best && !best.reset && upper && upperY - level <= 0.6) {
+      best = upper; level = upperY;
     }
     if (best) return { y: level, slopeX: best.slopeX, slopeZ: best.slopeZ, reset: best.reset, maxSpeed: best.maxSpeed, slowdown: best.slowdown };
   }
@@ -249,7 +275,8 @@ export function wallsForCourse(id: string, reverse = false): SceneWalls | undefi
       if (directional.reset) reset.push(...unpack(data.origin, directional.reset));
     }
     const slow = [...data.slow ?? [], ...directional?.slow ?? []].map(part => ({ ...part, ground: unpack(data.origin, part.ground) }));
-    cached = { id, reverse, walls: new SceneWalls(walls, ground, reset, slow) };
+    const ramps = data.ramps ? unpack(data.origin, data.ramps) : [];
+    cached = { id, reverse, walls: new SceneWalls(walls, ground, reset, slow, ramps) };
   }
   return cached.walls;
 }

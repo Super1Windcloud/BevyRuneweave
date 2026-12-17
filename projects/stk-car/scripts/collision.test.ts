@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { kartBodies } from "../modules/stk-car/game/src/kart-bodies.ts";
 import { kartContact, resolveKartContacts } from "../modules/stk-car/game/src/kart-collision.ts";
+import { kartFrame, supportedPose, wheelTransform } from "../modules/stk-car/game/src/kart-transform.ts";
 import { Circuit, Race, emptyControls, fixedStep, type Racer } from "../modules/stk-car/game/src/race.ts";
 import { trackData } from "../modules/stk-car/game/src/track-data.ts";
 import { courseFor, courses } from "../modules/stk-car/game/src/courses.ts";
@@ -76,6 +77,91 @@ test("a kart follows the banked deck and stays above lower terrain in a short me
   assert.ok(Math.abs((kart.roll ?? 0) - Math.atan(0.1)) < 1e-8);
   for (let step = 0; step < 3; step++) game.step(fixedStep, emptyControls());
   assert.ok(kart.z < -50.1 && kart.y > 0.2);
+});
+
+test("Hacienda stays on the visible courtyard through both ramps and after rescue", () => {
+  const course = courseFor("hacienda")!, route = new Circuit(course.route);
+  const walls = wallsForCourse(course.id)!;
+  const game = new Race(route, [], 1, { difficulty: 1, aiCount: 0, mode: "time-trial", kartId: "tux" }, walls);
+  // The opaque courtyard in the GLB is at -0.410 m. The original trail
+  // at about -0.97 m is still present underneath it.
+  for (const lane of [-2, 0, 2]) for (let d = 140; d <= 195; d += 0.5) {
+    game.player.routeDistance = d; game.player.lane = lane;
+    game.rescue();
+    assert.ok(Math.abs(game.player.y + 0.41) < 0.035, `lane=${lane} at ${d}m`);
+  }
+  assert.ok(route.sample(140).y < -0.95);
+  game.phase = "racing"; game.elapsed = 5;
+  game.player.routeDistance = 130; game.player.lane = 0; game.rescue();
+  game.player.speed = 20;
+  let samples = 0;
+  for (let tick = 0; tick < 500; tick++) {
+    const kart = game.player, target = route.sample(kart.routeDistance + 5);
+    const turn = Math.atan2(target.x - kart.x, kart.z - target.z) - kart.heading;
+    game.step(fixedStep, { ...emptyControls(), throttle: 1, steer: 3 * Math.sin(turn) });
+    if (kart.routeDistance >= 140 && kart.routeDistance < 195) {
+      assert.ok(Math.abs(kart.y + 0.41) < 0.035);
+      samples++;
+    }
+    if (kart.routeDistance > 205) break;
+  }
+  assert.ok(samples > 200 && game.player.routeDistance > 205);
+});
+
+test("wheel contact follows a slope break without moving the physics pose or snapping to a bridge", () => {
+  const walls = new SceneWalls([], [
+    [[-3, 0, 0], [3, 0, 0], [0, 1, -3]],
+    [[-3, 0, 0], [3, 0, 0], [0, 0, 3]],
+    [[-3, 0.9, 2], [3, 0.9, 2], [0, 0.9, -3]],
+  ]);
+  const pose = { x: 0, y: 0, z: 0.1, pitch: 0, heading: 0 };
+  for (const kart of trackData.karts) {
+    const visible = supportedPose(pose, kart.wheels, walls);
+    assert.ok(visible.pitch > 0 && visible.y > 0 && visible.y < 0.12);
+    for (const { position: [x, , z] } of kart.wheels) {
+      const { position } = wheelTransform(kartFrame(visible), [x, 0, z], 0, 0);
+      assert.ok(position.y >= Math.max(0, -position.z / 3) - 1e-6, kart.id);
+    }
+  }
+  assert.equal(pose.y, 0); assert.equal(pose.pitch, 0);
+  assert.equal(walls.groundAt(0, 0, 0)?.y, 0);
+  assert.equal(walls.groundAt(0, 0, 0.9)?.y, 0.9);
+});
+
+test("directional ramp covers support rendered karts without adding a physics floor to jumps", () => {
+  // Heights measured from the merged GLBs, with one quantization step of tolerance.
+  const probes = [["volcano_island", 1474, 18.76], ["cocoa_temple", 1154, 6.56],
+    ["ravenbridge_mansion", 700, -9.37], ["cornfield_crossing", 590, 17.59]] as const;
+  for (const [id, distance, height] of probes) for (const reverse of [false, true]) {
+    const route = new Circuit(courseFor(id)!.route), walls = wallsForCourse(id, reverse)!;
+    const road = route.sample(distance), floor = walls.groundAt(road.x, road.z, road.y);
+    if (id === "volcano_island" && !reverse) assert.equal(floor, undefined);
+    const pose = { ...road, y: floor?.y ?? road.y, heading: road.heading + (reverse ? Math.PI : 0) };
+    const visible = supportedPose(pose, trackData.wheels, walls);
+    assert.ok(visible.y >= height - 0.05 && visible.y < height + 0.2, `${id} reverse=${reverse} y=${visible.y}`);
+  }
+});
+
+test("Cornfield's steep wooden chute remains road in both directions", () => {
+  const course = courseFor("cornfield_crossing")!, route = new Circuit(course.route);
+  for (const reverse of [false, true]) {
+    const walls = wallsForCourse(course.id, reverse)!;
+    for (let d = 625; d <= 629; d += 0.1) {
+      const road = route.sample(d), grade = route.grades[road.segment];
+      const floor = walls.groundAt(road.x, road.z, road.y, grade);
+      assert.ok(floor && !floor.reset && Math.hypot(floor.slopeX, floor.slopeZ) > 1, `${d}m`);
+      assert.ok(Math.abs(floor.y - road.y) < 1, `${d}m`);
+    }
+  }
+});
+
+test("Cocoa Temple's elevated shortcut cannot lift a kart on the dirt road alongside it", () => {
+  const walls = wallsForCourse("cocoa_temple")!;
+  const pose = { x: 254.56, y: 11.746, z: 153.55, heading: 4.471, pitch: -0.1725, roll: 0.0445 };
+  for (const kart of trackData.karts) {
+    const visible = supportedPose(pose, kart.wheels, walls);
+    assert.ok(Math.abs(visible.pitch - pose.pitch) < 0.05 && visible.y - pose.y < 0.05, kart.id);
+  }
 });
 
 test("Fort Magma positions the chassis on the mesh above its navigation line", () => {

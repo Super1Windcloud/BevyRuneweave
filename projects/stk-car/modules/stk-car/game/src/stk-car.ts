@@ -7,7 +7,7 @@ import { applyDisplay, PcSession, parseSettings, windowSizes } from "./session.j
 import { applyGraphics } from "./graphics-settings.js";
 import { trackData } from "./track-data.js";
 import { GameAudio } from "./sound.js";
-import { advanceWheelSpin, DesktopRaceCamera, kartFrame, raceCamera, wheelTransform } from "./kart-transform.js";
+import { advanceWheelSpin, DesktopRaceCamera, kartFrame, raceCamera, supportedPose, wheelTransform } from "./kart-transform.js";
 import { kartCenterHeight, kartModelBounds } from "./kart-collision.js";
 import { setUiLanguage, tr } from "./localization.js";
 import { resources } from "./resources.js";
@@ -326,15 +326,15 @@ function viewScene(): void {
   const scene = sceneFor(session.menu.track);
   if (scene?.view) loadScene({ kind: "preview", scene, view: scene.view, paths: courseModelPaths(scene) });
 }
-function renderKartParticles(race: Race, alpha: number, active: Set<string>): void {
+function renderKartParticles(race: Race, poses: readonly Pose[], active: Set<string>): void {
   const level = session.settings.particles ?? 2;
   if (mobile || level === 0) return;
-  for (const racer of race.racers) {
+  for (const [index, racer] of race.racers.entries()) {
     if (racer.finishedAt !== null || racer.rescueAnimation) continue;
     const boost = racer.nitroActive || racer.zipperTime > 0 || racer.boost > 0;
     if (!boost && (level < 2 || !racer.driftCharge && !racer.wallImpact)) continue;
     const kind = boost ? "boost" : "sparks", model = kartParticles[kind];
-    const pose = interpolate(racer, alpha), { max } = kartModelBounds(racer.kartId);
+    const pose = poses[index], { max } = kartModelBounds(racer.kartId);
     const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
     // Fixed slots per rear wheel keep the scene bounded even during a long boost.
     for (let i = 0; i < 6; i++) {
@@ -356,9 +356,9 @@ function renderKartParticles(race: Race, alpha: number, active: Set<string>): vo
 function render(alpha: number, dt: number): void {
   if (!worldReady) return;
   const race = session.race;
-  for (const racer of race.racers) {
-    const pose = interpolate(racer, alpha);
+  const poses = race.racers.map(racer => {
     const kart = trackData.karts.find((kart) => kart.id === racer.kartId)!;
+    const pose = supportedPose(interpolate(racer, alpha), kart.wheels, race.sceneWalls);
     const lean = racer.stun > 0 && (!racer.falseStart || race.options.desktopStart)
       ? Math.sin(race.elapsed * 20) * 0.2 : -racer.steering * Math.min(0.09, Math.abs(racer.speed) * 0.003);
     const frame = kartFrame(pose, lean, -kartModelBounds(racer.kartId).min[1]);
@@ -370,8 +370,9 @@ function render(alpha: number, dt: number): void {
       const transform = wheelTransform(frame, wheel.position, spin, wheel.front ? -racer.steering * 0.35 : 0);
       scene_set_transform_3d(id, transform.position.x, transform.position.y, transform.position.z, ...transform.rotation, 1);
     }
-  }
-  const target = interpolate(race.player, alpha);
+    return pose;
+  });
+  const target = poses[0];
   if (mobile) {
     const response = 1 - Math.exp(-Math.min(dt, 0.1) * 9);
     camera.x += (target.x - camera.x) * response; camera.y += (target.y - camera.y) * response; camera.z += (target.z - camera.z) * response;
@@ -390,7 +391,7 @@ function render(alpha: number, dt: number): void {
     pickupVisuals.set(i, { kind: pickup.kind, visible });
   }
   const active = new Set<string>();
-  renderKartParticles(race, alpha, active);
+  renderKartParticles(race, poses, active);
   for (const trap of race.traps) {
     const id = `trap-${trap.x.toFixed(3)}-${trap.z.toFixed(3)}`; active.add(id);
     if (!propModels.has(id)) {
@@ -412,11 +413,11 @@ function render(alpha: number, dt: number): void {
       } else if (prop.kind !== "bubblegum") scene_set_transform_3d(id, prop.x, prop.y, prop.z, pitch, -heading, 0, 1);
     }
   }
-  if (race.options.desktopItems) for (const racer of race.racers) {
+  if (race.options.desktopItems) for (const [index, racer] of race.racers.entries()) {
     if (racer.finishedAt !== null || racer.rescueAnimation) continue;
     for (const kind of ["shield", "swatter", "anvil", "bomb"] as const) {
       if (racer[`${kind}Time`] <= 0) continue;
-      const id = `powerup-${kind}-${racer.id}`, pose = interpolate(racer, alpha);
+      const id = `powerup-${kind}-${racer.id}`, pose = { ...poses[index] };
       pose.y += kind === "shield" ? kartCenterHeight(racer.kartId) : kind === "swatter" ? 0.8 : 1.65;
       if (kind === "swatter") pose.pitch += race.powerups?.swatterAngle(racer) ?? 0;
       active.add(id);

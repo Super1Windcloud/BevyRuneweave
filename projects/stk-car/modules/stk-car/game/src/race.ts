@@ -1,5 +1,6 @@
 import { kartCenterHeight, resolveKartContacts } from "./kart-collision.js";
 import type { SceneWalls } from "./scene-walls.js";
+import { maxRoadGrade } from "./wall-geometry.js";
 import { activateZipper, DesktopPowerups, powerupSpeedFactor, type PowerupStack } from "./powerups.js";
 import { aiSteeringRate, DesktopAiDriving } from "./ai-driving.js";
 import { LapProgress, type LapCheckData } from "./lap-checks.js";
@@ -94,6 +95,7 @@ export function interpolate(racer: Racer, alpha: number): Pose {
 
 export class Circuit {
   readonly distances = [0];
+  readonly grades: number[] = [];
   readonly length: number;
   constructor(readonly nodes: readonly RouteNode[]) {
     if (nodes.length < 3) throw new Error("A circuit needs at least three route nodes");
@@ -103,6 +105,7 @@ export class Circuit {
       const length = Math.hypot(b[0] - a[0], b[2] - a[2]);
       if (!Number.isFinite(length) || length < 0.001 || !a.every(Number.isFinite) || !Number.isFinite(nodes[i].width) || nodes[i].width < 1) throw new Error("Invalid circuit geometry");
       this.distances.push(this.distances[i] + length);
+      this.grades.push((b[1] - a[1]) / length);
     }
     this.length = this.distances.at(-1)!;
   }
@@ -178,7 +181,7 @@ export class Race {
   private readonly safeRoad = new WeakMap<Racer, Vec3 & { distance: number; progress: number }>();
   constructor(readonly circuit: Circuit, pickups: readonly PickupPlacement[], readonly laps = 3,
     readonly options: RaceOptions = { difficulty: 1, aiCount: 3, mode: "normal", kartId: "tux" },
-    private readonly sceneWalls?: SceneWalls, lapCourse?: { data: LapCheckData; reverse: boolean }) {
+    readonly sceneWalls?: SceneWalls, lapCourse?: { data: LapCheckData; reverse: boolean }) {
     this.countdown = options.desktopStart ? 2 : 3;
     if (options.desktopStart && options.aiCount > 0) this.desktopAi = new DesktopAiDriving();
     this.pickups = pickups.filter((pickup) => options.mode !== "time-trial" || pickup.kind !== "item").map((pickup) => ({ ...pickup, cooldown: 0 }));
@@ -264,7 +267,7 @@ export class Race {
   }
   private startingPose(distance: number, lane: number) {
     const pose = this.circuit.sample(distance, lane);
-    return { ...pose, roll: 0, ...this.surfacePose(pose, this.sceneWalls?.groundAt(pose.x, pose.z, pose.y)) };
+    return { ...pose, roll: 0, ...this.surfacePose(pose, this.sceneWalls?.groundAt(pose.x, pose.z, pose.y, this.circuit.grades[pose.segment])) };
   }
   private surfacePose(pose: Pose, floor: ReturnType<SceneWalls["groundAt"]>): Pick<Pose, "y" | "pitch" | "roll"> | undefined {
     if (!floor || floor.reset) return;
@@ -495,24 +498,34 @@ export class Race {
     const turn = driftSide ? 0.5 * driftSide + 0.3 * racer.steering : racer.steering;
     racer.heading += turn * clamp(racer.speed / 11, -0.6, 1.9) * (drifting ? 1.2 : 0.92) * dt;
     racer.sideSpeed *= Math.exp(-dt * 8);
-    racer.x += (Math.sin(racer.heading) * racer.speed + Math.cos(racer.heading) * racer.sideSpeed) * dt;
-    racer.z += (-Math.cos(racer.heading) * racer.speed + Math.sin(racer.heading) * racer.sideSpeed) * dt;
+    const forward = this.horizontalSpeed(racer);
+    racer.x += (Math.sin(racer.heading) * forward + Math.cos(racer.heading) * racer.sideSpeed) * dt;
+    racer.z += (-Math.cos(racer.heading) * forward + Math.sin(racer.heading) * racer.sideSpeed) * dt;
+  }
+  private horizontalSpeed(racer: Racer): number {
+    const grade = this.circuit.grades[racer.segment];
+    return this.sceneWalls?.hasGround && Math.abs(grade) > maxRoadGrade ? racer.speed / Math.hypot(1, grade) : racer.speed;
   }
   private updateRoad(racer: Racer, dt: number, advance = true, origin?: Vec3): void {
     const road = this.circuit.project(racer.x, racer.z, racer.segment);
-    // Keep the route's deck at crossings. Only fall back to chassis height on
-    // an outer bank when the route-height query can't find reachable ground.
+    // Keep the route's deck at crossings. A continuous ramp can also climb
+    // beyond the route query's height window, even in the middle of the lane.
+    const grade = Math.abs(this.circuit.grades[road.segment]);
     const reachable = 0.2 + 2 * Math.hypot(racer.speed, racer.sideSpeed) * dt;
-    let floor = this.sceneWalls?.groundAt(racer.x, racer.z, road.y);
-    if (road.lateral > road.width * 0.35 && (!floor || Math.abs(floor.y - racer.y) > reachable)) {
+    let floor = this.sceneWalls?.groundAt(racer.x, racer.z, road.y, grade);
+    const outer = road.lateral > road.width * 0.35;
+    if (floor ? outer && Math.abs(floor.y - racer.y) > reachable : outer || racer.y > road.y) {
       const bank = this.sceneWalls?.groundAt(racer.x, racer.z, racer.y);
       if (bank && Math.abs(bank.y - racer.y) <= reachable) floor = bank;
     }
+    // A near-vertical chute can overlap a flat plank far below the road.
+    const chute = this.sceneWalls?.hasGround && !outer && !floor?.reset && grade > maxRoadGrade;
+    if (chute && floor && Math.hypot(floor.slopeX, floor.slopeZ) < 1) floor = undefined;
     const surface = this.surfacePose(racer, floor);
-    const supported = surface && Math.abs(surface.y - racer.y) <= reachable;
+    const supported = surface && (chute || Math.abs(surface.y - racer.y) <= reachable);
     // Some authored jumps have no floor along the route. Keep the central corridor
     // traversable but don't extend its virtual road across a cliff or a reset zone.
-    const unsupported = this.sceneWalls?.hasGround && !supported && (floor?.reset || road.lateral > road.width * 0.35);
+    const unsupported = this.sceneWalls?.hasGround && !supported && (floor?.reset || outer);
     if (advance) {
       racer.unsupported = unsupported ? racer.unsupported + dt : 0;
       if (racer.unsupported >= (floor?.reset ? 0.05 : 0.18)) {
@@ -538,7 +551,7 @@ export class Race {
     // Keep the current surface when the vertical change exceeds what this tick can traverse.
     if (supported) Object.assign(racer, surface);
     else if (!unsupported) {
-      racer.y += (road.y - racer.y) * (1 - Math.exp(-dt * 25));
+      racer.y = chute ? road.y : racer.y + (road.y - racer.y) * (1 - Math.exp(-dt * 25));
       racer.pitch = this.circuit.sample(road.distance).pitch;
       racer.roll = 0;
     }
@@ -591,7 +604,7 @@ export class Race {
     const boost = Math.max(nitro ? 5 : 0, 15 * Math.min(1, racer.zipperTime), plan?.draftBoost ?? 0, racer.pullTime > 0 ? 7 : 0);
     const targetSpeed = finished ? cruiseSpeed * 0.45 : racer.stun > 0 ? 8 : Math.min(cruiseSpeed + boost, plan?.speedLimit ?? Infinity) * speedFactor;
     racer.speed += clamp(targetSpeed - racer.speed, -16 * dt, (nitro ? 15 : 9) * dt);
-    const distance = racer.speed * dt;
+    const distance = this.horizontalSpeed(racer) * dt;
     const lane = finished ? racer.lane : plan?.lane ?? racer.lane + Math.sin(this.elapsed * 0.7 + index) * 0.3;
     const origin = this.circuit.sample(racer.routeDistance, lane), pose = this.circuit.sample(racer.routeDistance + distance, lane);
     // Follow the same route, but keep collision displacement and return to the lane at a bounded rate.
@@ -599,8 +612,11 @@ export class Race {
     const steeringRate = plan ? aiSteeringRate : 1.5;
     const correction = clamp(((origin.x - racer.x) * cos + (origin.z - racer.z) * sin) * 2, -steeringRate, steeringRate);
     racer.sideSpeed *= Math.exp(-dt * 8);
-    racer.x += pose.x - origin.x + cos * (racer.sideSpeed + correction) * dt;
-    racer.z += pose.z - origin.z + sin * (racer.sideSpeed + correction) * dt;
+    // Rotating the lane offset at a segment boundary can skip several metres
+    // vertically on a chute. Let the bounded lane correction handle the turn.
+    const chute = this.sceneWalls?.hasGround && Math.abs(this.circuit.grades[racer.segment]) > maxRoadGrade;
+    racer.x += (chute ? sin * distance : pose.x - origin.x) + cos * (racer.sideSpeed + correction) * dt;
+    racer.z += (chute ? -cos * distance : pose.z - origin.z) + sin * (racer.sideSpeed + correction) * dt;
     racer.heading += angleDelta(pose.heading - racer.heading) * (1 - Math.exp(-dt * 9));
     racer.pitch = pose.pitch;
   }

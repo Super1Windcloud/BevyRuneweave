@@ -43,7 +43,7 @@ export function sourceTransform(attributes: Record<string, string>): number[] {
 
 export function visitSceneModels(
   source: string, track: string, scene: XmlNode, readXml: (path: string) => XmlNode,
-  mode: "render" | "collision", append: (path: string, matrix: number[], category: string, reverse?: boolean) => void,
+  mode: "render" | "collision" | "ramps", append: (path: string, matrix: number[], category: string, reverse?: boolean) => void,
   library: (name: string) => void = () => {},
   light?: (attributes: Record<string, string>, matrix: number[]) => void,
 ): void {
@@ -52,7 +52,7 @@ export function visitSceneModels(
     const attrs = node.attributes;
     const interaction = attrs.interaction ?? "";
     if (attrs.if === "isEasterEgg" || attrs.scale && xyz(attrs.scale).includes(0)) return;
-    if (mode === "render" ? interaction === "physics-only" : attrs.type === "movable" || ["none", "ghost", "movable"].includes(interaction)) return;
+    if (mode !== "collision" ? interaction === "physics-only" : attrs.type === "movable" || ["none", "ghost", "movable"].includes(interaction)) return;
     if (attrs.if === "isTrackReverse" || attrs.if === "isTrackNotReverse") {
       const condition = attrs.if === "isTrackReverse";
       if (reverse !== undefined && reverse !== condition) return;
@@ -76,7 +76,9 @@ export function visitSceneModels(
       }
     }
     const model = attrs.model ?? (attrs.lod_instance === "true" ? groups.get(attrs.lod_group)?.attributes.model : undefined);
-    if (model) append(join(directory, model), matrix, attrs.lod_instance === "true" ? `${category}-lod` : category, reverse);
+    // The merged GLB shows both directions, including Cornfield's non-colliding ramp covers.
+    const ramp = reverse !== undefined && (attrs.driveable === "true" || interaction === "ghost" && /^ramp_/i.test(model));
+    if (model && (mode !== "ramps" || ramp)) append(join(directory, model), matrix, attrs.lod_instance === "true" ? `${category}-lod` : category, reverse);
     for (const child of node.children) visit(child, directory, matrix, groups, stack, category, reverse);
   }
   visit(scene, track, identity(), new Map(), [], "track");
